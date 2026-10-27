@@ -159,6 +159,21 @@ explicit missing-input reason.
 
 ### Verify and enforce policy
 
+For a single CI command that produces fresh evidence and applies strict gates:
+
+```bash
+rqlens enforce
+```
+
+This runs practice verification and `measure all`, then rejects partial evidence, test failures, blocking
+practice/reliability findings, and configured rule violations. It can be expensive
+and requires the same optional measurement inputs as `measure all`.
+`rqlens enforce --practices-only` refreshes practices and enables only the practice
+CLI gate; configured rules still apply and require current evidence from their
+own producers. It is not a full-project quality pass.
+
+The producer and evaluator can also be run separately:
+
 ```bash
 rqlens verify
 rqlens check \
@@ -166,7 +181,10 @@ rqlens check \
   --fail-on reliability-finding
 ```
 
-`verify` writes authoritative command results to `rust_practices.json`.
+`verify` writes authoritative command results to `rust_practices.json`. It is
+**report-only**: a failed child command does not make successful report publication
+exit nonzero. A plain `check` has no default CLI gates; select `--fail-on` or
+configure rule limits (production unwrap/expect findings are warnings by default).
 `check` evaluates generated evidence without treating heuristic scores as
 verified failures unless threshold policy is enabled.
 

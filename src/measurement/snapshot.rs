@@ -27,10 +27,30 @@ impl InputSnapshot {
         // in either contents or observability must never be certified instead.
         ensure!(
             current == self.fingerprint,
-            "quality inputs changed during measurement; results were not published, rerun against stable inputs"
+            "quality inputs changed during measurement; results were not published, rerun against stable inputs; changed components: {}",
+            changed_components(&self.fingerprint, &current)
         );
         Ok(())
     }
+}
+
+fn changed_components(before: &Value, after: &Value) -> String {
+    [
+        "source_digest",
+        "helper_digest",
+        "config_digest",
+        "file_count",
+        "git",
+        "toolchain",
+        "complete",
+        "read_errors",
+        "algorithm",
+    ]
+    .into_iter()
+    .filter(|key| before[*key] != after[*key])
+    .map(|key| format!("{key}: {} -> {}", before[key], after[key]))
+    .collect::<Vec<_>>()
+    .join("; ")
 }
 
 #[cfg(test)]
@@ -62,7 +82,9 @@ mod tests {
                 path,
                 fs::read_to_string(path)?.replace("before", "after_"),
             )?;
-            assert!(snapshot.ensure_unchanged(&config).is_err());
+            let error = snapshot.ensure_unchanged(&config);
+            assert!(error.is_err());
+            assert!(format!("{error:?}").contains("source_digest"));
         }
         let mut missing = config.clone();
         missing.fingerprint_inputs.push(

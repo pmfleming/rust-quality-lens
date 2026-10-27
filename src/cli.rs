@@ -21,9 +21,13 @@ pub(crate) enum Commands {
     ConfigSchema,
     #[command(name = "artifact-schema")]
     ArtifactSchema(ArtifactSchemaArgs),
+    /// Produce practice evidence only; failed child checks do not fail report publication.
     Verify(ConfigArgs),
+    /// Produce fresh evidence and enforce policy (unlike report-only verify).
+    Enforce(EnforceArgs),
     Sarif(SarifArgs),
     Review(ReviewArgs),
+    /// Evaluate existing evidence; without fail-on or configured rules, no gates are enabled.
     Check(CheckArgs),
     Calibrate(ProjectReportArgs),
     Performance(PerformanceArgs),
@@ -39,6 +43,16 @@ pub(crate) enum Commands {
 pub(crate) struct ConfigArgs {
     #[arg(long)]
     pub(crate) config: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct EnforceArgs {
+    #[arg(long)]
+    pub(crate) config: Option<PathBuf>,
+    /// Only regenerate practices and enable the practice gate. Configured rules still apply
+    /// and require their own current evidence; this is not a full-project quality pass.
+    #[arg(long)]
+    pub(crate) practices_only: bool,
 }
 
 #[derive(Args)]

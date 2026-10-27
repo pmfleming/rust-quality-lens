@@ -4,6 +4,9 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use syn::{GenericParam, Generics, Item, UseTree};
 
+/// A serialized lexical scope with its snapshot-local ID, parent, kind and module.
+///
+/// IDs include source coordinates and are not stable identities across edits.
 #[derive(Serialize)]
 pub struct ScopeRecord {
     id: String,
@@ -19,6 +22,11 @@ struct Frame {
     glob: bool,
 }
 
+/// Conservative type-name bindings for a balanced traversal of authored syntax.
+///
+/// Serialization retains every entered scope, but omits the active traversal stack.
+/// Imports, aliases, duplicate bindings and generic type parameters do not establish
+/// nominal ownership; this inventory does not expand macros or resolve Rust paths.
 #[derive(Default, Serialize)]
 pub struct Scopes {
     lexical_scopes: Vec<ScopeRecord>,
@@ -27,6 +35,10 @@ pub struct Scopes {
 }
 
 impl Scopes {
+    /// Push a scope, recording its parent and prebinding its immediate items.
+    ///
+    /// `kind == "module"` establishes a module lookup boundary. Call [`Self::leave`]
+    /// after visiting this scope; pass only its immediate items, not descendants.
     pub fn enter<'a>(
         &mut self,
         kind: &str,
@@ -55,6 +67,10 @@ impl Scopes {
         self.frames.push(frame);
     }
 
+    /// Shadow type names with generic parameters in the current scope.
+    ///
+    /// Lifetimes and const parameters do not bind type names. With no active scope,
+    /// this is a no-op.
     pub fn generics(&mut self, generics: &Generics) {
         if let Some(frame) = self.frames.last_mut() {
             for parameter in &generics.params {
@@ -65,10 +81,17 @@ impl Scopes {
         }
     }
 
+    /// Pop the active scope without removing its serialized record.
+    ///
+    /// Calling this on an empty stack is a no-op.
     pub fn leave(&mut self) {
         self.frames.pop();
     }
 
+    /// Look up an unambiguous authored struct or enum's qualified owner name.
+    ///
+    /// Lookup stops at a shadowing binding, glob import or module boundary.
+    /// `None` means unknown or blocked, not proof that the name has no owner.
     pub fn owner(&self, name: &str) -> Option<&str> {
         for frame in self.frames.iter().rev() {
             if let Some(owner) = frame.bindings.get(name) {
@@ -81,6 +104,10 @@ impl Scopes {
         None
     }
 
+    /// Whether an unknown binding or glob import blocks outward lookup of `name`.
+    ///
+    /// A known binding wins over a glob in the same scope. `false` does not imply
+    /// that [`Self::owner`] can resolve the name: it may simply be absent.
     pub fn blocked(&self, name: &str) -> bool {
         for frame in self.frames.iter().rev() {
             if let Some(owner) = frame.bindings.get(name) {
@@ -96,6 +123,10 @@ impl Scopes {
         false
     }
 
+    /// Qualify a declaration by the active non-module scope, or by `module`.
+    ///
+    /// This constructs a snapshot-local name; it does not validate a declaration
+    /// or establish its externally reachable Rust path.
     pub fn declaration_name(&self, module: &str, name: &str) -> String {
         match self.frames.last() {
             Some(frame) if !frame.module => format!("{}::{name}", frame.id),
