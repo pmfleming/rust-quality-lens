@@ -31,12 +31,11 @@ pub(crate) fn artifact_document(
         payload
             .get("measurement_confidence")
             .cloned()
-            .unwrap_or_else(|| {
-                if matches!(tool, MeasureTool::TypeHealth) {
-                    context.type_confidence()
-                } else {
-                    context.source_confidence()
-                }
+            .unwrap_or_else(|| match tool {
+                MeasureTool::TypeHealth => context.type_confidence(),
+                MeasureTool::ApiHealth => context.documentation_confidence(false),
+                MeasureTool::Reliability => context.documentation_confidence(true),
+                _ => context.source_confidence(),
             }),
     )?;
     if tool.requires_semantic_identity() && !config.compiler_architecture_for(tool) {
@@ -335,8 +334,12 @@ fn other_payload_schema(tool: &MeasureTool) -> Value {
             "module_key path public_item_count documented_public_item_count documentation_percent",
             property_groups(
                 json!({
-                    "visibility_scope": {"type": "string", "const": "syntactic_pub"},
-                    "documentation_percent": {"type": "number"},
+                    "visibility_scope": {"type": "string", "const": "syntactic_pub_excluding_doc_hidden"},
+                    "documentation_model_version": {"type": "integer", "const": 2},
+                    "documentation_percent": {"type": ["number", "null"]},
+                    "observed_public_item_count": {"type": ["integer", "null"], "minimum": 0},
+                    "observed_documented_public_item_count": {"type": ["integer", "null"], "minimum": 0},
+                    "documentation_limitations": {"type": "array", "items": {"type": "string"}},
                     "crate_level_documentation": {"type": ["boolean", "null"]},
                     "signals": {"type": "array", "items": {"type": "string"}},
                     "measurement_confidence": measurement_confidence_schema(),
@@ -345,7 +348,7 @@ fn other_payload_schema(tool: &MeasureTool) -> Value {
                     ("module_key module_id path", json!({"type": "string"})),
                     (
                         "public_item_count documented_public_item_count missing_documentation_count",
-                        json!({"type": "integer"}),
+                        json!({"type": ["integer", "null"]}),
                     ),
                 ],
             ),

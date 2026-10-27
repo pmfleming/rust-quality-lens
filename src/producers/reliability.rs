@@ -6,7 +6,6 @@ use crate::facts::RunContext;
 use crate::util::project_relative_path;
 
 pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
-    let confidence = context.source_confidence();
     let mut findings = context
         .source_facts
         .iter()
@@ -14,7 +13,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
         .flat_map(|fact| {
             let path = project_relative_path(&config.project_root, &fact.path);
             let path_is_test = is_test_path(&path) || is_test_module(&fact.module_key);
-            let confidence = &confidence;
+            let confidence = context.file_documentation_confidence(fact, true);
             fact.items.quality_findings.iter().map(move |finding| {
                 let test_code = path_is_test || finding.test_code;
                 let safety = finding.rule_id.starts_with("rust.safety.");

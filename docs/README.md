@@ -6,6 +6,7 @@ This directory contains the design and interpretation notes for rust-quality-len
 
 - [Style-guide enforcement review](style-guide-enforcement-review.html): dark-mode comparison against official Rust, API, and Google guides
 - [Style-guide implementation campaign](style-guide-implementation.md): ordered implementation, two-worker pilots, validation and commit checkpoints
+- [Native documentation evidence](native-documentation.md): authored-item denominators, safety sections, comment association and unknown scope
 
 - [Project README](../README.md): installation, common commands, generated outputs, and external tools
 - [Quality model](quality-model.md): evidence classes, authoritative sources, confidence, and policy interpretation

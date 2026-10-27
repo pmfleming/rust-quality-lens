@@ -354,6 +354,21 @@ parse, `tree-sitter-rust` recovers text metrics, function spans, and raw
 complexity where possible. Recovered rows remain partial; calibrated hotspot
 scores stay `null`, and missing architecture inputs do not become zero risk.
 
+### Authored API documentation and safety contracts
+
+API-health's documentation model v2 counts nonempty literal docs on supported
+public items and members, excluding explicit `doc(hidden)` trees. It recognizes
+crate-level Rust doc attributes rather than scanning text for `//!`. Unknown
+conditional/generated documentation keeps totals and percentages null, with
+observed counts and limitations retained. This remains an authored-syntax
+inventory, not a reachable public-API or prose-quality certificate.
+
+Native safety checks require a Markdown Safety section with content and actual
+adjacent `SAFETY:` comments. Public unsafe methods are included; long contiguous
+comment groups are supported, while strings cannot stand in for comments.
+See [native documentation evidence](docs/native-documentation.md) for scope and
+regression contracts. Neither marker detection nor passing Clippy proves soundness.
+
 ### Type-health abstention
 
 Type/impl ownership is joined conservatively within Cargo package, target and

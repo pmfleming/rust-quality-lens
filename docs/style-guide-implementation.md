@@ -76,3 +76,37 @@ removed. The consumer gate is intentionally not advertised as green.
 
 **Step 1 completed**; the step commit includes both worker reports and the
 original review. Scratchpad receives a separate documentation/safety commit.
+
+### Step 2 — native documentation and safety accuracy
+
+Implemented documentation model v2: literal/nonempty/hidden documentation,
+public members and exported macros, proper Markdown Safety sections, real comment
+association, hidden file ancestry, and explicit generated/unsupported uncertainty.
+Nullable totals remain distinct from observed counts and semantic reachability.
+See [native contract](native-documentation.md) and
+[self-pilot evidence](style-step-2-lens.md).
+
+Coordinator probes caught long-fence spoofing, uncertainty leaking into unrelated
+metrics, and missing exported macro obligations. Review also separated the new
+documentation denominator from the legacy structural-risk/clone input, preventing
+an unversioned calibration change. Missing v2 helper counters now abstain.
+The self-pilot improved observed helper documentation (10/6 → 10/10 and 14/8 →
+14/14), reduced duplicated report uncertainty, and refactored new parsing hotspots.
+
+Scratchpad's unchanged four-line Windows rationale is accepted. Its independent
+probe then exposed valid documented unsafe expressions nested in call arguments.
+That defect was fixed in the containing-expression association, retaining all
+negative assertions. The unchanged probe passes; fresh consumer safety findings
+fall from two allocator false positives to zero (987 → 985 total reliability
+records). Its Linux watcher documentation improves from 10/0 to 10/10 observed
+items, with two watcher tests, a new doctest and six application tests passing.
+Consumer evidence: `../scratchpad/docs/rqlens-style-step-2.md`.
+
+Final lens validation: **215 tests passed**, nine pre-existing environment tests
+ignored; all-target Clippy, formatting and bundle parity pass. Packaging/rustdoc
+checks passed before the final comment-association correction; packaging contents
+were unchanged. Two frozen-tool consumer runs confirm the correction. Neither
+project claims complete generated API coverage, Windows runtime validation, or a
+full strict-gate pass. Existing source/hotspot ceilings remain failing and unchanged.
+
+**Step 2 completed** with separate commits in both repositories.

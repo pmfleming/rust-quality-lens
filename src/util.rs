@@ -59,6 +59,14 @@ pub(crate) fn bundled_helper_manifest() -> Result<PathBuf> {
     let sources = [
         ("src/lib.rs", include_str!("bundled_helpers/lib.rs.txt")),
         (
+            "src/documentation.rs",
+            include_str!("bundled_helpers/documentation.rs.txt"),
+        ),
+        (
+            "src/safety_comments.rs",
+            include_str!("bundled_helpers/safety_comments.rs.txt"),
+        ),
+        (
             "src/lexical.rs",
             include_str!("bundled_helpers/lexical.rs.txt"),
         ),

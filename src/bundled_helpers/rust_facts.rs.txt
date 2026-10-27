@@ -1,7 +1,9 @@
 use proc_macro2::Span;
 use quote::ToTokens;
 use rust_quality_lens_helpers::{
+    documentation::{Docs, Inventory},
     exit_on_error, halstead, module_key_for_path, normalize_path, qualify, read_paths_file,
+    safety_comments::Rationales,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -99,6 +101,7 @@ struct ModuleFileFact {
     path: String,
     line: usize,
     test_code: bool,
+    documentation_hidden: bool,
 }
 
 #[derive(Serialize)]
@@ -140,7 +143,13 @@ struct FactVisitor {
     module_stack: Vec<String>,
     public_api_count: usize,
     documented_public_api_count: usize,
+    documentation_public_api_count: usize,
+    documentation_documented_public_api_count: usize,
     has_crate_docs: bool,
+    documentation_hidden: bool,
+    crate_documentation_unknown: bool,
+    documentation_limitations: Vec<String>,
+    safety_comment_limitations: Vec<String>,
     has_inline_tests: bool,
     source_line_count: usize,
     source_nonblank_line_count: usize,
@@ -157,9 +166,13 @@ struct FactVisitor {
     #[serde(skip)]
     source_lines: Vec<String>,
     #[serde(skip)]
+    rationales: Option<Rationales>,
+    #[serde(skip)]
     test_scope_depth: usize,
     #[serde(skip)]
     block_depth: usize,
+    #[serde(skip)]
+    documentation_hidden_depth: usize,
 }
 
 impl FactVisitor {
@@ -176,9 +189,7 @@ impl FactVisitor {
         Self {
             path: normalize_path(path),
             module_key: module_key_for_path(path),
-            has_crate_docs: content
-                .lines()
-                .any(|line| line.trim_start().starts_with("//!")),
+            rationales: Rationales::new(content),
             source_line_count,
             source_nonblank_line_count,
             source_comment_line_count,
@@ -217,10 +228,16 @@ impl FactVisitor {
         self.unsupported_patterns.dedup();
         self.type_identity_limitations.sort();
         self.type_identity_limitations.dedup();
+        if parse_status != "ok" {
+            self.crate_documentation_unknown = true;
+            self.documentation_limitations
+                .push("documentation inventory unavailable without a parsed file".into());
+        }
         self.syntax_backend = if parse_status == "ok" { "syn" } else { "text" }.to_string();
         self.parse_status = parse_status;
         self.source_metrics_available = true;
         self.source_lines = Vec::new();
+        self.rationales = None;
         self.module_stack = Vec::new();
         self
     }
@@ -247,14 +264,34 @@ impl FactVisitor {
         });
     }
 
+    // Preserve the v4 risk/clone model's item-only, visibility-based input.
+    // Documentation v2 has a different denominator and must not recalibrate it.
+    fn record_structural_public_api(&mut self, item: &Item) {
+        let (vis, attrs) = match item {
+            Item::Const(i) => (&i.vis, &i.attrs),
+            Item::Enum(i) => (&i.vis, &i.attrs),
+            Item::Fn(i) => (&i.vis, &i.attrs),
+            Item::Mod(i) => (&i.vis, &i.attrs),
+            Item::Static(i) => (&i.vis, &i.attrs),
+            Item::Struct(i) => (&i.vis, &i.attrs),
+            Item::Trait(i) => (&i.vis, &i.attrs),
+            Item::Type(i) => (&i.vis, &i.attrs),
+            Item::Union(i) => (&i.vis, &i.attrs),
+            Item::Use(i) => (&i.vis, &i.attrs),
+            _ => return,
+        };
+        if is_public(vis) {
+            self.public_api_count += 1;
+            self.documented_public_api_count +=
+                usize::from(attrs.iter().any(|a| a.path().is_ident("doc")));
+        }
+    }
+
     fn has_safety_rationale(&self, span: Span) -> bool {
-        let line = span_start_line(span);
-        let start = line.saturating_sub(4);
-        self.source_lines
-            .get(start..line.saturating_sub(1))
-            .into_iter()
-            .flatten()
-            .any(|line| line.to_ascii_uppercase().contains("SAFETY:"))
+        // Unavailable comment extraction is partial evidence, not a proven defect.
+        self.rationales
+            .as_ref()
+            .is_none_or(|comments| comments.has_rationale(span))
     }
 
     fn add_dependency_at(&mut self, path: String, span: Span) {
@@ -286,16 +323,6 @@ impl FactVisitor {
                 .last()
                 .map_or_else(|| path.span(), |segment| segment.ident.span());
             self.add_dependency_at(path_to_string(path), span);
-        }
-    }
-
-    fn record_public_api(&mut self, visibility: &syn::Visibility, attrs: &[Attribute]) {
-        if !is_public(visibility) {
-            return;
-        }
-        self.public_api_count += 1;
-        if has_docs(attrs) {
-            self.documented_public_api_count += 1;
         }
     }
 
@@ -697,6 +724,16 @@ impl<'ast> Visit<'ast> for FactVisitor {
     }
 
     fn visit_file(&mut self, file: &'ast syn::File) {
+        let docs = Inventory::collect(file);
+        self.documentation_public_api_count = docs.public_api_count;
+        self.documentation_documented_public_api_count = docs.documented_public_api_count;
+        self.has_crate_docs = docs.has_crate_docs;
+        self.documentation_hidden = docs.documentation_hidden;
+        self.crate_documentation_unknown = docs.crate_documentation_unknown;
+        self.documentation_limitations = docs.documentation_limitations;
+        if self.rationales.is_none() {
+            self.safety_comment_limitations.push("Rust comment tokenizer unavailable or syntax unsupported; safety rationale association is unknown".into());
+        }
         self.halstead = Some(halstead::measure(file));
         self.lexical.enter(
             "module",
@@ -730,10 +767,8 @@ impl<'ast> Visit<'ast> for FactVisitor {
     }
 
     fn visit_item(&mut self, i: &'ast Item) {
+        self.record_structural_public_api(i);
         match i {
-            Item::Const(item) => {
-                self.record_public_api(&item.vis, &item.attrs);
-            }
             Item::Enum(item) => self.record_enum(item),
             Item::Fn(item) => return self.visit_function_item(i, item),
             Item::ForeignMod(item) => self.record_foreign_mod(item),
@@ -755,11 +790,7 @@ impl<'ast> Visit<'ast> for FactVisitor {
             Item::Static(item) => self.record_static(item),
             Item::Struct(item) => self.record_struct(item),
             Item::Trait(item) => self.record_trait(item),
-            Item::Type(item) => {
-                self.record_public_api(&item.vis, &item.attrs);
-            }
             Item::Union(item) => {
-                self.record_public_api(&item.vis, &item.attrs);
                 self.bump_escape("union", item.union_token.span);
             }
             Item::Use(item) => self.record_use(item),
@@ -891,6 +922,23 @@ impl<'ast> Visit<'ast> for FactVisitor {
 }
 
 impl FactVisitor {
+    fn record_safety_contract(&mut self, attrs: &[Attribute], span: Span, kind: &str) {
+        let docs = Docs::from_attrs(attrs);
+        if docs.unknown {
+            self.documentation_limitations.push(format!(
+                "line {}: unsafe contract documentation requires conditional/nonliteral evaluation",
+                span_start_line(span)
+            ));
+        } else if !docs.safety_section() {
+            self.record_finding(
+                "rust.safety.missing-safety-docs",
+                kind,
+                span,
+                "unsafe API has no Markdown Safety heading with nonempty contract content",
+            );
+        }
+    }
+
     fn visit_function_item(&mut self, item: &Item, function: &ItemFn) {
         self.lexical.enter(
             "function",
@@ -918,6 +966,8 @@ impl FactVisitor {
         let test_scope = module.ident == "tests" || has_test_attrs(&module.attrs);
         self.test_scope_depth += usize::from(test_scope);
         self.module_stack.push(module.ident.to_string());
+        let hidden = Docs::from_attrs(&module.attrs).hidden;
+        self.documentation_hidden_depth += usize::from(hidden);
         self.lexical.enter(
             "module",
             module.span(),
@@ -927,29 +977,35 @@ impl FactVisitor {
         visit::visit_item(self, item);
         self.lexical.leave();
         self.module_stack.pop();
+        self.documentation_hidden_depth -= usize::from(hidden);
         self.test_scope_depth = self
             .test_scope_depth
             .saturating_sub(usize::from(test_scope));
     }
 
     fn record_trait(&mut self, item: &syn::ItemTrait) {
-        self.record_public_api(&item.vis, &item.attrs);
+        if is_public(&item.vis) {
+            for member in &item.items {
+                if let syn::TraitItem::Fn(method) = member
+                    && method.sig.unsafety.is_some()
+                {
+                    self.bump_escape("unsafe_fn", method.sig.fn_token.span);
+                    self.record_safety_contract(
+                        &method.attrs,
+                        method.sig.fn_token.span,
+                        "unsafe-trait-method",
+                    );
+                }
+            }
+        }
         if item.unsafety.is_none() {
             return;
         }
         self.bump_escape("unsafe_trait", item.trait_token.span);
-        if !has_safety_docs(&item.attrs) {
-            self.record_finding(
-                "rust.safety.missing-safety-docs",
-                "unsafe-trait",
-                item.trait_token.span,
-                "unsafe trait does not document its Safety contract",
-            );
-        }
+        self.record_safety_contract(&item.attrs, item.trait_token.span, "unsafe-trait");
     }
 
     fn record_enum(&mut self, item: &ItemEnum) {
-        self.record_public_api(&item.vis, &item.attrs);
         let line = span_start_line(item.enum_token.span);
         let module_key = self.current_module_key();
         let variant_field_count = item
@@ -980,16 +1036,10 @@ impl FactVisitor {
 
     fn record_fn(&mut self, item: &ItemFn) {
         self.function_count += 1;
-        self.record_public_api(&item.vis, &item.attrs);
         if item.sig.unsafety.is_some() {
             self.bump_escape("unsafe_fn", item.sig.fn_token.span);
-            if is_public(&item.vis) && !has_safety_docs(&item.attrs) {
-                self.record_finding(
-                    "rust.safety.missing-safety-docs",
-                    "unsafe-function",
-                    item.sig.fn_token.span,
-                    "public unsafe function has no # Safety documentation section",
-                );
+            if is_public(&item.vis) {
+                self.record_safety_contract(&item.attrs, item.sig.fn_token.span, "unsafe-function");
             }
         }
         if returns_container_ref(&item.sig.output) {
@@ -1025,6 +1075,16 @@ impl FactVisitor {
         let mut method_count = 0;
         for method in methods {
             method_count += 1;
+            if method.sig.unsafety.is_some() {
+                self.bump_escape("unsafe_fn", method.sig.fn_token.span);
+                if item.trait_.is_none() && is_public(&method.vis) {
+                    self.record_safety_contract(
+                        &method.attrs,
+                        method.sig.fn_token.span,
+                        "unsafe-method",
+                    );
+                }
+            }
             self.record_method_metrics(&owner, method);
         }
         self.record_impl_fact(item, method_count);
@@ -1035,7 +1095,11 @@ impl FactVisitor {
             return;
         }
         self.bump_escape("unsafe_impl", item.impl_token.span);
-        if !self.has_safety_rationale(item.impl_token.span) {
+        if !self.has_safety_rationale(
+            item.unsafety
+                .as_ref()
+                .map_or(item.impl_token.span, |token| token.span),
+        ) {
             self.record_finding(
                 "rust.safety.undocumented-unsafe",
                 "unsafe-impl",
@@ -1190,13 +1254,12 @@ impl FactVisitor {
     }
 
     fn record_mod(&mut self, item: &syn::ItemMod) {
-        self.record_public_api(&item.vis, &item.attrs);
-        let module_key = child_module_key(&self.module_key, &item.ident.to_string());
+        let module_key = child_module_key(&self.current_module_key(), &item.ident.to_string());
         self.child_modules.push(module_key.clone());
         if item.content.is_none()
             && let Some(path) = module_file_path(
                 &self.path,
-                &self.module_key,
+                &self.module_stack,
                 &item.ident.to_string(),
                 &item.attrs,
             )
@@ -1205,6 +1268,9 @@ impl FactVisitor {
                 module_key,
                 path,
                 line: span_start_line(item.mod_token.span),
+                documentation_hidden: self.documentation_hidden
+                    || self.documentation_hidden_depth > 0
+                    || Docs::from_attrs(&item.attrs).hidden,
                 test_code: has_test_attrs(&item.attrs)
                     || self
                         .module_stack
@@ -1218,14 +1284,12 @@ impl FactVisitor {
     }
 
     fn record_static(&mut self, item: &ItemStatic) {
-        self.record_public_api(&item.vis, &item.attrs);
         if matches!(item.mutability, syn::StaticMutability::Mut(_)) {
             self.bump_escape("static_mut", item.static_token.span);
         }
     }
 
     fn record_struct(&mut self, item: &ItemStruct) {
-        self.record_public_api(&item.vis, &item.attrs);
         let (shape, field_count) = match &item.fields {
             Fields::Named(fields) => ("named", fields.named.len()),
             Fields::Unnamed(fields) => ("tuple", fields.unnamed.len()),
@@ -1251,7 +1315,6 @@ impl FactVisitor {
     }
 
     fn record_use(&mut self, item: &ItemUse) {
-        self.record_public_api(&item.vis, &item.attrs);
         collect_use_tree(
             ("", None),
             &item.tree,
@@ -1719,27 +1782,32 @@ fn child_module_key(parent: &str, child: &str) -> String {
 
 fn module_file_path(
     current_path: &str,
-    parent_module: &str,
+    inline_modules: &[String],
     child_name: &str,
     attrs: &[Attribute],
 ) -> Option<String> {
     let current = Path::new(current_path);
     let current_dir = current.parent().unwrap_or_else(|| Path::new(""));
-    if let Some(attr_path) = path_attr_value(attrs) {
-        return Some(normalize_path(
-            &current_dir.join(attr_path).to_string_lossy(),
-        ));
-    }
-
-    let child_dir = if current
+    let mut child_dir = if current
         .file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name == "lib.rs" || name == "main.rs" || name == "mod.rs")
     {
         current_dir.to_path_buf()
     } else {
-        current_dir.join(parent_module.rsplit("::").next().unwrap_or(parent_module))
+        current_dir.join(current.file_stem().unwrap_or_default())
     };
+    for module in inline_modules {
+        child_dir.push(module);
+    }
+    if let Some(attr_path) = path_attr_value(attrs) {
+        let directory = if inline_modules.is_empty() {
+            current_dir
+        } else {
+            &child_dir
+        };
+        return Some(normalize_path(&directory.join(attr_path).to_string_lossy()));
+    }
     let candidates = [
         child_dir.join(format!("{child_name}.rs")),
         child_dir.join(child_name).join("mod.rs"),
@@ -1748,24 +1816,6 @@ fn module_file_path(
         .iter()
         .find(|candidate| candidate.exists())
         .map(|candidate| normalize_path(&candidate.to_string_lossy()))
-}
-
-fn has_docs(attrs: &[Attribute]) -> bool {
-    attrs
-        .iter()
-        .any(|attr| path_to_string(attr.path()) == "doc")
-}
-
-fn has_safety_docs(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        path_to_string(attr.path()) == "doc"
-            && attr
-                .meta
-                .to_token_stream()
-                .to_string()
-                .to_ascii_lowercase()
-                .contains("safety")
-    })
 }
 
 fn path_attr_value(attrs: &[Attribute]) -> Option<String> {
@@ -2073,6 +2123,15 @@ impl S { #[expect(unused)] fn method(&self) {} }
     }
 
     #[test]
+    fn documentation_members_do_not_recalibrate_structural_public_surface() {
+        let observed = facts(
+            "pub struct Record { pub value: u8 }\nimpl Record { pub fn value(&self) -> u8 { self.value } }\n#[doc(hidden)] pub fn hidden() {}\n",
+        );
+        assert_eq!(observed.public_api_count, 2);
+        assert_eq!(observed.documentation_public_api_count, 3);
+    }
+
+    #[test]
     fn public_reexports_contribute_to_api_surface() {
         let undocumented = facts("pub use crate::service::run;");
         assert_eq!(undocumented.public_api_count, 1);
@@ -2198,7 +2257,9 @@ mod test_support;
         assert_eq!(facts.source_line_count, 3);
         assert_eq!(facts.source_nonblank_line_count, 1);
         assert_eq!(facts.source_comment_line_count, 2);
-        assert!(facts.has_crate_docs);
+        assert!(!facts.has_crate_docs);
+        assert!(facts.crate_documentation_unknown);
+        assert!(!facts.documentation_limitations.is_empty());
         assert!(facts.functions.is_empty());
     }
 

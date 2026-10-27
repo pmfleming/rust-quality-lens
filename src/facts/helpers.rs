@@ -462,6 +462,7 @@ mod tests {
             module_key: "test_support".to_string(),
             path: "src/test_support.rs".to_string(),
             test_code: true,
+            documentation_hidden: false,
         });
         let mut child = FileFacts::test_fact("src/test_support/nested.rs", "test_support::nested");
         child.package_name = "demo".to_string();

@@ -1,7 +1,13 @@
 //! Shared path and identity utilities for the bundled syntax extractors.
 
+/// Authored documentation inventory with explicit hidden/generated-scope limits.
+pub mod documentation;
+/// Syntax-token Halstead counts; not a prediction of implementation time.
 pub mod halstead;
+/// Snapshot-local type bindings; not compiler or external API reachability.
 pub mod lexical;
+/// Adjacent comment-token rationales for unsafe operations, not soundness proofs.
+pub mod safety_comments;
 
 use std::env;
 use std::fs;

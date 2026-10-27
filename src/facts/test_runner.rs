@@ -271,6 +271,7 @@ path = "tests/integration.rs"
             module_key: "tests".to_string(),
             path: linked_test.to_string_lossy().to_string(),
             test_code: true,
+            documentation_hidden: false,
         });
         let paths = correctness_paths(&config, &[source_fact]);
         assert!(

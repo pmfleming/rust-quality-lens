@@ -104,9 +104,19 @@ pub(crate) struct FileGraphFacts {
     pub(crate) unsupported_patterns: Vec<String>,
     pub(crate) public_api_count: usize,
     #[serde(default)]
-    pub(crate) documented_public_api_count: usize,
+    pub(crate) documentation_public_api_count: Option<usize>,
+    #[serde(default)]
+    pub(crate) documentation_documented_public_api_count: Option<usize>,
     #[serde(default)]
     pub(crate) has_crate_docs: bool,
+    #[serde(default)]
+    pub(crate) documentation_hidden: bool,
+    #[serde(default)]
+    pub(crate) crate_documentation_unknown: bool,
+    #[serde(default)]
+    pub(crate) documentation_limitations: Vec<String>,
+    #[serde(default)]
+    pub(crate) safety_comment_limitations: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -115,6 +125,8 @@ pub(crate) struct ModuleFileFact {
     pub(crate) path: String,
     #[serde(default)]
     pub(crate) test_code: bool,
+    #[serde(default)]
+    pub(crate) documentation_hidden: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -330,6 +342,78 @@ impl RunContext {
 
     pub(crate) fn source_confidence(&self) -> serde_json::Value {
         crate::measurement::source_confidence_from_inventory(&self.source_files, &self.source_facts)
+    }
+
+    pub(crate) fn documentation_confidence(&self, include_safety: bool) -> serde_json::Value {
+        Self::add_documentation_confidence(
+            self.source_confidence(),
+            &self.source_facts,
+            include_safety,
+        )
+    }
+
+    pub(crate) fn file_documentation_confidence(
+        &self,
+        fact: &FileFacts,
+        include_safety: bool,
+    ) -> serde_json::Value {
+        let confidence = crate::measurement::source_confidence_from_inventory(
+            &[std::path::PathBuf::from(&fact.path)],
+            std::slice::from_ref(fact),
+        );
+        Self::add_documentation_confidence(confidence, std::slice::from_ref(fact), include_safety)
+    }
+
+    fn add_documentation_confidence(
+        mut confidence: serde_json::Value,
+        facts: &[FileFacts],
+        include_safety: bool,
+    ) -> serde_json::Value {
+        let limitations = facts
+            .iter()
+            .flat_map(|fact| {
+                fact.graph
+                    .documentation_limitations
+                    .iter()
+                    .chain(
+                        fact.graph
+                            .safety_comment_limitations
+                            .iter()
+                            .filter(move |_| include_safety),
+                    )
+                    .map(|reason| serde_json::json!(format!("{}: {reason}", fact.path)))
+            })
+            .chain(
+                facts
+                    .iter()
+                    .filter(|fact| {
+                        fact.graph.documentation_public_api_count.is_none()
+                            || fact
+                                .graph
+                                .documentation_documented_public_api_count
+                                .is_none()
+                    })
+                    .map(|fact| {
+                        serde_json::json!(format!(
+                            "{}: helper lacks documentation model v2 counts",
+                            fact.path
+                        ))
+                    }),
+            )
+            .collect::<Vec<_>>();
+        if !limitations.is_empty() {
+            confidence["complete"] = serde_json::json!(false);
+            confidence["partial"] = serde_json::json!(true);
+            if let Some(unsupported) = confidence["unsupported_pattern"].as_array_mut() {
+                unsupported.extend(limitations);
+            }
+        }
+        confidence["confidence_scope"] = serde_json::json!(if include_safety {
+            "authored_documentation_and_safety"
+        } else {
+            "authored_documentation"
+        });
+        confidence
     }
 
     pub(crate) fn correctness_confidence(&self) -> serde_json::Value {

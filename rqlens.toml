@@ -2,8 +2,8 @@ project_name = "rust-quality-lens"
 project_root = "."
 # Measure implementation and integration tests, but not synthetic fixture programs.
 source_roots = [
-    "src", "rust_helpers/src", "compiler_helpers/src", "compiler_helpers/build.rs",
-    "tests/cli.rs", "tests/style_enforcement.rs", "tests/compiler_inventory.rs", "tests/source_expansion.rs",
+    "src", "rust_helpers/src", "rust_helpers/tests", "compiler_helpers/src", "compiler_helpers/build.rs",
+    "tests/cli.rs", "tests/style_enforcement.rs", "tests/style_doc_contract.rs", "tests/native_documentation.rs", "tests/compiler_inventory.rs", "tests/source_expansion.rs",
     "tests/trust.rs", "tests/profiles.rs", "tests/lexical_ownership.rs",
     "tests/compiler_architecture.rs", "tests/compiler_architecture",
     "tests/testing_policy.rs", "tests/testing_policy", "tests/support",
