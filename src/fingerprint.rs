@@ -25,10 +25,24 @@ pub(crate) fn project_with_toolchain(
     if toolchain.rustc_version.is_none() || toolchain.cargo_version.is_none() {
         errors.push(json!("active Rust toolchain version is unavailable"));
     }
+    let lint_context = config
+        .verification
+        .lint_profile
+        .as_ref()
+        .map(|_| crate::lint_profiles::execution_context(&config.project_root));
+    if let Some(context) = &lint_context {
+        errors.extend(
+            context["read_errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
+    }
     let inputs = json!({
         "source": source["digest"],
         "helper": helper["digest"],
-        "config": config,
+        "config": {"configuration": config, "lint_profile_execution_context": lint_context},
         "git": git,
         "toolchain": toolchain,
         "generator_version": env!("CARGO_PKG_VERSION"),

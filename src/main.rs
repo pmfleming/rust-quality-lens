@@ -22,6 +22,7 @@ mod findings;
 mod fingerprint;
 #[cfg(test)]
 mod labeled_evaluation;
+mod lint_profiles;
 mod measurement;
 mod outcomes;
 mod performance;

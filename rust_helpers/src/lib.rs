@@ -31,6 +31,9 @@ pub fn qualify(module_stack: &[String], name: &str) -> String {
 }
 
 /// Reads the newline-delimited source paths passed to an extraction helper.
+///
+/// # Errors
+/// Returns an error when the file cannot be read as UTF-8 text.
 pub fn read_paths_file(path: &str) -> Result<Vec<String>, String> {
     let content = fs::read_to_string(path)
         .map_err(|error| format!("error reading paths file '{path}': {error}"))?;
@@ -79,6 +82,7 @@ pub fn module_key_for_path(path: &str) -> String {
 }
 
 /// Computes the stable non-cryptographic hash used for clone identities.
+#[must_use = "hashing has no side effects; use the returned identity"]
 pub fn stable_hash(text: &str) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in text.as_bytes() {

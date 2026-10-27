@@ -235,6 +235,21 @@ expires = "2026-12-31"
 Waivable findings accepted by active waivers remain visible in `policy_report.json`
 and in SARIF as accepted suppressions. Expired waivers no longer suppress findings.
 
+### Select curated lint recommendations
+
+```bash
+rqlens lint-profiles
+rqlens lint-profiles library-v1
+```
+
+Opt into `verification.lint_profile = "library-v1"`, `"application-v1"`, or
+`"google-v1"`. A selected profile adds an executed Clippy check without replacing
+the baseline check. Library-only obligations use library targets; application
+internals are not universally required to satisfy them. Evidence records the
+versioned registry, selected lints, actual backend, scope and authored exceptions.
+These finite recommendations are **not whole-guide compliance**. See
+[profiles, guide mappings and limitations](docs/lint-profiles.md).
+
 ### Review testing value
 
 Opt into behavior ownership and test-value review without changing coverage scores:

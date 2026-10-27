@@ -110,3 +110,35 @@ project claims complete generated API coverage, Windows runtime validation, or a
 full strict-gate pass. Existing source/hotspot ceilings remain failing and unchanged.
 
 **Step 2 completed** with separate commits in both repositories.
+
+### Step 3 — curated versioned lint profiles
+
+Added opt-in `application-v1`, `library-v1`, and `google-v1` profiles and
+`rqlens lint-profiles` inspection from one embedded registry. Exact guide IDs/URLs,
+lint defaults, role exceptions, backend versions/availability, command scope,
+configuration fingerprints and authored overrides accompany the extra executed
+Clippy check. Baseline commands are unchanged; unavailable tools/lints never pass.
+See [profile contract](lint-profiles.md) and [self-pilot](style-step-3-lens.md).
+
+Five independent coordinator contracts cover actual gating, library/application
+scope, explicit exceptions, invalid selection and Cargo-home freshness. They
+prompted inclusion of global Cargo configuration in freshness; final review also
+separated tested stable releases from nightly prereleases while accepting build
+metadata. All mapped official guide fragments resolve in the reviewed snapshots.
+New parsing/test hotspots were refactored without removing assertions.
+
+The self-pilot added a meaningful result-use contract to `stable_hash` and the
+actual Errors contract to `read_paths_file`: selected library diagnostics fall
+**19 → 17**, not a green profile. Scratchpad's independent **16-case consumer
+probe passes**; two result-use contracts in process metrics reduce Google-profile
+findings **25 → 23**. Two focused unit tests, two doctests, baseline Clippy and
+formatting pass there. Remaining findings, native uncertainty and self ceilings
+are retained; no budgets or exclusions were relaxed.
+
+Final coordinator validation: **232 workspace tests pass**, with nine existing
+ignored environment tests; all-target Clippy, formatting, bundle parity and
+package file-list checks pass. The final prerelease-metadata regression is
+additional to the workers' captured stable-tool pilots. Consumer report:
+`../scratchpad/docs/rqlens-style-step-3.md`.
+
+**Step 3 completed** with separate commits in both repositories.

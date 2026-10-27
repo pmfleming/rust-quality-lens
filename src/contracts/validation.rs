@@ -243,6 +243,23 @@ fn practice(value: &Value) -> Result<()> {
     if let Some(diagnostics) = value.get("diagnostics") {
         validate_diagnostics(diagnostics)?;
     }
+    if value["rule_id"] == "rust.official.clippy-profile" {
+        let profile = &value["lint_profile"];
+        ensure!(
+            profile["identity"]["id"].is_string() && profile["execution_attempted"].is_boolean(),
+            "selected lint profile requires execution identity"
+        );
+        ensure!(
+            !array(&profile["selected_lints"])?.is_empty(),
+            "empty selected lint evidence"
+        );
+        if value["status"] == "passed" {
+            ensure!(
+                profile["execution_attempted"] == true,
+                "profile selection alone cannot pass"
+            );
+        }
+    }
     Ok(())
 }
 

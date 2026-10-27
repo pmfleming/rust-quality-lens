@@ -10,7 +10,10 @@ pub(super) fn run(command: Commands) -> Result<()> {
     match command {
         Commands::Catalog(args) => print_catalog(&LensConfig::load(args.config)?),
         Commands::Init(args) => write_report(write_default_config(args.path, args.force), "config"),
-        Commands::ConfigSchema => print_json(&config_schema()),
+        Commands::ConfigSchema => print_json(&config_schema()?),
+        Commands::LintProfiles(args) => {
+            print_json(&crate::lint_profiles::inspect(args.profile.as_deref())?)
+        }
         Commands::ArtifactSchema(args) => print_json(&artifact_schemas(&args.tool)),
         _ => unreachable!("non-inspection command routed to inspection handler"),
     }

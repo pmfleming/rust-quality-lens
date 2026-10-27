@@ -485,6 +485,7 @@ fn practices_schema() -> Value {
         json!({
             "version": {"type": "integer"},
             "profile": {"type": "string"},
+            "lint_profile": {"type": ["object", "null"], "description": "Selected lint profile identity, not a conformance verdict; execution metadata belongs to rust.official.clippy-profile."},
             "summary": {"type": "object"},
             "checks": {
                 "type": "array",
@@ -497,7 +498,8 @@ fn practices_schema() -> Value {
                         "severity": {"type": "string", "enum": ["error", "warning", "advisory"]},
                         "status": {"type": "string", "enum": ["passed", "failed", "unavailable", "timed-out", "skipped"]},
                         "source": {"type": "string"},
-                        "evidence": {"type": "object"}
+                        "evidence": {"type": "object"},
+                        "lint_profile": crate::lint_profiles::evidence_schema()
                     },
                     "additionalProperties": true
                 }

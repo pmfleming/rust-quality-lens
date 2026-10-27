@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "registry_id": "rqlens.curated-lint-profiles",
+  "version": 1,
+  "tested_backend": {
+    "rustc_release": "1.95.0",
+    "clippy_version": "clippy 0.1.95",
+    "inventory_command": ["clippy-driver", "-W", "help"],
+    "other_versions": "Runtime lint availability/defaults and versions are inspected; equivalent diagnostic semantics on other releases are not certified."
+  },
+  "semantics": {
+    "opt_in": true,
+    "baseline": "The existing configured Cargo Clippy invocation with -D warnings is retained unchanged. A selected profile adds a separate executed check, not a selection-only pass.",
+    "selected_level": "warn",
+    "warning_policy": "-D warnings promotes emitted warnings to errors. Local allow/expect and Cargo/rustflags lint settings can affect results; no force-warn/forbid is imposed by a profile.",
+    "scope": "Cargo-selected host/targets/features only; library-v1 adds --lib rather than --all-targets. Dependencies, unselected cfg/features/platforms and generated/local suppression provenance are not comprehensively audited.",
+    "claims": "Finite tool-backed recommendations, not Rust/API/Google guide certification, rustfmt conformance to Google design, or safety proof.",
+    "suppression_inventory": "Authored lint-level attributes in configured source_roots are recorded without evaluating cfg_attr, macro expansion, group membership or per-item effective levels. Missing scan input is retained."
+  },
+  "lints": {
+    "missing_debug_implementations": {
+      "backend": "rustc-via-clippy",
+      "default_level_tested": "allow",
+      "selected_level": "warn",
+      "tool_url": "https://doc.rust-lang.org/rustc/lints/listing/allowed-by-default.html#missing-debug-implementations",
+      "applicability": "Compiler-visible public types in selected library targets; not private application implementation types.",
+      "guides": [{"guide": "Rust API Guidelines", "id": "C-DEBUG", "url": "https://rust-lang.github.io/api-guidelines/debuggability.html#c-debug", "coverage": "Debug implementation presence, not nonempty/useful output or secret-safe logging."}],
+      "limitations": ["A manual Debug implementation may be preferable to derive to avoid exposing sensitive fields.", "No C-DEBUG-NONEMPTY or semantic Debug quality claim."]
+    },
+    "clippy::must_use_candidate": {
+      "backend": "clippy",
+      "default_level_tested": "allow",
+      "selected_level": "warn",
+      "tool_url": "https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#must_use_candidate",
+      "applicability": "Clippy-recognized exported pure function/method candidates; not every semantically critical result.",
+      "guides": [{"guide": "Google Rust Style Guide", "id": "must_use-on-functions", "url": "https://google.github.io/styleguide/rustguide.html#must_use-on-functions", "coverage": "Heuristic annotation candidates only; result types already marked must_use have their own compiler obligation."}],
+      "limitations": ["Purity/criticality is not proven; Clippy's applicability may differ from guide intent.", "Application profile deliberately omits exported-API annotation requirements."]
+    },
+    "clippy::return_self_not_must_use": {
+      "backend": "clippy",
+      "default_level_tested": "allow",
+      "selected_level": "warn",
+      "tool_url": "https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#return_self_not_must_use",
+      "applicability": "Selected methods returning Self where Clippy considers discarding the result suspicious.",
+      "guides": [{"guide": "Google Rust Style Guide", "id": "must_use-on-functions", "url": "https://google.github.io/styleguide/rustguide.html#must_use-on-functions", "coverage": "Self-returning method subset, not all functions/types requiring must_use."}],
+      "limitations": ["Mutation/side effects may justify an intentional exception; review local reasoned allow/expect attributes."]
+    },
+    "clippy::missing_errors_doc": {
+      "backend": "clippy",
+      "default_level_tested": "allow",
+      "selected_level": "warn",
+      "tool_url": "https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#missing_errors_doc",
+      "applicability": "Exported Result-returning library functions recognized by Clippy.",
+      "guides": [{"guide": "Rust API Guidelines", "id": "C-FAILURE", "url": "https://rust-lang.github.io/api-guidelines/documentation.html#c-failure", "coverage": "Errors-section obligation only; not panic/safety content, completeness or usefulness."}],
+      "limitations": ["Does not establish that documented error cases match implementation behavior."]
+    },
+    "clippy::new_without_default": {
+      "backend": "clippy",
+      "default_level_tested": "warn",
+      "selected_level": "warn",
+      "tool_url": "https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#new_without_default",
+      "applicability": "Recognized public no-argument new constructors for which Default is applicable.",
+      "guides": [{"guide": "Rust API Guidelines", "id": "C-COMMON-TRAITS", "url": "https://rust-lang.github.io/api-guidelines/interoperability.html#c-common-traits", "coverage": "Recognized new/Default pair, not all appropriate standard traits."}, {"guide": "Google Rust Style Guide", "id": "implement-expected-api-sets-together", "url": "https://google.github.io/styleguide/rustguide.html#implement-expected-api-sets-together", "coverage": "Recognized new/Default pair only."}],
+      "limitations": ["Already warn-by-default on the tested backend; selecting it makes intent explicit rather than newly enabling it."]
+    },
+    "clippy::dbg_macro": {
+      "backend": "clippy",
+      "default_level_tested": "allow",
+      "selected_level": "warn",
+      "tool_url": "https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#dbg_macro",
+      "applicability": "dbg! invocations in configured application targets, including tests when selected.",
+      "guides": [{"guide": "Clippy project hygiene", "id": "dbg_macro", "url": "https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#dbg_macro", "coverage": "Tool-specific opt-in hygiene; not an official/Google-wide prohibition."}],
+      "limitations": ["Intentional diagnostics in development/tests can use reviewed local exceptions."]
+    },
+    "clippy::todo": {
+      "backend": "clippy",
+      "default_level_tested": "allow",
+      "selected_level": "warn",
+      "tool_url": "https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#todo",
+      "applicability": "todo! placeholder macro invocations in configured application targets.",
+      "guides": [{"guide": "Clippy project hygiene", "id": "todo", "url": "https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#todo", "coverage": "Executable placeholders only; comments/design decisions are not evaluated."}],
+      "limitations": ["This profile does not ban justified expect/unwrap/panic or certify their correctness."]
+    },
+    "clippy::undocumented_unsafe_blocks": {
+      "backend": "clippy",
+      "default_level_tested": "allow",
+      "selected_level": "warn",
+      "tool_url": "https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#undocumented_unsafe_blocks",
+      "applicability": "Unsafe blocks/impls within Clippy's configured compilation scope.",
+      "guides": [{"guide": "Google Rust Style Guide", "id": "unsafe-code", "url": "https://google.github.io/styleguide/rustguide.html#unsafe-code", "coverage": "Clippy comment recognition only, separate from the native extractor. Does not prove soundness, no-safe-alternative justification or benchmark necessity."}],
+      "limitations": ["Comment association and exceptions follow the installed Clippy, not a claim of exact equivalence with native evidence or all Google requirements."]
+    },
+    "clippy::wildcard_imports": {
+      "backend": "clippy",
+      "default_level_tested": "allow",
+      "selected_level": "warn",
+      "tool_url": "https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#wildcard_imports",
+      "applicability": "Module wildcard imports recognized by Clippy; enum wildcard imports use a separate unselected lint.",
+      "guides": [{"guide": "Google Rust Style Guide", "id": "dont-use-glob-imports", "url": "https://google.github.io/styleguide/rustguide.html#dont-use-glob-imports", "coverage": "Partial approximation. Google permits inline use super::*, context-specific enum globs, non-leaf pub reexports, private C++ namespace merging and reviewer-approved third-party preludes."}],
+      "limitations": ["Clippy's prelude/test/public reexport exemptions and clippy.toml settings are not Google's exact exception set.", "enum_glob_use is deliberately not selected: Google explicitly permits some enum globs. C++/reviewer exceptions may require a reasoned local allow/expect."]
+    }
+  },
+  "profiles": [
+    {
+      "id": "application-v1",
+      "version": 1,
+      "description": "Small application hygiene/safety-comment profile without exported-library Debug/must-use obligations.",
+      "target_selection": "configured",
+      "lints": ["clippy::dbg_macro", "clippy::todo", "clippy::undocumented_unsafe_blocks"],
+      "exceptions": ["Public Debug, must-use candidates and Errors-section obligations are not imposed on application internals.", "Tests/examples/benches are checked only when selected by verification.all_targets; local exceptions remain visible as authored observations."]
+    },
+    {
+      "id": "library-v1",
+      "version": 1,
+      "description": "Selected exported-library Debug, result-use and error-contract maintenance obligations.",
+      "target_selection": "libraries",
+      "lints": ["missing_debug_implementations", "clippy::must_use_candidate", "clippy::return_self_not_must_use", "clippy::missing_errors_doc", "clippy::new_without_default", "clippy::undocumented_unsafe_blocks"],
+      "exceptions": ["Only Cargo library targets receive these extra flags; the original configured baseline Clippy check still covers selected binaries/tests/examples.", "An application-only package without library targets cannot claim a passing library profile: Cargo target selection must succeed.", "Private implementation types, sensitive Debug output and justified result-discard exceptions require tool applicability or reviewed local exceptions, not automatic design judgments."]
+    },
+    {
+      "id": "google-v1",
+      "version": 1,
+      "description": "Conservative finite Google-guide-aligned recommendations, not a complete Google style profile.",
+      "target_selection": "configured",
+      "lints": ["clippy::undocumented_unsafe_blocks", "clippy::wildcard_imports", "clippy::must_use_candidate", "clippy::return_self_not_must_use", "clippy::new_without_default"],
+      "exceptions": ["Does not apply Chromium/Fuchsia-only rules or require rustfmt to enforce Google-wide design.", "Google's enum/prelude/C++ import exceptions are not all executable in Clippy; enum_glob_use is omitted and reviewed local exceptions are permitted.", "No blanket Debug/Serde/Send/Sync, non_exhaustive, ownership, panic or unstable-feature policy is inferred."]
+    }
+  ]
+}

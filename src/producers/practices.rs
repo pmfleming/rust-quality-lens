@@ -10,6 +10,7 @@ use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run};
 use crate::{config::LensConfig, toolchain::parse_version as parse_rust_version};
 
 mod flakiness;
+mod lint_profile;
 mod mutation;
 
 fn behavior_confidence(scope: &str, reasons: &[String]) -> Value {
@@ -23,7 +24,7 @@ fn behavior_confidence(scope: &str, reasons: &[String]) -> Value {
 
 pub(super) fn produce(config: &LensConfig, context: &crate::facts::RunContext) -> Result<Value> {
     let toolchain = &context.snapshot.toolchain;
-    let mut checks = official_checks(config);
+    let mut checks = official_checks(config, context)?;
     checks.extend(supply_chain_checks(config));
     checks.extend([
         unused_dependencies_check(config),
@@ -73,6 +74,7 @@ pub(super) fn produce(config: &LensConfig, context: &crate::facts::RunContext) -
     Ok(json!({
         "version": 2,
         "profile": "baseline",
+        "lint_profile": checks.iter().find_map(|check| check.get("lint_profile").map(|profile| profile["identity"].clone())),
         "toolchain": crate::toolchain::as_json(toolchain),
         "summary": {
             "check_count": checks.len(),
@@ -98,7 +100,7 @@ pub(super) fn produce(config: &LensConfig, context: &crate::facts::RunContext) -
     }))
 }
 
-fn official_checks(config: &LensConfig) -> Vec<Value> {
+fn official_checks(config: &LensConfig, context: &crate::facts::RunContext) -> Result<Vec<Value>> {
     let mut check_args = scoped_args(config, "check", true, false);
     check_args.push("--message-format=json".to_string());
     let mut clippy_args = scoped_args(config, "clippy", true, false);
@@ -108,7 +110,7 @@ fn official_checks(config: &LensConfig) -> Vec<Value> {
         "-D".to_string(),
         "warnings".to_string(),
     ]);
-    vec![
+    let mut checks = vec![
         cargo_check(
             config,
             "rust.official.rustfmt",
@@ -159,7 +161,11 @@ fn official_checks(config: &LensConfig) -> Vec<Value> {
             "https://doc.rust-lang.org/rustdoc/",
             BTreeMap::from([("RUSTDOCFLAGS".to_string(), "-D warnings".to_string())]),
         ),
-    ]
+    ];
+    if let Some(check) = lint_profile::check(config, &context.source_files)? {
+        checks.push(check);
+    }
+    Ok(checks)
 }
 
 fn supply_chain_checks(config: &LensConfig) -> Vec<Value> {

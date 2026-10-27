@@ -43,6 +43,7 @@ struct RawRustConfig {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct VerificationConfig {
+    pub(crate) lint_profile: Option<String>,
     pub(crate) timeout_seconds: u64,
     pub(crate) workspace: bool,
     pub(crate) all_targets: bool,
@@ -72,6 +73,7 @@ pub(crate) struct VerificationConfig {
 impl Default for VerificationConfig {
     fn default() -> Self {
         Self {
+            lint_profile: None,
             timeout_seconds: 600,
             workspace: true,
             all_targets: true,
@@ -653,6 +655,7 @@ impl LensConfig {
         let rust = raw.rust.unwrap_or_default();
         let identity_offline = rust.identity_offline.unwrap_or(true);
         let verification = raw.verification.unwrap_or_default().normalized();
+        crate::lint_profiles::validate_selection(verification.lint_profile.as_deref())?;
         // Resolve Cargo inputs once, before any measurement snapshot. Full
         // metadata may initialize Cargo.lock; the no-deps fallback stays useful
         // when optional dependencies are unavailable offline.
@@ -1094,8 +1097,8 @@ miri = false
     Ok(target)
 }
 
-pub(crate) fn config_schema() -> Value {
-    json!({
+pub(crate) fn config_schema() -> Result<Value> {
+    Ok(json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "https://example.local/rqlens.schema.json",
         "title": "rust-quality-lens config",
@@ -1131,6 +1134,7 @@ pub(crate) fn config_schema() -> Value {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
+                    "lint_profile": crate::lint_profiles::selection_schema()?,
                     "timeout_seconds": {"type": "integer", "minimum": 1, "default": 600},
                     "workspace": {"type": "boolean", "default": true},
                     "all_targets": {"type": "boolean", "default": true},
@@ -1227,7 +1231,7 @@ pub(crate) fn config_schema() -> Value {
                 }
             }
         }
-    })
+    }))
 }
 
 #[cfg(test)]

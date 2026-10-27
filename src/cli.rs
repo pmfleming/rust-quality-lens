@@ -19,6 +19,8 @@ pub(crate) enum Commands {
     Init(InitArgs),
     #[command(name = "config-schema")]
     ConfigSchema,
+    /// Inspect the versioned opt-in lint registry (or one profile), without running tools.
+    LintProfiles(LintProfileArgs),
     #[command(name = "artifact-schema")]
     ArtifactSchema(ArtifactSchemaArgs),
     /// Produce practice evidence only; failed child checks do not fail report publication.
@@ -37,6 +39,11 @@ pub(crate) enum Commands {
     Telemetry(TelemetryArgs),
     Ingest(IngestArgs),
     Validate(ValidationArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct LintProfileArgs {
+    pub(crate) profile: Option<String>,
 }
 
 #[derive(Args)]
