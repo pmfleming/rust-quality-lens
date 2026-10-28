@@ -20,13 +20,21 @@ pub(super) fn rust_facts_for_files(
     files: &[PathBuf],
     targets: &[CargoTarget],
 ) -> Result<Vec<FileFacts>> {
+    let roots = targets
+        .iter()
+        .map(|target| target.src_path.clone())
+        .collect::<Vec<_>>();
     let mut facts: Vec<FileFacts> =
-        helper_json_for_files(config, files, "rust_facts", "Rust fact extraction")?;
+        helper_json_for_files(config, files, "rust_facts", "Rust fact extraction", &roots)?;
     for fact in &mut facts {
         let metadata = target_metadata(config, &fact.path, targets);
         fact.target_kind = metadata.target_kind;
         fact.entrypoint_kind = metadata.entrypoint_kind;
         fact.is_entrypoint = fact.entrypoint_kind.is_some();
+        fact.is_crate_root = matches!(
+            fact.target_kind.as_str(),
+            "lib" | "bin" | "test" | "bench" | "example"
+        );
         fact.package_name = metadata.package_name;
         fact.target_name = metadata.target_name;
         fact.module_id = format!(
@@ -34,9 +42,147 @@ pub(super) fn rust_facts_for_files(
             fact.package_name, fact.target_name, fact.module_key
         );
         fact.identity_backend = metadata.identity_backend;
+        documentation_target_scope(fact, targets);
     }
+    mark_documentation_scopes(&mut facts);
     mark_test_module_findings(&mut facts);
     Ok(facts)
+}
+
+fn documentation_target_scope(fact: &mut FileFacts, targets: &[CargoTarget]) {
+    let path = documentation_path(&fact.path);
+    let roots = targets
+        .iter()
+        .filter(|target| documentation_path(&target.src_path.to_string_lossy()) == path)
+        .collect::<Vec<_>>();
+    fact.is_crate_root = roots.iter().any(|target| {
+        matches!(
+            target.kind.as_str(),
+            "lib" | "bin" | "test" | "bench" | "example"
+        )
+    });
+    fact.graph.documentation_cargo_roots = roots.iter().map(|target| serde_json::json!({"package_name": target.package_name,
+        "target_name": target.target_name, "kind": target.kind, "identity_backend": target.identity_backend})).collect();
+    let production = roots
+        .iter()
+        .any(|target| matches!(target.kind.as_str(), "lib" | "bin"));
+    let only_tests = !roots.is_empty()
+        && roots.iter().all(|target| {
+            matches!(target.kind.as_str(), "test" | "bench" | "example")
+                && target.identity_backend == "cargo_metadata"
+        });
+    fact.graph.documentation_test_scope |= !production && only_tests;
+    if roots
+        .iter()
+        .any(|target| target.package_name != fact.package_name)
+    {
+        fact.graph.documentation_scope_unknown = true;
+        fact.graph
+            .documentation_limitations
+            .push("shared source root has multiple Cargo package owners".into());
+        fact.graph
+            .documentation_production_limitations
+            .push("shared source root has multiple Cargo package owners".into());
+    }
+}
+
+fn mark_documentation_scopes(facts: &mut [FileFacts]) {
+    let mounts = ambiguous_documentation_mounts(facts);
+    for fact in facts.iter_mut() {
+        fact.graph.documentation_mount_ambiguous |=
+            mounts.contains(&documentation_path(&fact.path));
+    }
+    let ambiguous = documentation_paths(
+        facts,
+        |fact| fact.graph.documentation_mount_ambiguous,
+        |_| false,
+    );
+    let hidden = documentation_paths(
+        facts,
+        |fact| fact.graph.documentation_hidden,
+        |module| module.documentation_hidden,
+    );
+    let tests = documentation_paths(
+        facts,
+        |fact| fact.graph.documentation_test_scope,
+        |module| module.documentation_test_scope,
+    );
+    let unknown = documentation_paths(
+        facts,
+        |fact| fact.graph.documentation_scope_unknown,
+        |module| module.documentation_scope_unknown,
+    );
+    for fact in facts {
+        let path = documentation_path(&fact.path);
+        fact.graph.documentation_hidden |= hidden.contains(&path);
+        fact.graph.documentation_mount_ambiguous |= ambiguous.contains(&path);
+        fact.graph.documentation_test_scope |= tests.contains(&path);
+        if (unknown.contains(&path) || fact.graph.documentation_mount_ambiguous)
+            && !fact.graph.documentation_scope_unknown
+        {
+            fact.graph.documentation_scope_unknown = true;
+            let reason = if fact.graph.documentation_mount_ambiguous {
+                "source file has aliased module/Cargo mounts; contextual documentation scope is unknown"
+            } else {
+                "ancestor documentation/cfg/attribute scope is unknown"
+            };
+            fact.graph.documentation_limitations.push(reason.into());
+            fact.graph
+                .documentation_production_limitations
+                .push(reason.into());
+        }
+    }
+}
+fn documentation_path(path: &str) -> String {
+    normalize_slashes(canonical_or_original(&absolutize(path)))
+}
+fn ambiguous_documentation_mounts(facts: &[FileFacts]) -> std::collections::BTreeSet<String> {
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for fact in facts
+        .iter()
+        .filter(|fact| !fact.graph.documentation_cargo_roots.is_empty())
+    {
+        *counts.entry(documentation_path(&fact.path)).or_default() += 1;
+    }
+    for module in facts.iter().flat_map(|fact| &fact.graph.module_files) {
+        *counts.entry(documentation_path(&module.path)).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|(path, _)| path)
+        .collect()
+}
+
+fn documentation_paths(
+    facts: &[FileFacts],
+    root: fn(&FileFacts) -> bool,
+    link: fn(&crate::facts::ModuleFileFact) -> bool,
+) -> std::collections::BTreeSet<String> {
+    let mut paths = facts
+        .iter()
+        .filter(|fact| root(fact))
+        .map(|fact| documentation_path(&fact.path))
+        .collect::<std::collections::BTreeSet<_>>();
+    loop {
+        let discovered = facts
+            .iter()
+            .flat_map(|fact| {
+                fact.graph
+                    .module_files
+                    .iter()
+                    .filter(|module| {
+                        link(module) || paths.contains(&documentation_path(&fact.path))
+                    })
+                    .map(|module| documentation_path(&module.path))
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let additions = discovered.difference(&paths).cloned().collect::<Vec<_>>();
+        if additions.is_empty() {
+            return paths;
+        }
+        paths.extend(additions);
+    }
 }
 
 fn mark_test_module_findings(facts: &mut [FileFacts]) {
@@ -71,7 +217,7 @@ pub(crate) fn ast_clone_facts_for_files(
     config: &LensConfig,
     files: &[PathBuf],
 ) -> Result<Vec<AstCloneFact>> {
-    helper_json_for_files(config, files, "ast_hasher", "AST clone extraction")
+    helper_json_for_files(config, files, "ast_hasher", "AST clone extraction", &[])
 }
 
 fn helper_json_for_files<T: serde::de::DeserializeOwned>(
@@ -79,6 +225,7 @@ fn helper_json_for_files<T: serde::de::DeserializeOwned>(
     files: &[PathBuf],
     bin: &str,
     label: &str,
+    crate_roots: &[PathBuf],
 ) -> Result<Vec<T>> {
     if files.is_empty() {
         return Ok(Vec::new());
@@ -91,6 +238,7 @@ fn helper_json_for_files<T: serde::de::DeserializeOwned>(
     let mut command = Command::new(&helper);
     command.arg(temp.path()).current_dir(&config.project_root);
     if bin == "rust_facts" {
+        command.env("RQLENS_CRATE_ROOTS", env::join_paths(crate_roots)?);
         command.env(
             "RQLENS_SOURCE_ROOTS",
             env::join_paths(config.source_roots.iter().map(PathBuf::from))?,
@@ -463,6 +611,8 @@ mod tests {
             path: "src/test_support.rs".to_string(),
             test_code: true,
             documentation_hidden: false,
+            documentation_test_scope: false,
+            documentation_scope_unknown: false,
         });
         let mut child = FileFacts::test_fact("src/test_support/nested.rs", "test_support::nested");
         child.package_name = "demo".to_string();

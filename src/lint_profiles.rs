@@ -240,6 +240,36 @@ fn inherited_environment() -> BTreeMap<String, String> {
         .collect()
 }
 
+pub(crate) fn command_arguments(
+    config: &crate::config::LensConfig,
+    profile: &Profile,
+) -> Vec<String> {
+    let libraries = profile.target_selection == "libraries";
+    let mut arguments = config
+        .verification
+        .cargo_arguments("clippy", !libraries, false);
+    if libraries {
+        arguments.push("--lib".into());
+    }
+    arguments.extend(
+        [
+            "--message-format=json",
+            "--",
+            "-D",
+            "warnings",
+            "-D",
+            "unknown_lints",
+            "-D",
+            "renamed_and_removed_lints",
+        ]
+        .map(str::to_string),
+    );
+    for name in &profile.lints {
+        arguments.extend(["-W".into(), name.clone()]);
+    }
+    arguments
+}
+
 pub(crate) fn validate_selection(id: Option<&str>) -> Result<()> {
     if let Some(id) = id {
         registry()?.select(id)?;

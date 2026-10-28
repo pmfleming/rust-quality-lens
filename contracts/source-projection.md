@@ -26,6 +26,23 @@ not trusted as RQLens decisions: projections recompute them. The unmodified inpu
 remains available in the evidence table. Active-waiver lookup is shared between
 policy and SARIF; disposition remains distinct from impact severity.
 
+## Stable authored API documentation projection
+
+`api_health.json` is also a shared source input. Model-v2 production coverage adds
+`rust.api.public-docs` findings under `records[i].findings[j]`. These count violating
+**files**, retain missing-item/crate counts, and have no invented item line.
+`origin` includes the actual parent `record_index`, `finding_index` and JSON
+pointer. Explicit test/hidden scope is excluded before this producer creates
+findings; unknown production scope retains incomplete rule coverage. Broader
+artifact partial confidence is not erased when a narrower included rule scope is
+complete. Policy and SARIF use the same normalized findings and per-rule coverage.
+
+The finite compiled API aliases use the existing practice projection instead;
+see `blocking-rule-coverage.md`. Original diagnostic identities and contributing
+check observations remain attached, and failed execution does not certify
+absence. This is not inference of compatible multi-engine scopes or a general
+promotion of arbitrary compiler IDs.
+
 ## Imported evidence
 
 `external_evidence`, also equal across reporters, retains each admitted import's

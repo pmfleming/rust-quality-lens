@@ -102,6 +102,8 @@ struct ModuleFileFact {
     line: usize,
     test_code: bool,
     documentation_hidden: bool,
+    documentation_test_scope: bool,
+    documentation_scope_unknown: bool,
 }
 
 #[derive(Serialize)]
@@ -145,6 +147,11 @@ struct FactVisitor {
     documented_public_api_count: usize,
     documentation_public_api_count: usize,
     documentation_documented_public_api_count: usize,
+    documentation_production_public_api_count: usize,
+    documentation_production_documented_public_api_count: usize,
+    documentation_production_limitations: Vec<String>,
+    documentation_test_scope: bool,
+    documentation_scope_unknown: bool,
     has_crate_docs: bool,
     documentation_hidden: bool,
     crate_documentation_unknown: bool,
@@ -173,6 +180,12 @@ struct FactVisitor {
     block_depth: usize,
     #[serde(skip)]
     documentation_hidden_depth: usize,
+    #[serde(skip)]
+    documentation_test_depth: usize,
+    #[serde(skip)]
+    documentation_unknown_depth: usize,
+    #[serde(skip)]
+    is_cargo_crate_root: bool,
 }
 
 impl FactVisitor {
@@ -190,6 +203,12 @@ impl FactVisitor {
             path: normalize_path(path),
             module_key: module_key_for_path(path),
             rationales: Rationales::new(content),
+            is_cargo_crate_root: env::var_os("RQLENS_CRATE_ROOTS").is_some_and(|roots| {
+                let path = Path::new(path)
+                    .canonicalize()
+                    .unwrap_or_else(|_| Path::new(path).to_path_buf());
+                env::split_paths(&roots).any(|root| root.canonicalize().unwrap_or(root) == path)
+            }),
             source_line_count,
             source_nonblank_line_count,
             source_comment_line_count,
@@ -727,6 +746,13 @@ impl<'ast> Visit<'ast> for FactVisitor {
         let docs = Inventory::collect(file);
         self.documentation_public_api_count = docs.public_api_count;
         self.documentation_documented_public_api_count = docs.documented_public_api_count;
+        self.documentation_production_public_api_count = docs.production_public_api_count;
+        self.documentation_production_documented_public_api_count =
+            docs.production_documented_public_api_count;
+        self.documentation_production_limitations = docs.production_documentation_limitations;
+        self.documentation_test_scope = docs.documentation_test_scope;
+        self.documentation_scope_unknown =
+            rust_quality_lens_helpers::documentation::scope_unknown(&file.attrs);
         self.has_crate_docs = docs.has_crate_docs;
         self.documentation_hidden = docs.documentation_hidden;
         self.crate_documentation_unknown = docs.crate_documentation_unknown;
@@ -968,6 +994,10 @@ impl FactVisitor {
         self.module_stack.push(module.ident.to_string());
         let hidden = Docs::from_attrs(&module.attrs).hidden;
         self.documentation_hidden_depth += usize::from(hidden);
+        let test_only = rust_quality_lens_helpers::documentation::test_only(&module.attrs);
+        self.documentation_test_depth += usize::from(test_only);
+        let unknown = rust_quality_lens_helpers::documentation::scope_unknown(&module.attrs);
+        self.documentation_unknown_depth += usize::from(unknown);
         self.lexical.enter(
             "module",
             module.span(),
@@ -978,6 +1008,8 @@ impl FactVisitor {
         self.lexical.leave();
         self.module_stack.pop();
         self.documentation_hidden_depth -= usize::from(hidden);
+        self.documentation_test_depth -= usize::from(test_only);
+        self.documentation_unknown_depth -= usize::from(unknown);
         self.test_scope_depth = self
             .test_scope_depth
             .saturating_sub(usize::from(test_scope));
@@ -1260,6 +1292,7 @@ impl FactVisitor {
             && let Some(path) = module_file_path(
                 &self.path,
                 &self.module_stack,
+                self.is_cargo_crate_root,
                 &item.ident.to_string(),
                 &item.attrs,
             )
@@ -1268,6 +1301,12 @@ impl FactVisitor {
                 module_key,
                 path,
                 line: span_start_line(item.mod_token.span),
+                documentation_scope_unknown: self.documentation_scope_unknown
+                    || self.documentation_unknown_depth > 0
+                    || rust_quality_lens_helpers::documentation::scope_unknown(&item.attrs),
+                documentation_test_scope: self.documentation_test_scope
+                    || self.documentation_test_depth > 0
+                    || rust_quality_lens_helpers::documentation::test_only(&item.attrs),
                 documentation_hidden: self.documentation_hidden
                     || self.documentation_hidden_depth > 0
                     || Docs::from_attrs(&item.attrs).hidden,
@@ -1783,15 +1822,17 @@ fn child_module_key(parent: &str, child: &str) -> String {
 fn module_file_path(
     current_path: &str,
     inline_modules: &[String],
+    is_crate_root: bool,
     child_name: &str,
     attrs: &[Attribute],
 ) -> Option<String> {
     let current = Path::new(current_path);
     let current_dir = current.parent().unwrap_or_else(|| Path::new(""));
-    let mut child_dir = if current
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name == "lib.rs" || name == "main.rs" || name == "mod.rs")
+    let mut child_dir = if is_crate_root
+        || current
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "lib.rs" || name == "main.rs" || name == "mod.rs")
     {
         current_dir.to_path_buf()
     } else {

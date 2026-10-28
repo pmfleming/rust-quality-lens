@@ -52,6 +52,7 @@ pub(crate) fn run_check(
             crate::findings::source(config, file, documents.get(file)),
         )
     };
+    let api = source_findings("api_health.json");
     let reliability = source_findings("reliability_findings.json");
     let architecture = source_findings("architecture_rules.json");
     let test_quality = source_findings("test_quality.json");
@@ -61,6 +62,7 @@ pub(crate) fn run_check(
     input_failures.extend(external_input_failures(config, &external_evidence.reasons));
     let classified = [
         &practices,
+        &api,
         &reliability,
         &architecture,
         &test_quality,
@@ -142,6 +144,8 @@ pub(crate) fn run_check(
         "artifact_status": inputs.status,
         "input_failures": input_failures,
         "test_failures": test_failures,
+        "api_findings": api.active.iter().chain(practices.active.iter().filter(|finding| crate::findings::api::artifact(finding["rule_id"].as_str().unwrap_or_default()).is_some())).collect::<Vec<_>>(),
+        "api_rule_coverage": crate::findings::api::coverage_view(config, documents),
         "practice_evidence": practice_projection.evidence,
         "practice_failures": practices.errors,
         "practice_warnings": practices.warnings,
@@ -437,6 +441,7 @@ fn evaluate_policy_rules<'a>(
                 "rule_id": rule_id,
                 "level": rule.level.as_str(),
                 "maximum": rule.max,
+                "counting_unit": crate::findings::api::counting_unit(rule_id),
                 "observed": complete.then_some(observed),
                 "observed_findings": observed,
                 "excess": complete.then_some(observed.saturating_sub(rule.max)),

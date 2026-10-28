@@ -5,7 +5,7 @@ use crate::config::LensConfig;
 use crate::facts::RunContext;
 use crate::tool::MeasureTool;
 
-mod api_health;
+pub(crate) mod api_health;
 mod architecture_rules;
 mod clones;
 mod cohesion;

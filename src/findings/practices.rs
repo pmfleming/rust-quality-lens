@@ -43,6 +43,11 @@ pub(crate) fn project(config: &LensConfig, document: Option<&Value>) -> Practice
         group.finding["observations"] = json!(group.observations);
         group.finding
     }));
+    let aliases = findings
+        .iter()
+        .flat_map(|finding| super::api::profile::aliases(config, &source, finding))
+        .collect::<Vec<_>>();
+    findings.extend(aliases);
     super::policy_context(config, &mut findings);
     PracticeProjection {
         findings,

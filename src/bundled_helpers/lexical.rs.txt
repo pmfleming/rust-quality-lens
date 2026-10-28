@@ -7,7 +7,7 @@ use syn::{GenericParam, Generics, Item, UseTree};
 /// A serialized lexical scope with its snapshot-local ID, parent, kind and module.
 ///
 /// IDs include source coordinates and are not stable identities across edits.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ScopeRecord {
     id: String,
     parent_id: Option<String>,

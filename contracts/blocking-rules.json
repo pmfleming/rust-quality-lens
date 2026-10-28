@@ -18,6 +18,12 @@
     "rust.official.rustfmt": "practices",
     "rust.official.cargo-check": "practices",
     "rust.official.clippy": "practices",
+    "rust.official.clippy-profile": "practices",
+    "rust.api.public-docs": "api-docs",
+    "rust.api.public-debug": "api-profile",
+    "rust.api.must-use-self": "api-profile",
+    "rust.api.must-use-candidate": "api-profile",
+    "rust.imports.wildcard": "api-profile",
     "rust.official.tests": "practices",
     "rust.official.doctests": "practices",
     "rust.official.rustdoc": "practices",
@@ -44,7 +50,33 @@
     "rust.project.active-toolchain-compatible": "practices",
     "rust.project.pinned-toolchain-compatible": "practices"
   },
+  "profile_rules": {
+    "rust.api.public-debug": {"lint": "missing_debug_implementations", "diagnostic_code": "missing_debug_implementations", "target_selection": "libraries", "counting_unit": "exact-projected-compiler-diagnostic"},
+    "rust.api.must-use-self": {"lint": "clippy::return_self_not_must_use", "diagnostic_code": "clippy::return_self_not_must_use", "counting_unit": "exact-projected-compiler-diagnostic"},
+    "rust.api.must-use-candidate": {"lint": "clippy::must_use_candidate", "diagnostic_code": "clippy::must_use_candidate", "counting_unit": "exact-projected-compiler-diagnostic"},
+    "rust.imports.wildcard": {"lint": "clippy::wildcard_imports", "diagnostic_code": "clippy::wildcard_imports", "counting_unit": "exact-projected-compiler-diagnostic"}
+  },
   "families": {
+    "api-docs": {
+      "artifact": "api_health.json",
+      "prerequisites": ["Current validated artifact with model-v2 production documentation capability v1", "Complete included production source-file inventory and known authored documentation totals"],
+      "applicability": "One finding per included non-test, non-hidden source file with missing public item/member docs and/or missing Cargo crate-root docs. Missing-item totals are details, not the policy counting unit.",
+      "scope": "Configured authored syntax, not reachable compiled API; explicit hidden ancestry and syntactically test-only items/Cargo test, bench and example targets are excluded. Real Cargo roots, not lib/main filename guesses.",
+      "rationale": "Enforce explicit authored documentation obligations without inventing item locations or null-to-zero totals.",
+      "limitations": ["Unexpanded/generated/conditional production scope abstains", "A file-level result has no fabricated line region", "Syntax-public is not externally reachable API and prose usefulness is not established"],
+      "cases": {"positive": ["tests/api_policy.rs#native_documentation_counts_files_not_missing_items_and_projects_identically"], "negative": ["tests/api_policy.rs#native_documentation_repairs_hidden_test_and_custom_roots"], "unavailable": ["tests/api_policy.rs#native_unknown_missing_stale_and_disabled_evidence_never_becomes_zero"]},
+      "case_coverage": "Scoped real CLI producer/policy/SARIF cases; not whole-program certification"
+    },
+    "api-profile": {
+      "artifact": "rust_practices.json",
+      "prerequisites": ["Current validated practice artifact", "Explicit v1 API rule capability on an actually executed matching Clippy profile", "Known enabled individual lint and exact recorded command/scope/version evidence", "Successful nontruncated invocation on the registry-tested stable compiler/Clippy release for complete absence"],
+      "applicability": "Only the finite profile_rules mappings above. Original compiler identities/observations and profile scope/overrides remain attached. No arbitrary compiler/clippy ID obtains negative coverage.",
+      "scope": "Recorded selected Cargo targets/features/packages; public-debug requires library-only selection. Local allow/expect decisions remain possible and observable.",
+      "rationale": "Promote supported executed diagnostics, not guessed syntactic trait/attribute/import judgments.",
+      "limitations": ["Failed compilation retains observed positives but cannot certify complete absence for any mapped rule", "No profile, disabled lint, unavailable or untested backend release, or missing capability abstains", "Debug usefulness and must-use semantic necessity are not proved", "Wildcard rule is Clippy's module-glob subset; enum, super/test, prelude and public-reexport behavior is tested, not all Google/C++ exceptions"],
+      "cases": {"positive": ["tests/api_policy.rs#profile_positives_retain_original_identity_and_failed_execution_abstains"], "negative": ["tests/api_policy.rs#profile_repair_and_glob_exceptions_have_real_complete_negatives"], "unavailable": ["tests/api_policy.rs#profile_missing_disabled_and_failed_compile_cannot_establish_absence"]},
+      "case_coverage": "Scoped real CLI compiled cases and projection agreement; no global design certification"
+    },
     "reliability": {
       "artifact": "reliability_findings.json",
       "prerequisites": ["Current, validated, complete artifact", "Readable configured Rust sources", "Compatible rust_facts helper"],

@@ -1,4 +1,5 @@
 //! Stable source anchors shared by artifacts, review and exporters.
+pub(crate) mod api;
 pub(crate) mod practices;
 use crate::config::{LensConfig, PolicyWaiver};
 use serde_json::{Value, json};
@@ -25,7 +26,8 @@ pub(crate) fn is_waivable(finding: &Value) -> bool {
     )
 }
 
-pub(crate) const SOURCE_FILES: [(&str, &str); 3] = [
+pub(crate) const SOURCE_FILES: [(&str, &str); 4] = [
+    ("api_health.json", "/records"),
     ("reliability_findings.json", "/records"),
     ("architecture_rules.json", "/data/violations"),
     ("test_quality.json", "/data/findings"),
@@ -38,10 +40,22 @@ pub(crate) fn source(config: &LensConfig, file: &str, document: Option<&Value>) 
         .and_then(|(_, pointer)| document?.pointer(pointer)?.as_array())
         .cloned()
         .unwrap_or_default();
+    if file == "api_health.json" {
+        rows = rows.iter().enumerate().flat_map(|(record_index, row)| {
+            row["findings"].as_array().into_iter().flatten().enumerate().map(move |(finding_index, finding)| {
+                let mut finding = finding.clone();
+                finding["origin"] = json!({"artifact": file, "record_index": record_index, "finding_index": finding_index,
+                    "pointer": format!("/records/{record_index}/findings/{finding_index}")});
+                finding
+            })
+        }).collect();
+    }
     normalize_records(config, &mut rows);
     policy_context(config, &mut rows);
     for (index, row) in rows.iter_mut().enumerate() {
-        row["origin"] = json!({"artifact": file, "record_index": index});
+        if file != "api_health.json" {
+            row["origin"] = json!({"artifact": file, "record_index": index});
+        }
         row["policy_selected"] = json!(
             file != "reliability_findings.json"
                 || (row["severity"] != "advisory" && row["scope"] == "production")

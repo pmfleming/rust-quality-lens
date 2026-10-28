@@ -6,6 +6,8 @@ All notable changes to this project will be documented here. The format follows 
 
 ### Added
 
+- Supported opt-in API policy rules for authored production documentation, public Debug, selected must-use diagnostics and exception-aware Clippy wildcard imports. Explicit counting units, capability checks and shared JSON/policy/SARIF projection prevent missing or failed compilation from becoming negative evidence.
+
 - Opt-in versioned `application-v1`, `library-v1`, and `google-v1` lint recommendations, inspectable with `rqlens lint-profiles`. Selected profiles add an executed, warning-denying Clippy check with exact guide mappings, backend availability/version evidence, target scope and authored exceptions; they do not claim whole-guide conformance.
 
 - `rqlens enforce` produces fresh full evidence and applies strict policy gates in one command. `--practices-only` explicitly narrows production/CLI gating without bypassing configured rules. Report-only `verify` and opt-in `check` semantics are now explicit in CLI help and output.

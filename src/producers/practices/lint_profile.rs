@@ -17,7 +17,7 @@ pub(super) fn check(config: &LensConfig, paths: &[PathBuf]) -> Result<Option<Val
     };
     let registry = crate::lint_profiles::registry()?;
     let profile = registry.select(id)?;
-    let arguments = arguments(config, profile);
+    let arguments = crate::lint_profiles::command_arguments(config, profile);
     let backend = inspect_backend(config);
     let reason = backend.unavailability(profile);
     let attempted = reason.is_none();
@@ -46,34 +46,8 @@ pub(super) fn check(config: &LensConfig, paths: &[PathBuf]) -> Result<Option<Val
     check["lint_profile"] = selection(
         config, paths, &registry, profile, &arguments, &backend, attempted,
     );
+    check["api_rule_capabilities"] = crate::findings::api::profile::capabilities(profile);
     Ok(Some(check))
-}
-
-fn arguments(config: &LensConfig, profile: &Profile) -> Vec<String> {
-    let libraries = profile.target_selection == "libraries";
-    let mut arguments = config
-        .verification
-        .cargo_arguments("clippy", !libraries, false);
-    if libraries {
-        arguments.push("--lib".into());
-    }
-    arguments.extend(
-        [
-            "--message-format=json",
-            "--",
-            "-D",
-            "warnings",
-            "-D",
-            "unknown_lints",
-            "-D",
-            "renamed_and_removed_lints",
-        ]
-        .map(str::to_string),
-    );
-    for name in &profile.lints {
-        arguments.extend(["-W".into(), name.clone()]);
-    }
-    arguments
 }
 
 struct Backend {

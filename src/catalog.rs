@@ -148,7 +148,7 @@ fn task_definitions() -> Vec<TaskDefinition> {
             category: "quality",
             subcategory: "api",
             title: "API Documentation Health",
-            description: "Measures public-item and crate-level documentation evidence without treating coverage as correctness.",
+            description: "Measures authored documentation model v2 and production file-count policy obligations, with explicit hidden/test/unknown scope and no correctness claim.",
         },
         TaskDefinition {
             tool: MeasureTool::SemanticApi,
@@ -157,7 +157,7 @@ fn task_definitions() -> Vec<TaskDefinition> {
             category: "quality",
             subcategory: "api",
             title: "Reachable Public API",
-            description: "Optionally inventories compiler-derived reachable public API through cargo-public-api.",
+            description: "Optionally inventories compiler-derived reachable public API through cargo-public-api (separate from authored/profile-backed stable API policy rules).",
         },
         TaskDefinition {
             tool: MeasureTool::CompilerInventory,
@@ -193,7 +193,7 @@ fn task_definitions() -> Vec<TaskDefinition> {
             category: "quality",
             subcategory: "standards",
             title: "Rust Practices",
-            description: "Runs official Rust gates and records project maturity evidence without mixing them into architecture scores.",
+            description: "Runs official gates and opt-in Clippy profiles; finite stable API aliases require explicit executed capabilities, not arbitrary diagnostic absence.",
         },
         TaskDefinition {
             tool: MeasureTool::Locality,

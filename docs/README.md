@@ -8,6 +8,7 @@ This directory contains the design and interpretation notes for rust-quality-len
 - [Style-guide implementation campaign](style-guide-implementation.md): ordered implementation, two-worker pilots, validation and commit checkpoints
 - [Native documentation evidence](native-documentation.md): authored-item denominators, safety sections, comment association and unknown scope
 - [Curated lint profiles](lint-profiles.md): opt-in role-aware selections, guide mappings, backend evidence and exceptions
+- [Supported API policy rules](api-policy.md): explicit units, production documentation scope, compiled lint capabilities and fail-closed evaluation
 
 - [Project README](../README.md): installation, common commands, generated outputs, and external tools
 - [Quality model](quality-model.md): evidence classes, authoritative sources, confidence, and policy interpretation

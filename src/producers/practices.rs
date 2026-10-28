@@ -474,6 +474,8 @@ fn compiler_diagnostics(stdout: &str) -> Vec<Value> {
             Some(json!({
                 "rule_id": rule_id,
                 "code": code,
+                "package_id": message["package_id"],
+                "cargo_target": message["target"],
                 "severity": if level == "error" { "error" } else { "warning" },
                 "message": diagnostic["message"],
                 "rendered": diagnostic["rendered"],

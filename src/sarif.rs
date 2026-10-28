@@ -15,13 +15,21 @@ pub(crate) fn write(config: &LensConfig, output: Option<PathBuf>) -> Result<Path
     let mut rules = BTreeMap::<String, Value>::new();
     let mut results = Vec::new();
     let mut source_evidence = BTreeMap::new();
+    let mut coverage_documents = BTreeMap::new();
     for (file, _) in crate::findings::SOURCE_FILES {
         let document = read_optional(config, file)?;
         let findings = crate::findings::source(config, file, document.as_ref());
         add_source_findings(config, findings.iter(), &mut rules, &mut results);
+        if let Some(document) = &document {
+            coverage_documents.insert(file.to_string(), document.clone());
+        }
         source_evidence.insert(file, document);
     }
-    let practice_evidence = add_practice_results(config, &mut rules, &mut results)?;
+    let (practice_evidence, practice_document) =
+        add_practice_results(config, &mut rules, &mut results)?;
+    if let Some(document) = practice_document {
+        coverage_documents.insert("rust_practices.json".into(), document);
+    }
     let external = crate::external::current_findings(config);
     add_source_findings(config, external.findings.iter(), &mut rules, &mut results);
     let document = json!({
@@ -36,7 +44,7 @@ pub(crate) fn write(config: &LensConfig, output: Option<PathBuf>) -> Result<Path
                 }
             },
             "results": results,
-            "properties": {"external_evidence_reasons": external.reasons, "external_evidence": external.documents, "practice_evidence": practice_evidence, "source_evidence": source_evidence},
+            "properties": {"api_rule_coverage": crate::findings::api::coverage_view(config, &coverage_documents), "external_evidence_reasons": external.reasons, "external_evidence": external.documents, "practice_evidence": practice_evidence, "source_evidence": source_evidence},
         }]
     });
     let output = output.unwrap_or_else(|| config.output_dir.join("rqlens.sarif"));
@@ -90,11 +98,11 @@ fn add_practice_results(
     config: &LensConfig,
     rules: &mut BTreeMap<String, Value>,
     results: &mut Vec<Value>,
-) -> Result<Value> {
+) -> Result<(Value, Option<Value>)> {
     let document = read_optional(config, "rust_practices.json")?;
     let projection = crate::findings::practices::project(config, document.as_ref());
     add_source_findings(config, projection.findings.iter(), rules, results);
-    Ok(projection.evidence)
+    Ok((projection.evidence, document))
 }
 
 fn annotate_result(config: &LensConfig, finding: &Value, result: &mut Value) {

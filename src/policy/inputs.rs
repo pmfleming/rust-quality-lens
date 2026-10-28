@@ -74,6 +74,12 @@ impl Inputs {
     }
 
     pub(super) fn rule_unavailability(&self, config: &LensConfig, rule: &str) -> Option<String> {
+        if let Some(file) = crate::findings::api::artifact(rule) {
+            let Some(document) = self.documents.get(file) else {
+                return Some(format!("{file}: missing/invalid API evidence"));
+            };
+            return crate::findings::api::unavailability(config, rule, document);
+        }
         let Ok(contracts) =
             serde_json::from_str::<Value>(include_str!("../../contracts/blocking-rules.json"))
         else {

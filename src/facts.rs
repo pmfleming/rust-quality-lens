@@ -41,6 +41,8 @@ pub(crate) struct FileFacts {
     pub(crate) entrypoint_kind: Option<String>,
     #[serde(default)]
     pub(crate) is_entrypoint: bool,
+    #[serde(default)]
+    pub(crate) is_crate_root: bool,
     pub(crate) parse_status: String,
     #[serde(default)]
     pub(crate) syntax_backend: String,
@@ -71,6 +73,7 @@ impl FileFacts {
             target_kind: "module".to_string(),
             entrypoint_kind: None,
             is_entrypoint: false,
+            is_crate_root: false,
             parse_status: "ok".to_string(),
             syntax_backend: "syn".to_string(),
             syntax_error_count: 0,
@@ -108,6 +111,20 @@ pub(crate) struct FileGraphFacts {
     #[serde(default)]
     pub(crate) documentation_documented_public_api_count: Option<usize>,
     #[serde(default)]
+    pub(crate) documentation_production_public_api_count: Option<usize>,
+    #[serde(default)]
+    pub(crate) documentation_production_documented_public_api_count: Option<usize>,
+    #[serde(default)]
+    pub(crate) documentation_production_limitations: Vec<String>,
+    #[serde(default)]
+    pub(crate) documentation_test_scope: bool,
+    #[serde(default)]
+    pub(crate) documentation_scope_unknown: bool,
+    #[serde(default)]
+    pub(crate) documentation_cargo_roots: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub(crate) documentation_mount_ambiguous: bool,
+    #[serde(default)]
     pub(crate) has_crate_docs: bool,
     #[serde(default)]
     pub(crate) documentation_hidden: bool,
@@ -127,6 +144,10 @@ pub(crate) struct ModuleFileFact {
     pub(crate) test_code: bool,
     #[serde(default)]
     pub(crate) documentation_hidden: bool,
+    #[serde(default)]
+    pub(crate) documentation_test_scope: bool,
+    #[serde(default)]
+    pub(crate) documentation_scope_unknown: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

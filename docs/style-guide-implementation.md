@@ -142,3 +142,38 @@ additional to the workers' captured stable-tool pilots. Consumer report:
 `../scratchpad/docs/rqlens-style-step-3.md`.
 
 **Step 3 completed** with separate commits in both repositories.
+
+### Step 4 — supported API policy rules
+
+Registered five scoped stable rules: authored production documentation, public
+Debug, two selected must-use obligations and Clippy wildcard imports. Shared
+JSON/policy/SARIF projection preserves explicit units: native documentation counts
+violating **files**, while compiled rules count exact projected diagnostics.
+Disabled, stale, unsupported or failed compilation never establishes a clean
+negative; positive lower bounds remain visible. See [API contracts](api-policy.md)
+and [self-pilot evidence](style-step-4-lens.md).
+
+Independent tests exposed and fixed two false cleans: partial manifest fallback
+misclassified a custom Cargo root, and a hidden/test mount concealed the same
+file's production mount. Uncertain ownership now abstains, including descendants.
+Native rules require trustworthy target attribution; typed capability, scope,
+count/projection and backend checks reject malformed or unsupported evidence.
+A harmless duplicate source-root entry was removed; effective inventory and all
+budgets/exclusions remain unchanged.
+
+The self-pilot added useful `Debug` to public `ScopeRecord`, with a compiler-bound
+regression: Debug diagnostics **5 → 4**, total library-profile diagnostics
+**17 → 16**. Remaining failures and native uncertainty are retained. Scratchpad's
+separately built candidate and final frozen tool both pass its **25-case**
+consumer probe. Substantive crate/module/reexport docs improve `src/lib.rs` from
+zero to **3/3 documented items plus crate docs**; its root gate remains incomplete.
+Two focused tests, two doctests, strict rustdoc and formatting pass there.
+Consumer report: `../scratchpad/docs/rqlens-style-step-4.md`.
+
+Final lens validation: **253 workspace tests pass**, with nine existing ignored
+fixtures; all-target Clippy, rustdoc, formatting, bundle parity and package listing
+pass. All six independent coordinator API contracts pass unchanged after fixes.
+Source/hotspot ceilings still fail and were not weakened. This is scoped
+maintenance evidence, not style-guide certification or Windows runtime proof.
+
+**Step 4 completed** with separate commits in both repositories.

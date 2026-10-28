@@ -213,6 +213,16 @@ pub struct Inventory {
     pub crate_documentation_unknown: bool,
     /// Source-local reasons observed counts cannot establish complete documentation totals.
     pub documentation_limitations: Vec<String>,
+    /// Observed non-test public obligations, separate from diagnostic/structural counts.
+    pub production_public_api_count: usize,
+    /// Non-test obligations with known literal documentation.
+    pub production_documented_public_api_count: usize,
+    /// Uncertainty specifically within the non-test authored documentation scope.
+    pub production_documentation_limitations: Vec<String>,
+    /// File-level attributes syntactically require a test build.
+    pub documentation_test_scope: bool,
+    #[serde(skip)]
+    test_scope: bool,
     #[serde(skip)]
     module: Vec<String>,
     #[serde(skip)]
@@ -231,6 +241,8 @@ impl Inventory {
             has_crate_docs: docs.documented(),
             documentation_hidden: docs.hidden,
             crate_documentation_unknown: docs.unknown,
+            documentation_test_scope: test_only(&file.attrs),
+            test_scope: test_only(&file.attrs),
             ..Self::default()
         };
         inventory.note(&docs, file.span());
@@ -240,19 +252,40 @@ impl Inventory {
         }
         inventory.documentation_limitations.sort();
         inventory.documentation_limitations.dedup();
+        inventory.production_documentation_limitations.sort();
+        inventory.production_documentation_limitations.dedup();
         inventory
     }
 
     fn note(&mut self, docs: &Docs, span: Span) {
         if docs.unknown {
-            self.documentation_limitations.push(format!(
+            self.limit(format!(
                 "line {}: conditional/nonliteral documentation or scope requires expansion",
                 span.start().line
             ));
         }
     }
 
+    fn limit(&mut self, reason: String) {
+        if !self.test_scope {
+            self.production_documentation_limitations
+                .push(reason.clone());
+        }
+        self.documentation_limitations.push(reason);
+    }
+
+    fn with_scope(&mut self, attrs: &[Attribute], visit: impl FnOnce(&mut Self)) {
+        let previous = self.test_scope;
+        self.test_scope |= test_only(attrs);
+        visit(self);
+        self.test_scope = previous;
+    }
+
     fn count(&mut self, attrs: &[Attribute], public: bool) {
+        self.with_scope(attrs, |this| this.count_in_scope(attrs, public));
+    }
+
+    fn count_in_scope(&mut self, attrs: &[Attribute], public: bool) {
         let docs = Docs::from_attrs(attrs);
         self.note(
             &docs,
@@ -263,55 +296,14 @@ impl Inventory {
         if public && !docs.hidden {
             self.public_api_count += 1;
             self.documented_public_api_count += usize::from(docs.documented());
-        }
-    }
-}
-
-use syn::spanned::Spanned;
-impl<'ast> Visit<'ast> for Inventory {
-    fn visit_attribute(&mut self, attr: &'ast Attribute) {
-        let name = attr
-            .path()
-            .get_ident()
-            .map(ToString::to_string)
-            .unwrap_or_default();
-        if !matches!(
-            name.as_str(),
-            "doc"
-                | "cfg"
-                | "cfg_attr"
-                | "allow"
-                | "expect"
-                | "deny"
-                | "forbid"
-                | "repr"
-                | "deprecated"
-                | "must_use"
-                | "non_exhaustive"
-                | "inline"
-                | "cold"
-                | "track_caller"
-                | "no_mangle"
-                | "export_name"
-                | "link_name"
-                | "link"
-                | "unsafe"
-                | "path"
-                | "macro_use"
-                | "macro_export"
-                | "automatically_derived"
-                | "test"
-                | "ignore"
-                | "should_panic"
-        ) {
-            self.documentation_limitations.push(format!(
-                "line {}: attribute/derive expansion may generate documentation or public items",
-                attr.span().start().line
-            ));
+            if !self.test_scope {
+                self.production_public_api_count += 1;
+                self.production_documented_public_api_count += usize::from(docs.documented());
+            }
         }
     }
 
-    fn visit_item(&mut self, item: &'ast Item) {
+    fn item(&mut self, item: &Item) {
         let (attrs, visibility) = item_metadata(item);
         let docs = Docs::from_attrs(attrs);
         self.note(&docs, item.span());
@@ -329,6 +321,22 @@ impl<'ast> Visit<'ast> for Inventory {
         visit::visit_item(self, item);
         self.members_public = members;
     }
+}
+
+use syn::spanned::Spanned;
+impl<'ast> Visit<'ast> for Inventory {
+    fn visit_attribute(&mut self, attr: &'ast Attribute) {
+        if !inert_attribute(attr) {
+            self.limit(format!(
+                "line {}: attribute/derive expansion may generate documentation or public items",
+                attr.span().start().line
+            ));
+        }
+    }
+
+    fn visit_item(&mut self, item: &'ast Item) {
+        self.with_scope(item_metadata(item).0, |this| this.item(item));
+    }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         self.module.push(item.ident.to_string());
@@ -342,7 +350,7 @@ impl<'ast> Visit<'ast> for Inventory {
             match owner.as_ref().and_then(|owner| self.owners.get(owner)).copied().flatten() {
                 Some(true) => return,
                 Some(false) => {},
-                None if item.trait_.is_none() => self.documentation_limitations.push(format!("line {}: impl owner hidden status requires nonlocal/alias or ambiguous type resolution", item.span().start().line)),
+                None if item.trait_.is_none() => self.limit(format!("line {}: impl owner hidden status requires nonlocal/alias or ambiguous type resolution", item.span().start().line)),
                 None => {},
             }
         }
@@ -365,10 +373,12 @@ impl<'ast> Visit<'ast> for Inventory {
                 return;
             }
         };
-        self.count(attrs, matches!(vis, Visibility::Public(_)));
-        if !Docs::from_attrs(attrs).hidden {
-            visit::visit_impl_item(self, item);
-        }
+        self.with_scope(attrs, |this| {
+            this.count(attrs, matches!(vis, Visibility::Public(_)));
+            if !Docs::from_attrs(attrs).hidden {
+                visit::visit_impl_item(this, item);
+            }
+        });
     }
 
     fn visit_trait_item(&mut self, item: &'ast syn::TraitItem) {
@@ -381,21 +391,24 @@ impl<'ast> Visit<'ast> for Inventory {
                 return;
             }
         };
-        self.count(attrs, self.members_public);
-        if !Docs::from_attrs(attrs).hidden {
-            visit::visit_trait_item(self, item);
-        }
+        self.with_scope(attrs, |this| {
+            this.count(attrs, this.members_public);
+            if !Docs::from_attrs(attrs).hidden {
+                visit::visit_trait_item(this, item);
+            }
+        });
     }
 
     fn visit_variant(&mut self, variant: &'ast syn::Variant) {
-        self.count(&variant.attrs, self.members_public);
-        if Docs::from_attrs(&variant.attrs).hidden {
-            return;
-        }
-        // Enum fields inherit the enum/variant's visibility, including tuple fields.
-        for field in &variant.fields {
-            self.count(&field.attrs, self.members_public);
-        }
+        self.with_scope(&variant.attrs, |this| {
+            this.count(&variant.attrs, this.members_public);
+            if Docs::from_attrs(&variant.attrs).hidden {
+                return;
+            }
+            for field in &variant.fields {
+                this.count(&field.attrs, this.members_public);
+            }
+        });
     }
 
     fn visit_field(&mut self, field: &'ast syn::Field) {
@@ -407,7 +420,7 @@ impl<'ast> Visit<'ast> for Inventory {
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         if !mac.path.is_ident("macro_rules") {
-            self.documentation_limitations.push(format!(
+            self.limit(format!(
                 "line {}: unexpanded macro may generate documentation or public items",
                 mac.path.span().start().line
             ));
@@ -417,6 +430,81 @@ impl<'ast> Visit<'ast> for Inventory {
 
     fn visit_expr_macro(&mut self, mac: &'ast syn::ExprMacro) {
         self.visit_macro(&mac.mac);
+    }
+}
+
+/// Whether conditional/nonliteral docs or attribute expansion can change scope.
+#[must_use]
+pub fn scope_unknown(attrs: &[Attribute]) -> bool {
+    Docs::from_attrs(attrs).unknown || attrs.iter().any(|attr| !inert_attribute(attr))
+}
+fn inert_attribute(attr: &Attribute) -> bool {
+    let name = attr
+        .path()
+        .get_ident()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    matches!(
+        name.as_str(),
+        "doc"
+            | "cfg"
+            | "cfg_attr"
+            | "allow"
+            | "expect"
+            | "deny"
+            | "forbid"
+            | "repr"
+            | "deprecated"
+            | "must_use"
+            | "non_exhaustive"
+            | "recursion_limit"
+            | "inline"
+            | "cold"
+            | "track_caller"
+            | "no_mangle"
+            | "export_name"
+            | "link_name"
+            | "link"
+            | "unsafe"
+            | "path"
+            | "macro_use"
+            | "macro_export"
+            | "automatically_derived"
+            | "test"
+            | "ignore"
+            | "should_panic"
+    )
+}
+
+/// Syntactic test-only classification, not evaluation of arbitrary Cargo cfgs.
+#[must_use]
+pub fn test_only(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        if attr.path().is_ident("test") {
+            return true;
+        }
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<Meta>()
+                .ok()
+                .is_some_and(|meta| requires_test(&meta))
+    })
+}
+fn requires_test(meta: &Meta) -> bool {
+    match meta {
+        Meta::Path(path) => path.is_ident("test"),
+        Meta::List(list) => {
+            let Ok(parts) = list.parse_args_with(
+                syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated,
+            ) else {
+                return false;
+            };
+            if list.path.is_ident("all") {
+                return parts.iter().any(requires_test);
+            }
+            list.path.is_ident("any") && !parts.is_empty() && parts.iter().all(requires_test)
+        }
+        _ => false,
     }
 }
 

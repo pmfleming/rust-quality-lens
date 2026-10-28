@@ -235,6 +235,15 @@ expires = "2026-12-31"
 Waivable findings accepted by active waivers remain visible in `policy_report.json`
 and in SARIF as accepted suppressions. Expired waivers no longer suppress findings.
 
+### Enforce supported API obligations
+
+Opt-in stable rules cover authored public documentation and explicitly executed
+Debug, selected must-use and wildcard-import checks. Native documentation counts
+**source files with missing obligations**; compiled rules count projected
+diagnostics. Unsupported/missing scope stays incomplete, never a clean zero.
+JSON, policy and SARIF share the findings and counting units. See the
+[API policy contract and examples](docs/api-policy.md) before enabling rules.
+
 ### Select curated lint recommendations
 
 ```bash

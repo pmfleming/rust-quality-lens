@@ -66,6 +66,22 @@ pub(crate) fn artifact_document(
         "measurement_confidence": confidence,
         "summary": artifact_summary(tool, context, &payload),
     });
+    attach_payload(tool, config, context, &mut document, payload);
+    validate_artifact(tool.output_file(), &document)?;
+    Ok(document)
+}
+
+fn attach_payload(
+    tool: &MeasureTool,
+    config: &LensConfig,
+    context: &RunContext,
+    document: &mut Value,
+    payload: Value,
+) {
+    if matches!(tool, MeasureTool::ApiHealth) {
+        document["api_policy_coverage"] =
+            crate::producers::api_health::policy_coverage(config, context);
+    }
     if let Some(object) = document.as_object_mut() {
         object.insert(
             if payload.is_array() {
@@ -77,8 +93,6 @@ pub(crate) fn artifact_document(
             payload,
         );
     }
-    validate_artifact(tool.output_file(), &document)?;
-    Ok(document)
 }
 
 fn artifact_summary(tool: &MeasureTool, context: &RunContext, payload: &Value) -> Value {
@@ -221,7 +235,14 @@ fn artifact_schema_for_tool(tool: &MeasureTool) -> Value {
         MeasureTool::Hotspots => hotspot_schema(),
         tool => other_payload_schema(tool),
     };
-    envelope_schema(tool, payload)
+    let mut schema = envelope_schema(tool, payload);
+    if matches!(tool, MeasureTool::ApiHealth) {
+        schema["properties"]["api_policy_coverage"] = json!({"type": "object", "required": ["model_version", "contract_digest", "documentation_model_version", "rule_id", "counting_unit", "inventory_complete", "source_file_count", "source_files", "files"],
+            "properties": {"model_version": {"const": 1}, "contract_digest": {"type": "string"}, "documentation_model_version": {"const": 2}, "rule_id": {"const": crate::findings::api::DOCS_RULE},
+                "counting_unit": {"const": crate::findings::api::DOCS_UNIT}, "inventory_complete": {"type": "boolean"}, "source_file_count": {"type": "integer"}, "source_files": {"type": "array", "items": {"type": "string"}},
+                "files": {"type": "array", "items": {"type": "object", "required": ["path", "status", "counting_unit"], "properties": {"status": {"enum": ["complete", "incomplete", "out-of-scope"]}}}}}});
+    }
+    schema
 }
 
 fn hotspot_schema() -> Value {
@@ -336,6 +357,9 @@ fn other_payload_schema(tool: &MeasureTool) -> Value {
                 json!({
                     "visibility_scope": {"type": "string", "const": "syntactic_pub_excluding_doc_hidden"},
                     "documentation_model_version": {"type": "integer", "const": 2},
+                    "is_crate_root": {"type": ["boolean", "null"]},
+                    "documentation_evaluation": {"type": "object"},
+                    "findings": {"type": "array", "items": {"type": "object", "required": ["rule_id", "counting_unit", "message", "path"], "properties": {"rule_id": {"const": crate::findings::api::DOCS_RULE}, "counting_unit": {"const": crate::findings::api::DOCS_UNIT}}}},
                     "documentation_percent": {"type": ["number", "null"]},
                     "observed_public_item_count": {"type": ["integer", "null"], "minimum": 0},
                     "observed_documented_public_item_count": {"type": ["integer", "null"], "minimum": 0},
@@ -499,7 +523,8 @@ fn practices_schema() -> Value {
                         "status": {"type": "string", "enum": ["passed", "failed", "unavailable", "timed-out", "skipped"]},
                         "source": {"type": "string"},
                         "evidence": {"type": "object"},
-                        "lint_profile": crate::lint_profiles::evidence_schema()
+                        "lint_profile": crate::lint_profiles::evidence_schema(),
+                        "api_rule_capabilities": {"type": "object", "required": ["model_version", "contract_digest", "rules"], "properties": {"model_version": {"const": 1}, "contract_digest": {"type": "string"}, "rules": {"type": "object"}}}
                     },
                     "additionalProperties": true
                 }
