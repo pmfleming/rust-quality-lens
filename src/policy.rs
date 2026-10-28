@@ -59,6 +59,8 @@ pub(crate) fn run_check(
     let operational_failures = operational_failures(documents);
     let external_evidence = crate::external::current_findings(config);
     let external = classify_findings(config, external_evidence.findings);
+    let design_review = crate::design_review::evaluate(config);
+    let design_findings = classify_findings(config, design_review.findings.clone());
     input_failures.extend(external_input_failures(config, &external_evidence.reasons));
     let classified = [
         &practices,
@@ -67,11 +69,18 @@ pub(crate) fn run_check(
         &architecture,
         &test_quality,
         &external,
+        &design_findings,
     ];
     let policy_rule_evaluations = evaluate_policy_rules(
         &config.policy,
         classified.iter().flat_map(|group| group.active.iter()),
-        |rule| inputs.rule_unavailability(config, rule),
+        |rule| {
+            if rule == crate::design_review::RULE {
+                design_review.unavailable.clone()
+            } else {
+                inputs.rule_unavailability(config, rule)
+            }
+        },
     );
     let policy_rule_violations = policy_rule_evaluations
         .iter()
@@ -146,6 +155,8 @@ pub(crate) fn run_check(
         "test_failures": test_failures,
         "api_findings": api.active.iter().chain(practices.active.iter().filter(|finding| crate::findings::api::artifact(finding["rule_id"].as_str().unwrap_or_default()).is_some())).collect::<Vec<_>>(),
         "api_rule_coverage": crate::findings::api::coverage_view(config, documents),
+        "design_review": design_review.evidence,
+        "design_review_findings": design_findings.active,
         "practice_evidence": practice_projection.evidence,
         "practice_failures": practices.errors,
         "practice_warnings": practices.warnings,
@@ -441,7 +452,7 @@ fn evaluate_policy_rules<'a>(
                 "rule_id": rule_id,
                 "level": rule.level.as_str(),
                 "maximum": rule.max,
-                "counting_unit": crate::findings::api::counting_unit(rule_id),
+                "counting_unit": crate::findings::counting_unit(rule_id),
                 "observed": complete.then_some(observed),
                 "observed_findings": observed,
                 "excess": complete.then_some(observed.saturating_sub(rule.max)),

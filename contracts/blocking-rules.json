@@ -15,6 +15,7 @@
     "rust.test.no-assertion": "test-quality",
     "rust.test.no-sut-call": "test-quality",
     "rust.testing.required-owner": "testing-ownership",
+    "rust.design.required-review": "human-design-review",
     "rust.official.rustfmt": "practices",
     "rust.official.cargo-check": "practices",
     "rust.official.clippy": "practices",
@@ -57,6 +58,17 @@
     "rust.imports.wildcard": {"lint": "clippy::wildcard_imports", "diagnostic_code": "clippy::wildcard_imports", "counting_unit": "exact-projected-compiler-diagnostic"}
   },
   "families": {
+    "human-design-review": {
+      "artifact": "live-design-review",
+      "counting_unit": "unmet-required-human-review-obligation",
+      "prerequisites": ["Explicit configured required topic/source obligations", "Supported current rubric/record schema and deterministic local source binding", "Manifest metadata and wall-clock validity reevaluated on every check and SARIF export"],
+      "applicability": "Declared requirements only; accepted and not-applicable require qualified human declarations. Missing/pending/AI/stale/expired decisions are not approvals.",
+      "scope": "Explicit bounded project-local UTF-8 regular-file/directory scope; no syntax/compiled facts substituted for judgment. Manifest is fingerprinted separately, never hashed into its own source binding.",
+      "rationale": "Keep human design judgments explicit without fabricating approval or a competing gate engine.",
+      "limitations": ["Identity/kind are declared, not authenticated", "Approval is not a safety, API or guide-compliance proof", "Rationale minimum shape does not establish substantive correctness", "Unsupported/invalid evidence cannot be waived or excluded into completeness"],
+      "cases": {"positive": ["tests/design_review.rs#pending_drafts_are_not_human_approval"], "negative": ["tests/design_review.rs#synthetic_human_declarations_are_source_bound"], "unavailable": ["tests/design_review.rs#invalid_and_unsupported_review_evidence_abstains"]},
+      "case_coverage": "Bounded human-record ingestion and real CLI policy/SARIF contracts, not human review certification"
+    },
     "api-docs": {
       "artifact": "api_health.json",
       "prerequisites": ["Current validated artifact with model-v2 production documentation capability v1", "Complete included production source-file inventory and known authored documentation totals"],

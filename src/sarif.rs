@@ -30,6 +30,13 @@ pub(crate) fn write(config: &LensConfig, output: Option<PathBuf>) -> Result<Path
     if let Some(document) = practice_document {
         coverage_documents.insert("rust_practices.json".into(), document);
     }
+    let design_review = crate::design_review::evaluate(config);
+    add_source_findings(
+        config,
+        design_review.findings.iter(),
+        &mut rules,
+        &mut results,
+    );
     let external = crate::external::current_findings(config);
     add_source_findings(config, external.findings.iter(), &mut rules, &mut results);
     let document = json!({
@@ -44,7 +51,7 @@ pub(crate) fn write(config: &LensConfig, output: Option<PathBuf>) -> Result<Path
                 }
             },
             "results": results,
-            "properties": {"api_rule_coverage": crate::findings::api::coverage_view(config, &coverage_documents), "external_evidence_reasons": external.reasons, "external_evidence": external.documents, "practice_evidence": practice_evidence, "source_evidence": source_evidence},
+            "properties": {"design_review": design_review.evidence, "api_rule_coverage": crate::findings::api::coverage_view(config, &coverage_documents), "external_evidence_reasons": external.reasons, "external_evidence": external.documents, "practice_evidence": practice_evidence, "source_evidence": source_evidence},
         }]
     });
     let output = output.unwrap_or_else(|| config.output_dir.join("rqlens.sarif"));

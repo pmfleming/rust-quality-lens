@@ -6,6 +6,8 @@ All notable changes to this project will be documented here. The format follows 
 
 ### Added
 
+- Optional versioned source-linked design-review records, a guide-linked rubric and read-only draft/inspection commands. Required-review policy and SARIF evaluate bindings and expiry live. Automated drafts remain pending human judgment; declared reviewer identities are not authenticated and reviews are not compiler or safety proofs.
+
 - Optional versioned rustdoc-JSON public/nonhidden API enrichment: actual expanded documentation, reexports, compiler-identified trait observations and exact same-invocation public-dependency bindings. Owned captures prevent stale-output reuse; unsupported scope remains partial. Standard Cargo profile/build/target and rustdoc/bootstrap settings now participate in fingerprint v6. Native scores and policy units are unchanged.
 
 - Supported opt-in API policy rules for authored production documentation, public Debug, selected must-use diagnostics and exception-aware Clippy wildcard imports. Explicit counting units, capability checks and shared JSON/policy/SARIF projection prevent missing or failed compilation from becoming negative evidence.

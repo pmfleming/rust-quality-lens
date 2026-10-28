@@ -81,7 +81,17 @@ pub fn module_key_for_path(path: &str) -> String {
         .join("::")
 }
 
-/// Computes the stable non-cryptographic hash used for clone identities.
+/// Computes standard 64-bit FNV-1a over the input's UTF-8 bytes.
+///
+/// The result is exactly 16 lowercase hexadecimal digits, including leading zeros.
+/// Clone detection uses this reproducible key. It provides neither collision-resistant
+/// integrity checking nor authentication; a match is not proof of equal inputs. Callers handling
+/// untrusted identities must not treat a matching hash as a security boundary.
+///
+/// ```
+/// use rust_quality_lens_helpers::stable_hash;
+/// assert_eq!(stable_hash("hello"), "a430d84680aabd0b");
+/// ```
 #[must_use = "hashing has no side effects; use the returned identity"]
 pub fn stable_hash(text: &str) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;

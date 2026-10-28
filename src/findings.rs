@@ -5,6 +5,14 @@ use crate::config::{LensConfig, PolicyWaiver};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
 
+pub(crate) fn counting_unit(rule: &str) -> Option<String> {
+    if rule == crate::design_review::RULE {
+        Some(crate::design_review::UNIT.into())
+    } else {
+        api::counting_unit(rule)
+    }
+}
+
 /// Policy disposition is distinct from impact. Legacy records retain native severity.
 pub(crate) fn finding_level(finding: &Value) -> &'static str {
     match finding["disposition"].as_str() {

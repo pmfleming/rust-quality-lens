@@ -21,6 +21,8 @@ pub(crate) enum Commands {
     ConfigSchema,
     /// Inspect the versioned opt-in lint registry (or one profile), without running tools.
     LintProfiles(LintProfileArgs),
+    /// Read-only source-linked human review schema/rubric/fingerprint/draft/inspection.
+    DesignReview(DesignReviewArgs),
     #[command(name = "artifact-schema")]
     ArtifactSchema(ArtifactSchemaArgs),
     /// Produce practice evidence only; failed child checks do not fail report publication.
@@ -39,6 +41,14 @@ pub(crate) enum Commands {
     Telemetry(TelemetryArgs),
     Ingest(IngestArgs),
     Validate(ValidationArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct DesignReviewArgs {
+    #[arg(value_enum, default_value = "inspect")]
+    pub(crate) action: crate::design_review::Action,
+    #[arg(long)]
+    pub(crate) config: Option<PathBuf>,
 }
 
 #[derive(Args)]

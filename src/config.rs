@@ -24,6 +24,7 @@ struct RawConfig {
     profiles: Option<crate::profiles::ProfileConfig>,
     policy: Option<PolicyConfig>,
     testing_policy: Option<crate::testing_policy::Config>,
+    design_review: Option<crate::design_review::Config>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -501,6 +502,8 @@ pub(crate) struct LensConfig {
     pub(crate) policy: PolicyConfig,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) testing_policy: Option<crate::testing_policy::Config>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) design_review: Option<crate::design_review::Config>,
 }
 
 impl LensConfig {
@@ -536,6 +539,7 @@ impl LensConfig {
             profiles: Default::default(),
             policy: Default::default(),
             testing_policy: None,
+            design_review: None,
         }
     }
 
@@ -760,6 +764,7 @@ impl LensConfig {
             profiles,
             policy,
             testing_policy: raw.testing_policy,
+            design_review: raw.design_review,
         })
     }
 }
@@ -971,6 +976,18 @@ pub(crate) fn discover_config(start: impl AsRef<Path>) -> Option<PathBuf> {
     }
 }
 
+/// Review-only inspection must not run Cargo, build scripts or helper discovery.
+pub(crate) fn design_review_configuration(
+    path: Option<PathBuf>,
+) -> Result<(PathBuf, Option<crate::design_review::Config>)> {
+    let (raw, directory) = read_config(path)?;
+    let root = resolve_project_path(
+        raw.project_root.unwrap_or_else(|| PathBuf::from(".")),
+        &directory,
+    );
+    Ok((fs::canonicalize(&root).unwrap_or(root), raw.design_review))
+}
+
 fn read_config(path: Option<PathBuf>) -> Result<(RawConfig, PathBuf)> {
     let path = resolve_config_input(path)?;
     let directory = path
@@ -1178,6 +1195,7 @@ pub(crate) fn config_schema() -> Result<Value> {
                 }
             },
             "testing_policy": crate::testing_policy::config_schema(),
+            "design_review": crate::design_review::config_schema(),
             "profiles": crate::profiles::config::schema(),
             "history": {
                 "type": "object", "additionalProperties": false,

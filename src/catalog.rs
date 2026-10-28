@@ -41,6 +41,7 @@ pub(crate) fn print_catalog(config: &LensConfig) -> Result<()> {
                 {"id": "map", "title": "Map"}
             ],
             "tasks": tasks,
+            "design_review_rubric": crate::design_review::rubric(),
             "blocking_rule_contracts": serde_json::from_str::<Value>(include_str!("../contracts/blocking-rules.json"))?
         }))?
     );

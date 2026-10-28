@@ -16,6 +16,7 @@ mod commands;
 mod compiler_inventory;
 mod config;
 mod contracts;
+mod design_review;
 mod external;
 mod facts;
 mod findings;

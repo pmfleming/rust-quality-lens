@@ -74,6 +74,9 @@ impl Inputs {
     }
 
     pub(super) fn rule_unavailability(&self, config: &LensConfig, rule: &str) -> Option<String> {
+        if rule == crate::design_review::RULE {
+            return crate::design_review::evaluate(config).unavailable;
+        }
         if let Some(file) = crate::findings::api::artifact(rule) {
             let Some(document) = self.documents.get(file) else {
                 return Some(format!("{file}: missing/invalid API evidence"));

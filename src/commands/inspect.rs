@@ -14,6 +14,9 @@ pub(super) fn run(command: Commands) -> Result<()> {
         Commands::LintProfiles(args) => {
             print_json(&crate::lint_profiles::inspect(args.profile.as_deref())?)
         }
+        Commands::DesignReview(args) => {
+            print_json(&crate::design_review::inspect(args.action, args.config)?)
+        }
         Commands::ArtifactSchema(args) => print_json(&artifact_schemas(&args.tool)),
         _ => unreachable!("non-inspection command routed to inspection handler"),
     }

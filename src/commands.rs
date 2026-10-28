@@ -20,6 +20,7 @@ pub(crate) fn run(command: Commands) -> Result<()> {
         | Commands::Init(_)
         | Commands::ConfigSchema
         | Commands::LintProfiles(_)
+        | Commands::DesignReview(_)
         | Commands::ArtifactSchema(_) => inspect::run(command),
         _ => project::run(command),
     }

@@ -1,0 +1,210 @@
+{
+  "records": [
+    {
+      "binding": {
+        "algorithm": "fnv1a64-design-source-v1",
+        "digest": "5f47b4aa6c596caf",
+        "files": [
+          {
+            "bytes": 6150,
+            "digest": "c81bc578208354b0",
+            "path": "rust_helpers/src/lexical.rs"
+          }
+        ]
+      },
+      "decision": "pending-human",
+      "drafted_at": "2026-10-28T09:47:56.019736780+00:00",
+      "expires_at": null,
+      "observations": [
+        "Read rust_helpers/src/lexical.rs: Default-derived Scopes, explicit enter/leave, and retained serialized scope records."
+      ],
+      "rationale": "AI observation: Scopes is Default-constructed and its enter/leave methods maintain an active frame stack separately from serialized records. A human should judge whether construction and balanced-use invariants need a stronger API, guard or builder; this draft does not approve the existing design.",
+      "requirement_digest": "f61fcc805732d69f",
+      "requirement_id": "lens-construction-builders-v1",
+      "reviewed_at": null,
+      "reviewer": {
+        "kind": "ai",
+        "identity": "OpenAI coding assistant (AI); pending independent human review"
+      },
+      "topic": "construction-builders"
+    },
+    {
+      "binding": {
+        "algorithm": "fnv1a64-design-source-v1",
+        "digest": "0afc82c0d0394e09",
+        "files": [
+          {
+            "bytes": 13428,
+            "digest": "6424cb77120ddf16",
+            "path": "rust_helpers/src/halstead.rs"
+          }
+        ]
+      },
+      "decision": "pending-human",
+      "drafted_at": "2026-10-28T09:47:56.019857807+00:00",
+      "expires_at": null,
+      "observations": [
+        "Read rust_helpers/src/halstead.rs: distinct versus total counts and explicit undefined/empty-scope conventions."
+      ],
+      "rationale": "AI observation: HalsteadMetrics uses usize token counts, f64 derived quantities and Option<f64> for undefined difficulty and effort. A human should judge whether named fields suffice or domain newtypes would prevent useful unit/category mistakes. No type-safety adequacy or not-applicable decision is claimed.",
+      "requirement_digest": "3dc1dc6ecbe7fe3b",
+      "requirement_id": "lens-newtypes-v1",
+      "reviewed_at": null,
+      "reviewer": {
+        "kind": "ai",
+        "identity": "OpenAI coding assistant (AI); pending independent human review"
+      },
+      "topic": "newtypes"
+    },
+    {
+      "binding": {
+        "algorithm": "fnv1a64-design-source-v1",
+        "digest": "5f47b4aa6c596caf",
+        "files": [
+          {
+            "bytes": 6150,
+            "digest": "c81bc578208354b0",
+            "path": "rust_helpers/src/lexical.rs"
+          }
+        ]
+      },
+      "decision": "pending-human",
+      "drafted_at": "2026-10-28T09:47:56.019941184+00:00",
+      "expires_at": null,
+      "observations": [
+        "Read Scopes::enter and owner: owned records, borrowed lookup result, and conservative shadow/module boundaries."
+      ],
+      "rationale": "AI observation: Scopes accepts borrowed source/module data but owns recorded strings and clones a generated scope ID into traversal and serialized state. A human should assess lifetime simplicity and allocation costs against actual workloads; no benchmark or ownership optimality claim is made.",
+      "requirement_digest": "f59168d7f164b0a5",
+      "requirement_id": "lens-ownership-borrowing-v1",
+      "reviewed_at": null,
+      "reviewer": {
+        "kind": "ai",
+        "identity": "OpenAI coding assistant (AI); pending independent human review"
+      },
+      "topic": "ownership-borrowing"
+    },
+    {
+      "binding": {
+        "algorithm": "fnv1a64-design-source-v1",
+        "digest": "0afc82c0d0394e09",
+        "files": [
+          {
+            "bytes": 13428,
+            "digest": "6424cb77120ddf16",
+            "path": "rust_helpers/src/halstead.rs"
+          }
+        ]
+      },
+      "decision": "pending-human",
+      "drafted_at": "2026-10-28T09:47:56.020046843+00:00",
+      "expires_at": null,
+      "observations": [
+        "Read Counts::finish: vocabulary/length, log2 volume, optional difficulty and effort; no operator trait impl observed in the declared file."
+      ],
+      "rationale": "AI observation: the selected Halstead file computes arithmetic formulas but no overloaded operator implementation was observed in this file. A human must decide whether this topic is applicable and examine units and empty/undefined values; an AI observation of syntax is not a human not-applicable judgment.",
+      "requirement_digest": "56c7d9835d7a2e91",
+      "requirement_id": "lens-operator-semantics-v1",
+      "reviewed_at": null,
+      "reviewer": {
+        "kind": "ai",
+        "identity": "OpenAI coding assistant (AI); pending independent human review"
+      },
+      "topic": "operator-semantics"
+    },
+    {
+      "binding": {
+        "algorithm": "fnv1a64-design-source-v1",
+        "digest": "77517df861c4d5e1",
+        "files": [
+          {
+            "bytes": 3529,
+            "digest": "6a63660c443c6d03",
+            "path": "src/design_review/schema.rs"
+          }
+        ]
+      },
+      "decision": "pending-human",
+      "drafted_at": "2026-10-28T09:47:56.020118147+00:00",
+      "expires_at": null,
+      "observations": [
+        "Read src/design_review/schema.rs: JSON schema emission and declared human-review field constraints."
+      ],
+      "rationale": "AI observation: the selected schema module uses serde_json::json! to construct inspection output; no owned macro definition was observed in that bounded file. Human review must decide applicability of the macro-design rubric and output ergonomics rather than treating macro use or schema serialization as guide compliance.",
+      "requirement_digest": "2d3e52592b93b4b1",
+      "requirement_id": "lens-macro-ergonomics-v1",
+      "reviewed_at": null,
+      "reviewer": {
+        "kind": "ai",
+        "identity": "OpenAI coding assistant (AI); pending independent human review"
+      },
+      "topic": "macro-ergonomics"
+    },
+    {
+      "binding": {
+        "algorithm": "fnv1a64-design-source-v1",
+        "digest": "cca1f148ae63b706",
+        "files": [
+          {
+            "bytes": 1494,
+            "digest": "5581859e8290defe",
+            "path": "Cargo.toml"
+          },
+          {
+            "bytes": 10942,
+            "digest": "b9e444b3ec98298e",
+            "path": "src/command_runner.rs"
+          }
+        ]
+      },
+      "decision": "pending-human",
+      "drafted_at": "2026-10-28T09:47:56.020238744+00:00",
+      "expires_at": null,
+      "observations": [
+        "Read src/command_runner.rs and Cargo.toml: safe process_group/rustix calls, bounded capture and platform-specific termination limitations."
+      ],
+      "rationale": "AI observation: command process-group setup and Unix termination use safe standard/rustix APIs in this selected source; Windows cleanup is explicitly best effort. A human must assess necessity, alternatives and dependency/platform assumptions. This draft neither authenticates a safety review nor proves underlying FFI soundness.",
+      "requirement_digest": "69cddb39a18713b8",
+      "requirement_id": "lens-unsafe-necessity-v1",
+      "reviewed_at": null,
+      "reviewer": {
+        "kind": "ai",
+        "identity": "OpenAI coding assistant (AI); pending independent human review"
+      },
+      "topic": "unsafe-necessity"
+    },
+    {
+      "binding": {
+        "algorithm": "fnv1a64-design-source-v1",
+        "digest": "2f5b697972dae30d",
+        "files": [
+          {
+            "bytes": 3728,
+            "digest": "e2f81864144f52db",
+            "path": "rust_helpers/src/lib.rs"
+          }
+        ]
+      },
+      "decision": "pending-human",
+      "drafted_at": "2026-10-28T09:47:56.020310258+00:00",
+      "expires_at": null,
+      "observations": [
+        "Actual target/style-step-6/api_health.json: rust_helpers/src/lib.rs observed public=10, documented=10, unexpanded-macro limitations remain.",
+        "Read public stable_hash implementation: standard 64-bit FNV-1a byte loop and 16-digit lower-case hexadecimal formatting.",
+        "Implemented a bounded documentation clarification with no numeric/hash behavior change.",
+        "Actual cargo test --locked -p rust-quality-lens-helpers --doc stable_hash exited 0; this does not establish human approval."
+      ],
+      "rationale": "AI observation: stable_hash now documents the standard FNV-1a UTF-8 input, fixed hexadecimal result, collision/security limitations and an executable known-vector example. The focused doctest passes, but that verifies the example rather than prose usefulness or authentication safety. Independent human evaluation of the exact contract and caller expectations remains pending.",
+      "requirement_digest": "02c9307392c9b3d6",
+      "requirement_id": "lens-documentation-usefulness-v1",
+      "reviewed_at": null,
+      "reviewer": {
+        "kind": "ai",
+        "identity": "OpenAI coding assistant (AI); pending independent human review"
+      },
+      "topic": "documentation-usefulness"
+    }
+  ],
+  "rubric_digest": "34dacde10fd0445a",
+  "schema_version": 1
+}

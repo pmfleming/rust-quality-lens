@@ -269,6 +269,16 @@ legacy cargo-public-api output remains signatures only. See the
 [semantic API contract](docs/semantic-api.md) for scope, capture costs and trust
 boundaries. This does not change native scores or API policy-rule units.
 
+### Keep human design judgments explicit
+
+Opt into `[design_review]` source-bound requirements and
+`rust.design.required-review` to track human decisions about builders, newtypes,
+ownership, operators, macros, unsafe necessity and useful documentation.
+`rqlens design-review prepare` emits **pending-human AI drafts**, not approvals.
+`check` and SARIF re-evaluate source binding and expiry live. Reviewer identities
+are declarations, not authentication or safety proofs. See
+[human design-review records](docs/design-review.md) for configuration and limits.
+
 ### Review testing value
 
 Opt into behavior ownership and test-value review without changing coverage scores:

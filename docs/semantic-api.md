@@ -69,7 +69,8 @@ truncated or structurally unsupported output is never reused. This prevents
 stale output attribution but rebuilds dependencies and can be expensive.
 
 Standard Cargo profile/build/target settings, rustdoc flags and bootstrap inputs
-participate in fingerprint v6. **Cargo, build scripts, proc macros and wrappers
+participate in freshness fingerprints (introduced in v6; v7 additionally binds
+configured design-review inputs). **Cargo, build scripts, proc macros and wrappers
 execute project code**: use trusted projects. Custom environment, wrapper
 contents and arbitrary external inputs are not hermetic or cryptographically
 attested.

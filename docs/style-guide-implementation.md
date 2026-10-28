@@ -220,3 +220,58 @@ compiler observations are not whole-project acceptance or human approval.
 
 **Step 5 completed** with commits in both repositories, including the R2 correction
 and consumer integration after the initial core commit.
+
+### Step 6 — source-linked human design review
+
+Added a versioned, guide-linked seven-topic rubric, explicit source-bound JSON
+records and read-only schema/rubric/fingerprint/prepare/inspect commands. Required
+IDs and applicability live in configuration, not deletable manifest records.
+`rust.design.required-review` uses the existing rule/findings/SARIF pipeline and
+counts **unmet required obligations**, not files or inferred design defects.
+Malformed/unsupported evidence abstains. Source file sets/content, requirements,
+rubric and manifest metadata are bound separately; fingerprint v7 avoids manifest
+self-reference. Checks and SARIF reevaluate current expiry live, never reuse old
+accepted totals. Bounded regular-file reads reject FIFO and unsupported scopes.
+See [record contract](design-review.md) and [self-pilot](style-step-6-lens.md).
+
+Machine admission means only a current, sufficiently shaped **declared** human
+record. It does not authenticate identity or establish design quality, usefulness,
+applicability or soundness. All actual campaign records remain **AI/pending-human**;
+accepted/not-applicable examples are synthetic fixtures only. Main's independent
+real-CLI tests cover pending/AI decisions, deleted records, source additions,
+JSON/SARIF agreement and actual wall-clock expiry with unchanged source/manifest.
+
+The Lens pilot keeps **7 required / 0 qualified human / 7 pending** obligations.
+It clarified the public hash function's UTF-8, FNV/result-format and security
+limits with a known-vector doctest; behavior and observed 10/10 documentation
+presence are unchanged. Source changes correctly made a draft stale; refreshing
+its binding did not approve it. Tracked `reviews/style-step-6.*` retain those
+explicit questions and the original source scope/budgets.
+
+Scratchpad's unchanged **35-case** probe passes both separate candidate and final
+snapshots. It added three real pending requirements (newtype, documentation and
+Windows unsafe necessity) without relaxing any prior gate. Four path-key API
+contracts now explain canonicalization fallback, lossy collisions, case handling
+and nonpersistent identity; three focused tests pass. Same-candidate native
+observations improve **0 → 4 documented items out of 23 observed**, still partial.
+Two drafts become stale after editing, then return to pending after rebinding—not
+accepted. Final JSON/SARIF agree on **3 required / 0 qualified human / 3 pending**;
+checks remain red. Consumer report: `../scratchpad/docs/rqlens-style-step-6.md`.
+
+Final validation: **286 workspace tests pass**, nine existing ignored; all-target
+Clippy, rustdoc, formatting, bundle parity and package listing pass. Main's three
+independent contracts pass against the final source. The consumer retained its
+initial harness failure and corrected its expectation of SARIF's stale-artifact
+refusal; no freshness guard was weakened. Existing source/hotspot ceilings remain
+failing, as do genuine required human obligations.
+
+**Step 6 completed** with separate commits in both repositories.
+
+## Campaign completion
+
+All six implementation recommendations are delivered and committed with paired
+self/consumer evidence. The original HTML review remains a historical baseline,
+not a current capability table. Completion means implementation and validation,
+**not whole-guide compliance, passing every repository gate, Windows runtime
+verification or completed human reviews**. Human decisions remain outstanding;
+compiler/syntax observations and judgments must remain distinct.

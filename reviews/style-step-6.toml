@@ -1,0 +1,124 @@
+project_name = "rust-quality-lens"
+project_root = ".."
+# Measure implementation and integration tests, but not synthetic fixture programs.
+source_roots = [
+    "src", "rust_helpers/src", "rust_helpers/tests", "compiler_helpers/src", "compiler_helpers/build.rs",
+    "tests/cli.rs", "tests/style_enforcement.rs", "tests/style_doc_contract.rs", "tests/style_profile_contract.rs", "tests/lint_profiles.rs", "tests/native_documentation.rs", "tests/api_policy.rs", "tests/style_api_contract.rs", "tests/semantic_api.rs", "tests/style_semantic_contract.rs", "tests/design_review.rs", "tests/style_review_contract.rs", "tests/compiler_inventory.rs", "tests/source_expansion.rs",
+    "tests/trust.rs", "tests/profiles.rs", "tests/lexical_ownership.rs",
+    "tests/compiler_architecture.rs", "tests/compiler_architecture",
+    "tests/testing_policy.rs", "tests/testing_policy", "tests/support",
+]
+output_dir = "target/style-step-6"
+
+[testing_policy]
+manifest = "rqlens-testing.toml"
+evidence_inputs = ["docs/testing-policy.md", "docs/quality-model.md", "contracts/determinism.md", "docs/evidence-pipeline.md"]
+
+[rust]
+identity_resolution = "auto"
+identity_offline = true
+
+[verification]
+timeout_seconds = 600
+workspace = true
+all_targets = true
+all_features = false
+locked = true
+audit = false
+deny = false
+semver = false
+feature_matrix = false
+mutation = false
+flaky_test_runs = 1
+fuzz_targets = []
+fuzz_seconds = 30
+sanitizers = []
+miri = false
+
+[policy.rules."rust.testing.required-owner"]
+level = "error"
+max = 0
+
+[policy.rules."rust.safety.undocumented-unsafe"]
+level = "error"
+max = 0
+
+[policy.rules."rust.safety.missing-safety-docs"]
+level = "error"
+max = 0
+
+[policy.rules."rust.reliability.unwrap"]
+level = "error"
+max = 0
+
+[policy.rules."rust.reliability.expect"]
+level = "error"
+max = 0
+
+[policy.rules."rust.reliability.panic"]
+level = "error"
+max = 0
+
+[policy.rules."rust.reliability.todo"]
+level = "error"
+max = 0
+
+[policy.rules."rust.reliability.unimplemented"]
+level = "error"
+max = 0
+
+[design_review]
+manifest="reviews/style-step-6.json"
+
+[[design_review.requirements]]
+id="lens-construction-builders-v1"
+topic="construction-builders"
+sources=["rust_helpers/src/lexical.rs"]
+required=true
+max_age_days=90
+
+[[design_review.requirements]]
+id="lens-newtypes-v1"
+topic="newtypes"
+sources=["rust_helpers/src/halstead.rs"]
+required=true
+max_age_days=90
+
+[[design_review.requirements]]
+id="lens-ownership-borrowing-v1"
+topic="ownership-borrowing"
+sources=["rust_helpers/src/lexical.rs"]
+required=true
+max_age_days=90
+
+[[design_review.requirements]]
+id="lens-operator-semantics-v1"
+topic="operator-semantics"
+sources=["rust_helpers/src/halstead.rs"]
+required=true
+max_age_days=90
+
+[[design_review.requirements]]
+id="lens-macro-ergonomics-v1"
+topic="macro-ergonomics"
+sources=["src/design_review/schema.rs"]
+required=true
+max_age_days=90
+
+[[design_review.requirements]]
+id="lens-unsafe-necessity-v1"
+topic="unsafe-necessity"
+sources=["src/command_runner.rs", "Cargo.toml"]
+required=true
+max_age_days=90
+
+[[design_review.requirements]]
+id="lens-documentation-usefulness-v1"
+topic="documentation-usefulness"
+sources=["rust_helpers/src/lib.rs"]
+required=true
+max_age_days=90
+
+[policy.rules."rust.design.required-review"]
+level="error"
+max=0

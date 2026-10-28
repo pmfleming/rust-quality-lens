@@ -40,6 +40,7 @@ pub(crate) fn project_with_toolchain(
         "git": git,
         "toolchain": toolchain,
         "generator_version": env!("CARGO_PKG_VERSION"),
+        "design_review": config.design_review.as_ref().map(|review| crate::design_review::freshness(&config.project_root,review)),
         "semantic_rustdoc_version": rustdoc_version(config),
         "compiler_environment": config.compiler_inventory_driver.as_ref().map(|_| {
             std::env::vars_os().filter_map(|(key, value)| {
@@ -53,7 +54,7 @@ pub(crate) fn project_with_toolchain(
         }),
     });
     json!({
-        "algorithm": "fnv1a64-quality-inputs-v6",
+        "algorithm": "fnv1a64-quality-inputs-v7",
         "digest": stable_hash(&inputs.to_string()),
         "file_count": source["file_count"],
         "read_errors": errors,

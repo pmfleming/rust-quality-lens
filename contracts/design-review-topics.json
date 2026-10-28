@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "rubric_version": "design-review-v1",
+  "scope": "Declared topic applicability and source scope only; human judgments are neither syntax facts nor compiler proofs. Identity is declared, not authenticated.",
+  "topics": {
+    "construction-builders": {
+      "questions": ["Do constructors establish the documented invariants and error behavior?", "Would a builder improve the actual optional/configuration combinations without obscuring required values?"],
+      "guides": [
+        {"guide": "Rust API Guidelines", "id": "C-CTOR", "url": "https://rust-lang.github.io/api-guidelines/predictability.html#c-ctor"},
+        {"guide": "Rust API Guidelines", "id": "C-BUILDER", "url": "https://rust-lang.github.io/api-guidelines/type-safety.html#c-builder"}
+      ]
+    },
+    "newtypes": {
+      "questions": ["Are distinct domain meanings or units accidentally interchangeable?", "Would a newtype enforce a useful invariant, and what representation or conversion should remain private?"],
+      "guides": [{"guide": "Rust API Guidelines", "id": "C-NEWTYPE", "url": "https://rust-lang.github.io/api-guidelines/type-safety.html#c-newtype"}]
+    },
+    "ownership-borrowing": {
+      "questions": ["Are ownership transfers, borrows and allocation costs appropriate for the actual lifetimes and call patterns?", "Are deep copies or shared ownership necessary, or would a borrow simplify the contract?"],
+      "guides": [
+        {"guide": "Google Rust Style Guide", "id": "prefer-borrows-over-deep-copies", "url": "https://google.github.io/styleguide/rustguide.html#prefer-borrows-over-deep-copies"},
+        {"guide": "Google Rust Style Guide", "id": "avoid-rc-and-arc", "url": "https://google.github.io/styleguide/rustguide.html#avoid-rc-and-arc"}
+      ]
+    },
+    "operator-semantics": {
+      "questions": ["Do overloaded operators preserve the domain's expected laws and unsurprising meaning?", "Would an explicitly named operation communicate exceptional cost, units or partial behavior more honestly?"],
+      "guides": [{"guide": "Rust API Guidelines", "id": "C-OVERLOAD", "url": "https://rust-lang.github.io/api-guidelines/predictability.html#c-overload"}]
+    },
+    "macro-ergonomics": {
+      "questions": ["Does the syntax make generated behavior and errors understandable to a caller?", "Are attributes, supported item positions, visibility and accepted fragments tested in the declared use cases?"],
+      "guides": [
+        {"guide": "Rust API Guidelines", "id": "C-EVOCATIVE", "url": "https://rust-lang.github.io/api-guidelines/macros.html#c-evocative"},
+        {"guide": "Rust API Guidelines", "id": "C-MACRO-ATTR", "url": "https://rust-lang.github.io/api-guidelines/macros.html#c-macro-attr"},
+        {"guide": "Rust API Guidelines", "id": "C-ANYWHERE", "url": "https://rust-lang.github.io/api-guidelines/macros.html#c-anywhere"}
+      ]
+    },
+    "unsafe-necessity": {
+      "questions": ["Why is unsafe necessary for this exact operation, and which safe alternatives were considered?", "What assumptions, caller obligations and isolation boundaries require human examination?"],
+      "guides": [{"guide": "Google Rust Style Guide", "id": "unsafe-code", "url": "https://google.github.io/styleguide/rustguide.html#unsafe-code"}]
+    },
+    "documentation-usefulness": {
+      "questions": ["Can a caller understand the contract, units, unavailable states and important failure cases from the prose and examples?", "Do examples explain realistic use and limitations rather than merely repeating signatures?"],
+      "guides": [
+        {"guide": "Rust API Guidelines", "id": "C-CRATE-DOC", "url": "https://rust-lang.github.io/api-guidelines/documentation.html#c-crate-doc"},
+        {"guide": "Rust API Guidelines", "id": "C-EXAMPLE", "url": "https://rust-lang.github.io/api-guidelines/documentation.html#c-example"},
+        {"guide": "Google Rust Style Guide", "id": "when-and-how-to-write-documentation", "url": "https://google.github.io/styleguide/rustguide.html#when-and-how-to-write-documentation"}
+      ]
+    }
+  }
+}
