@@ -1,5 +1,11 @@
 # Style campaign step 5: optional semantic API enrichment — Lens pilot
 
+**Revision status:** the original sections below record frozen **v1** observations
+from commit `4cc52e5`. They are historical, not validation of R2. The separate
+[R2 correction and capture](#r2-attached-implementation-dependency-correction)
+section records the current bounded correction and new evidence. V1 snapshots
+and the 43 → 53 documentation history remain unchanged.
+
 ## Delivered boundary
 
 `verification.public_api_backend = "rustdoc-json-v1"` explicitly enables the new
@@ -76,7 +82,7 @@ inputs and arbitrary external state are not hermetic or cryptographically
 attested. The supported graph and required joins can be complete while trait
 solving, rendered inheritance and declaration/expansion ownership remain unknown.
 
-## Real validation and defects corrected
+## V1 validation and defects corrected
 
 Installed tools were rustc/rustdoc/cargo **1.95.0**; no matching nightly or
 cargo-public-api executable was found. Production never sets bootstrap. Fixtures
@@ -118,7 +124,7 @@ functions were decomposed; the new maximum function score is **69.61**.
 
 Logs: `/tmp/rqlens-step5-{focused,workspace-final,clippy-final,doc-final,build-final}.log`.
 
-## Actual Lens self pilot and bounded improvement
+## V1 Lens self pilot and bounded improvement
 
 Temporary configurations under `target/style-step-5/` preserve the root source
 scope and budgets and enable this backend. Both real captures ran:
@@ -165,7 +171,7 @@ Actual rustdoc invocation durations were 6,490 / 7,243 ms; reports were about
 `target/style-step-5/{before,after}/semantic_api.json`. Earlier source snapshots
 must not be represented as validation of the final revision.
 
-## Freeze and honest remaining limits
+## V1 freeze and honest remaining limits
 
 Core readiness was published **before this longer report**, allowing independent
 consumer validation in parallel. Immutable frontend/helper build sources:
@@ -183,5 +189,90 @@ Native hotspots measurement succeeded but existing whole-project ceilings remain
 failing: **95.65 > 70** maximum hotspot and **38,685 > 22,500** measured nonblank
 source. The semantic result is not whole-project acceptance, API correctness,
 public dependency safety, trait quality, guide compliance, or human approval.
-No commits were made; final consumer integration and campaign acceptance belong
-to the coordinator.
+No commits were made by the original implementation worker before v1 readiness;
+commit `4cc52e5` was subsequently made at the user's request. Final consumer
+integration and campaign acceptance belong to the coordinator.
+
+## R2: attached implementation dependency correction
+
+The coordinator's real `step5-trait-dependency` fixture exposed an omission in
+v1: exported `Public` implemented external `trait_provider::Operation`, and its
+attached `trait_origin` had an exact Cargo artifact binding, but
+`public_dependencies` was empty with complete status. V1 dependency projection
+walked exported definition signatures and reexport targets only. That was an
+incomplete projection, not evidence of an absent dependency.
+
+R2 additionally traverses compiler-observed attached implementation **trait,
+for/type, generic bounds and blanket-impl headers**, plus indexed function,
+associated-type and associated-const member signatures. Trait members have
+inherited trait visibility; inherent members must be public. No documentation,
+doc links or arbitrary private bodies are dependency inputs. Every dependency
+row retains its exact same-invocation path/package binding and now records
+`relationships[]` with definition/implementation/member IDs and header component.
+Generic/conditional/blanket attachments remain observations, not trait solving.
+Missing or ambiguous identities still abstain. Native measurements, Step 4
+policy units, budgets and exclusions are unchanged; no Step 6 code was added.
+
+The fifth independent test passes unchanged. A focused worker fixture also
+checks an external impl-only trait, generic bound, method parameter/return and
+associated type, while excluding doc-link-only and private-signature types.
+Validation commands in `nix develop` all passed:
+
+```sh
+cargo test --locked --test semantic_api --test style_semantic_contract
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
+cargo build --locked --bin rqlens
+cargo fmt --all -- --check
+bash scripts/check-bundled-helpers.sh
+git diff --check
+```
+
+R2 totals: **270 passed, 0 failed, 9 existing ignored**, including ten worker and
+five independent CLI cases. Logs are `/tmp/rqlens-step5-r2-{focused,workspace,
+clippy,build,rustdoc}.log`. No packaging/helper dependency change required a
+package smoke. The coordinator owns its test and general README/docs/ledger;
+those files were not rewritten by this correction worker. No R2 commit or amend
+was made.
+
+New real captures, explicitly inheriting experimental bootstrap:
+
+```sh
+RUSTC_BOOTSTRAP=1 target/debug/rqlens measure semantic-api --config target/style-step-5/self-r2.toml
+RUSTC_BOOTSTRAP=1 target/debug/rqlens measure semantic-api --config /tmp/rqlens-workers/step5-trait-dependency/rqlens-r2.toml
+```
+
+Both producer/publication statuses were 0. The coordinator fixture's new
+`analysis-r2/semantic_api.json` has fingerprint `3542b69159a06ceb` and binds
+trait-provider through `attached-implementation-header`, component `trait`.
+Its original `analysis` capture was not overwritten.
+
+The updated Lens result is **only an R2 post-correction capture**, not a recreated
+43 → 53 before/after campaign:
+
+- `target/style-step-5/r2/semantic_api.json`, fingerprint `885922a556b42626`.
+- 53 definition/member nodes, 53 documented nodes and 52 export/member edges.
+- Six dependency origins: **four exact Cargo artifact bindings** and two sysroot
+  origins. The newly projected `serde_core 1.0.228` relation appears through four
+  impl headers and four impl member signatures; proc-macro2 1.0.106, syn 2.0.117
+  and quote 1.0.45 remain present.
+- Context `cb9af95230fec9b6`; canonical capture digest `75c3f3967e6737a9`;
+  actual rustdoc duration 5,710 ms. Full actual feature/profile/target/environment
+  context is retained in that report.
+- Supported graph/docs/required joins complete for the captured library scope;
+  `trait_solver.complete=false`, rendered/inherited documentation unknown.
+
+R2 native hotspots publication also succeeded. Existing ceilings still fail:
+**95.65 > 70** maximum hotspot, **38,831 > 22,500** measured source. New semantic
+maximum remains 69.61; no budget or exclusion was changed.
+
+A separate immutable snapshot was published before this R2 report append:
+`/tmp/rqlens-workers/step5-frozen-r2`. Frontend SHA-256:
+`8893d3bc3bdcdd5f1ea155a1230f1c6f5cf5a493071bd6c788b97f168d32ef74`.
+Source-manifest SHA-256:
+`6f9480e15431729f12c3c2f9acff0124d177975b72495cc3f3bddb39f65e2ff7`.
+Current `step5-ready`/`step5-interface` identify R2. The original
+`step5-frozen`, v1 reports, and copied `step5-ready-v1`/`step5-interface-v1` remain
+unchanged for historical consumer validation. Final acceptance must rerun R2;
+a successful v1 consumer run is not retroactively R2 evidence.

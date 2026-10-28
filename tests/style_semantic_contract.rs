@@ -217,6 +217,50 @@ fn failed_rustdoc_cannot_reuse_a_successful_capture() -> Result<()> {
 }
 
 #[test]
+fn attached_public_trait_dependency_is_not_reported_as_no_public_dependencies() -> Result<()> {
+    let root = fixture(
+        "//! Library.\npub struct Public;\nimpl trait_provider::Operation for Public { fn operate(&self) -> bool { true } }\n",
+        "public_api_backend='rustdoc-json-v1'",
+    )?;
+    fs::create_dir_all(root.path().join("dependency/src"))?;
+    fs::write(
+        root.path().join("dependency/Cargo.toml"),
+        "[package]\nname='trait-provider'\nversion='0.0.0'\nedition='2024'\n",
+    )?;
+    fs::write(
+        root.path().join("dependency/src/lib.rs"),
+        "//! Trait dependency.\npub trait Operation { fn operate(&self) -> bool; }\n",
+    )?;
+    let manifest = root.path().join("Cargo.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "{}exclude=['dependency']\n[dependencies]\ntrait-provider={{path='dependency'}}\n",
+            fs::read_to_string(&manifest)?
+        ),
+    )?;
+    assert!(
+        Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(root.path())
+            .status()?
+            .success()
+    );
+    let data = capture(root.path())?;
+    let dependencies = data["contexts"][0]["inventory"]["public_dependencies"]
+        .as_array()
+        .context("public dependencies")?;
+    assert!(
+        dependencies.iter().any(
+            |row| row["provenance"]["status"] == "cargo-artifact-path-match"
+                && row["provenance"]["binding"]["package"]["name"] == "trait-provider"
+        ),
+        "public impl is a compiler-observed external API relationship, not an empty dependency set: {dependencies:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn disabled_semantic_backend_is_not_a_measured_empty_api() -> Result<()> {
     let root = fixture("//! Library.\npub struct Visible;\n", "public_api=false")?;
     run(root.path(), &["measure", "semantic-api"], "true", true)?;

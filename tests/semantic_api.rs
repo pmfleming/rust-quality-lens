@@ -274,6 +274,53 @@ fn external_reexport_binds_exact_same_capture_artifact_not_a_name_guess() -> Res
     Ok(())
 }
 #[test]
+fn attached_impl_traits_bounds_and_member_signatures_expose_dependency_relationships() -> Result<()>
+{
+    let root = fixture(
+        "//! Crate.\n/// See [api_dep::DocOnly].\npub struct Public<T>(std::marker::PhantomData<T>);\nimpl<T: api_dep::Bound> api_dep::Operation for Public<T> { type Output = api_dep::Request; fn operate(&self, _: api_dep::Request) -> api_dep::Response { api_dep::Response } }\nimpl<T> Public<T> { fn private_signature(&self, _: api_dep::PrivateOnly) {} }\n",
+    )?;
+    dependency(
+        root.path(),
+        "impl-dependency",
+        "api_dep",
+        "//! Dependency.\npub trait Bound {}\npub struct Request; pub struct Response; pub struct PrivateOnly; pub struct DocOnly;\npub trait Operation { type Output; fn operate(&self, input: Request) -> Response; }\n",
+    )?;
+    let report = measure(root.path(), true, &[])?;
+    let rows = report["contexts"][0]["inventory"]["public_dependencies"]
+        .as_array()
+        .context("dependencies")?;
+    let joined = rows
+        .iter()
+        .find(|row| row["provenance"]["binding"]["package"]["name"] == "impl-dependency")
+        .context("attached dependency")?;
+    assert_eq!(joined["provenance"]["status"], "cargo-artifact-path-match");
+    let relationships = joined["relationships"]
+        .as_array()
+        .context("relationships")?;
+    for component in ["trait", "generics"] {
+        assert!(
+            relationships
+                .iter()
+                .any(|row| row["kind"] == "attached-implementation-header"
+                    && row["component"] == component)
+        );
+    }
+    assert!(
+        relationships
+            .iter()
+            .any(|row| row["kind"] == "attached-implementation-member-signature")
+    );
+    let paths = joined["referenced_paths"].to_string();
+    for name in ["Operation", "Bound", "Request", "Response"] {
+        assert!(paths.contains(name), "{name}: {paths}");
+    }
+    for name in ["PrivateOnly", "DocOnly"] {
+        assert!(!paths.contains(name), "{name}: {paths}");
+    }
+    Ok(())
+}
+
+#[test]
 fn an_external_core_name_collision_cannot_be_certified_as_standard_debug() -> Result<()> {
     let root = fixture(
         "//! Crate.\npub struct Pretender; impl core::fmt::Debug for Pretender {}\n#[derive(std::fmt::Debug)] pub struct Real;\n",

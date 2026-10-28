@@ -167,47 +167,103 @@ impl Joins<'_> {
         )
     }
     pub fn dependencies(&self, items: &[Value], exports: &[Value]) -> Vec<Value> {
-        let mut refs = BTreeMap::<u64, BTreeSet<String>>::new();
+        let mut refs = BTreeMap::<u64, DependencyReferences>::new();
         for item in items {
-            collect_references(&item["definition"], self, &mut refs);
+            let relationship =
+                json!({"kind":"exported-definition-signature","definition_id":item["rustdoc_id"]});
+            collect_references(&item["definition"], self, &mut refs, &relationship);
+            self.implementation_dependencies(item, &mut refs);
         }
         for export in exports {
             if let Some(id) = export["target_id"]
                 .as_str()
                 .and_then(|id| id.parse::<u64>().ok())
             {
-                record_reference(id, self, &mut refs);
+                let relationship = json!({"kind":"reexport-target","use_id":export["use_id"],"path":export["path"]});
+                record_reference(id, self, &mut refs, &relationship);
             }
         }
-        refs.into_iter().map(|(id, paths)| json!({"crate_id":id,"provenance":self.origin(id),"referenced_paths":paths,"scope":"references in exported definition signatures; not every runtime dependency"})).collect()
+        refs.into_iter().map(|(id, references)| json!({"crate_id":id,"provenance":self.origin(id),"referenced_paths":references.paths,"relationships":references.relationships.into_values().collect::<Vec<_>>(),"scope":"compiler-observed exported definitions/reexports and attached implementation trait, type, generic bounds and member signatures; excludes docs, links and private bodies; not every runtime dependency"})).collect()
+    }
+    fn implementation_dependencies(
+        &self,
+        item: &Value,
+        refs: &mut BTreeMap<u64, DependencyReferences>,
+    ) {
+        for row in item["implementations"].as_array().into_iter().flatten() {
+            let implementation = &row["implementation"];
+            for component in ["trait", "for", "generics", "blanket_impl"] {
+                let relationship = json!({"kind":"attached-implementation-header","definition_id":item["rustdoc_id"],"implementation_id":row["rustdoc_id"],"ownership_known":row["ownership_known"],"component":component});
+                collect_references(&implementation[component], self, refs, &relationship);
+            }
+            self.implementation_member_dependencies(item, row, refs);
+        }
+    }
+    fn implementation_member_dependencies(
+        &self,
+        item: &Value,
+        row: &Value,
+        refs: &mut BTreeMap<u64, DependencyReferences>,
+    ) {
+        let implementation = &row["implementation"];
+        for id in implementation["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+        {
+            let member = &self.document["index"][id.to_string()];
+            if implementation["trait"].is_null() && member["visibility"] != "public" {
+                continue;
+            }
+            let relationship = json!({"kind":"attached-implementation-member-signature","definition_id":item["rustdoc_id"],"implementation_id":row["rustdoc_id"],"member_id":id,"ownership_known":row["ownership_known"]});
+            for kind in ["function", "assoc_type", "assoc_const"] {
+                collect_references(&member["inner"][kind], self, refs, &relationship);
+            }
+        }
     }
 }
-fn record_reference(id: u64, joins: &Joins<'_>, refs: &mut BTreeMap<u64, BTreeSet<String>>) {
+#[derive(Default)]
+struct DependencyReferences {
+    paths: BTreeSet<String>,
+    relationships: BTreeMap<String, Value>,
+}
+fn record_reference(
+    id: u64,
+    joins: &Joins<'_>,
+    refs: &mut BTreeMap<u64, DependencyReferences>,
+    relationship: &Value,
+) {
     let path = &joins.document["paths"][id.to_string()];
     if let Some(crate_id) = path["crate_id"]
         .as_u64()
         .filter(|id| Some(*id) != joins.local_crate())
     {
-        refs.entry(crate_id).or_default().insert(path.to_string());
+        let references = refs.entry(crate_id).or_default();
+        references.paths.insert(path.to_string());
+        references
+            .relationships
+            .insert(relationship.to_string(), relationship.clone());
     }
 }
 fn collect_references(
     value: &Value,
     joins: &Joins<'_>,
-    refs: &mut BTreeMap<u64, BTreeSet<String>>,
+    refs: &mut BTreeMap<u64, DependencyReferences>,
+    relationship: &Value,
 ) {
     match value {
         Value::Object(object) => {
             if let Some(id) = object.get("id").and_then(Value::as_u64) {
-                record_reference(id, joins, refs);
+                record_reference(id, joins, refs, relationship);
             }
             for child in object.values() {
-                collect_references(child, joins, refs);
+                collect_references(child, joins, refs, relationship);
             }
         }
         Value::Array(array) => {
             for child in array {
-                collect_references(child, joins, refs);
+                collect_references(child, joins, refs, relationship);
             }
         }
         _ => {}

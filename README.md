@@ -259,6 +259,16 @@ versioned registry, selected lints, actual backend, scope and authored exception
 These finite recommendations are **not whole-guide compliance**. See
 [profiles, guide mappings and limitations](docs/lint-profiles.md).
 
+### Inspect compiler-visible public API
+
+Set `verification.public_api_backend = "rustdoc-json-v1"` and run
+`rqlens measure semantic-api` for scoped rustdoc export, documentation, trait and
+public-dependency evidence. The supported compiler/JSON format requires unstable
+support; RQLens never silently enables it. Unknown joins remain partial, and
+legacy cargo-public-api output remains signatures only. See the
+[semantic API contract](docs/semantic-api.md) for scope, capture costs and trust
+boundaries. This does not change native scores or API policy-rule units.
+
 ### Review testing value
 
 Opt into behavior ownership and test-value review without changing coverage scores:

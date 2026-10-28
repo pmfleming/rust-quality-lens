@@ -9,6 +9,7 @@ This directory contains the design and interpretation notes for rust-quality-len
 - [Native documentation evidence](native-documentation.md): authored-item denominators, safety sections, comment association and unknown scope
 - [Curated lint profiles](lint-profiles.md): opt-in role-aware selections, guide mappings, backend evidence and exceptions
 - [Supported API policy rules](api-policy.md): explicit units, production documentation scope, compiled lint capabilities and fail-closed evaluation
+- [Semantic API evidence](semantic-api.md): optional versioned rustdoc export/docs/trait/dependency joins, owned captures and explicit unknowns
 
 - [Project README](../README.md): installation, common commands, generated outputs, and external tools
 - [Quality model](quality-model.md): evidence classes, authoritative sources, confidence, and policy interpretation

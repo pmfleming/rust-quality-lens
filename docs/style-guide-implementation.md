@@ -177,3 +177,46 @@ Source/hotspot ceilings still fail and were not weakened. This is scoped
 maintenance evidence, not style-guide certification or Windows runtime proof.
 
 **Step 4 completed** with separate commits in both repositories.
+
+### Step 5 — optional semantic API enrichment
+
+Added explicit `rustdoc-json-v1` enrichment for rustdoc 1.95.0/JSON57: compiled
+public/nonhidden exports, expanded docs, reexports, attached trait observations,
+source spans and exact same-invocation Cargo dependency bindings. Native counts
+and Step 4 rule units are unchanged; legacy signature listings stay separate.
+Private capture directories prevent stale output reuse. Disabled/unsupported
+inventories are not zero; unresolved joins remain explicit. Shared fingerprint v6
+also captures standard Cargo profile/build/target and rustdoc/bootstrap inputs.
+See [semantic API contract](semantic-api.md) and [self-pilot](style-step-5-lens.md).
+
+Experiments explicitly inherited bootstrap on the installed compiler; production
+never enables it. Scope is selected `cfg(doc)` libraries, not all runtime/platform
+configurations or a trait solver. Consumer feedback improved host-filtered Cargo
+metadata, external-reexport provenance and retained raw compiler evidence.
+Independent actual-compiler contracts cover expansion/reexports/trait identity,
+failed-capture non-reuse and rejection of a previously clean result after changing
+Cargo debug assertions.
+
+The coordinator found an additional omission: a dependency exposed only through
+a public trait implementation was absent from the dependency list despite an
+exact captured origin. R2 includes labeled attached implementation headers,
+bounds and member signatures without collecting doc links/private bodies. A fifth
+independent CLI regression and a worker regression protect that correction.
+
+The original same-tool Lens pilot improved useful `HalsteadMetrics` type/field
+docs: **43 → 53 documented nodes**, with 53 nodes unchanged. A separate final R2
+capture confirms 53 documented nodes and six dependency origins (four exact Cargo,
+two sysroot). Scratchpad's original same-tool pilot improves `ProcessSnapshot`
+docs **120 → 129**, with 1,813 nodes unchanged; two unit tests, three doctests and
+strict rustdoc pass. Its unchanged **13-case** real compiler/CLI probe passes both
+original and R2 builds; final R2 root production succeeds but strict check remains
+partial. Snapshots and original before/after evidence are not relabeled as R2.
+Consumer report: `../scratchpad/docs/rqlens-style-step-5.md`.
+
+Final R2 validation: **270 workspace tests pass**, nine existing ignored; Clippy,
+rustdoc, formatting and bundle parity pass. All five independent coordinator
+contracts pass. Existing source/hotspot ceilings remain failing and unchanged;
+compiler observations are not whole-project acceptance or human approval.
+
+**Step 5 completed** with commits in both repositories, including the R2 correction
+and consumer integration after the initial core commit.
