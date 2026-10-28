@@ -5,16 +5,26 @@ use quote::ToTokens;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+/// Syntax-token measurements for one scope under the versioned Halstead model.
 #[derive(Clone, Debug, Serialize)]
 pub struct HalsteadMetrics {
+    /// Number of distinct operator identities (`n1`).
     pub distinct_operators: usize,
+    /// Number of operator occurrences (`N1`).
     pub total_operators: usize,
+    /// Number of distinct operand identities (`n2`).
     pub distinct_operands: usize,
+    /// Number of operand occurrences (`N2`).
     pub total_operands: usize,
+    /// Sum of distinct operators and operands (`n1 + n2`).
     pub vocabulary: usize,
+    /// Sum of operator and operand occurrences (`N1 + N2`).
     pub length: usize,
+    /// Token length times log2 vocabulary; zero for an empty vocabulary.
     pub volume: f64,
+    /// `(n1 / 2) * (N2 / n2)`; zero for empty scopes, unknown without operands.
     pub difficulty: Option<f64>,
+    /// Difficulty times volume, unknown when difficulty is undefined.
     pub effort: Option<f64>,
 }
 

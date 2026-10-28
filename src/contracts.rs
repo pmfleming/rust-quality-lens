@@ -397,6 +397,23 @@ fn other_payload_schema(tool: &MeasureTool) -> Value {
         MeasureTool::SemanticApi => {
             let mut schema = summary_arrays_schema(tool, &["items"]);
             schema["properties"]["command"] = json!({"type": "object"});
+            schema["properties"]["backend"] =
+                json!({"enum":["rustdoc-json-v1","cargo-public-api"]});
+            schema["properties"]["model_version"] = json!({"const":1});
+            schema["properties"]["supported_format_version"] = json!({"const":57});
+            for field in ["contexts", "exports", "failures", "limitations"] {
+                schema["properties"][field] = json!({"type":"array"});
+            }
+            for field in [
+                "toolchain",
+                "execution_context",
+                "scope",
+                "experimental_provenance",
+                "metadata_command",
+            ] {
+                schema["properties"][field] = json!({"type":"object"});
+            }
+            schema["allOf"] = json!([{"if":{"properties":{"backend":{"const":"rustdoc-json-v1"}},"required":["backend"]},"then":{"required":["model_version","supported_format_version","contexts","exports","execution_context","scope","experimental_provenance"]}}]);
             schema
         }
         MeasureTool::TypeHealth => type_health_schema(),

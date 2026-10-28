@@ -157,7 +157,7 @@ fn task_definitions() -> Vec<TaskDefinition> {
             category: "quality",
             subcategory: "api",
             title: "Reachable Public API",
-            description: "Optionally inventories compiler-derived reachable public API through cargo-public-api (separate from authored/profile-backed stable API policy rules).",
+            description: "Optional rustdoc-JSON format-57 library export/docs/trait/provenance enrichment, or legacy cargo-public-api signatures; bounded selected cfg(doc) scope, not Step4 policy or whole-language certification.",
         },
         TaskDefinition {
             tool: MeasureTool::CompilerInventory,

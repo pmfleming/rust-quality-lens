@@ -228,13 +228,19 @@ fn inherited_environment() -> BTreeMap<String, String> {
                 "CARGO_BUILD_RUSTC_WRAPPER",
                 "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
                 "RUSTFLAGS",
+                "RUSTDOC",
+                "RUSTDOCFLAGS",
+                "CARGO_ENCODED_RUSTDOCFLAGS",
+                "RUSTC_BOOTSTRAP",
                 "CARGO_ENCODED_RUSTFLAGS",
                 "CARGO_BUILD_TARGET",
                 "CARGO_BUILD_RUSTFLAGS",
                 "CLIPPY_CONF_DIR",
             ]
             .contains(&name)
-                || (name.starts_with("CARGO_TARGET_") && name.ends_with("_RUSTFLAGS"));
+                || ["CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix));
             relevant.then(|| (name.to_owned(), value.to_string_lossy().into_owned()))
         })
         .collect()

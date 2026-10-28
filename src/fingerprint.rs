@@ -25,27 +25,22 @@ pub(crate) fn project_with_toolchain(
     if toolchain.rustc_version.is_none() || toolchain.cargo_version.is_none() {
         errors.push(json!("active Rust toolchain version is unavailable"));
     }
-    let lint_context = config
-        .verification
-        .lint_profile
-        .as_ref()
-        .map(|_| crate::lint_profiles::execution_context(&config.project_root));
-    if let Some(context) = &lint_context {
-        errors.extend(
-            context["read_errors"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .cloned(),
-        );
-    }
+    let compilation_context = crate::lint_profiles::execution_context(&config.project_root);
+    errors.extend(
+        compilation_context["read_errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .cloned(),
+    );
     let inputs = json!({
         "source": source["digest"],
         "helper": helper["digest"],
-        "config": {"configuration": config, "lint_profile_execution_context": lint_context},
+        "config": {"configuration": config, "compilation_execution_context": compilation_context},
         "git": git,
         "toolchain": toolchain,
         "generator_version": env!("CARGO_PKG_VERSION"),
+        "semantic_rustdoc_version": rustdoc_version(config),
         "compiler_environment": config.compiler_inventory_driver.as_ref().map(|_| {
             std::env::vars_os().filter_map(|(key, value)| {
                 let key = key.to_str()?;
@@ -58,7 +53,7 @@ pub(crate) fn project_with_toolchain(
         }),
     });
     json!({
-        "algorithm": "fnv1a64-quality-inputs-v5",
+        "algorithm": "fnv1a64-quality-inputs-v6",
         "digest": stable_hash(&inputs.to_string()),
         "file_count": source["file_count"],
         "read_errors": errors,
@@ -69,6 +64,19 @@ pub(crate) fn project_with_toolchain(
         "git": git,
         "toolchain": toolchain,
     })
+}
+
+fn rustdoc_version(config: &LensConfig) -> Option<String> {
+    if config.verification.public_api_backend.as_deref() != Some("rustdoc-json-v1") {
+        return None;
+    }
+    let program = std::env::var("RUSTDOC").unwrap_or_else(|_| "rustdoc".into());
+    let arguments = vec!["--version".into(), "--verbose".into()];
+    let mut request = CommandRequest::new(&program, &arguments, &config.project_root);
+    request.timeout = Duration::from_secs(3);
+    let outcome = run(request);
+    (outcome.status == CommandStatus::Passed && outcome.completed())
+        .then(|| outcome.stdout.trim().to_string())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

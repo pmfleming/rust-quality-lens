@@ -5,18 +5,26 @@ use std::time::Duration;
 use crate::command_runner::{CommandRequest, CommandStatus, run};
 use crate::config::LensConfig;
 
+mod capture;
+mod graph;
+mod joins;
+mod rustdoc;
+
 pub(super) fn produce(config: &LensConfig) -> Result<Value> {
-    if !config.verification.public_api {
+    if config.verification.public_api_backend.as_deref() == Some("rustdoc-json-v1") {
+        return Ok(rustdoc::produce(config));
+    }
+    if !config.verification.public_api && config.verification.public_api_backend.is_none() {
         return Ok(json!({
-            "summary": {"status": "disabled", "item_count": 0},
+            "summary": {"status": "disabled", "item_count": null, "observed_item_count": 0},
             "items": [],
             "measurement_confidence": {
-                "complete": true,
-                "partial": false,
+                "complete": false,
+                "partial": true,
                 "confidence_scope": "reachable_public_api",
                 "required_inputs": [],
                 "observed_inputs": {"enabled": false},
-                "missing_input": [],
+                "missing_input": ["optional semantic backend disabled; no API inventory established"],
                 "stale_input": [],
                 "unsupported_pattern": [],
             }
@@ -30,16 +38,19 @@ pub(super) fn produce(config: &LensConfig) -> Result<Value> {
     let mut request = CommandRequest::new("cargo", &arguments, &config.project_root);
     request.timeout = Duration::from_secs(config.verification.timeout_seconds);
     let outcome = run(request);
-    let passed = outcome.status == CommandStatus::Passed;
+    let passed = outcome.status == CommandStatus::Passed && outcome.completed();
     let items = if passed {
         parse_items(&outcome.stdout)
     } else {
         Vec::new()
     };
     Ok(json!({
+        "backend": "cargo-public-api",
+        "capabilities": {"signatures_only": true, "expanded_docs": false, "trait_joins": false, "dependency_joins": false},
         "summary": {
             "status": if passed { "completed" } else { "unavailable" },
-            "item_count": items.len(),
+            "item_count": if passed { Some(items.len()) } else { None },
+            "observed_item_count": items.len(),
         },
         "items": items,
         "command": outcome,

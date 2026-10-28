@@ -61,6 +61,8 @@ pub(crate) struct VerificationConfig {
     pub(crate) semver: bool,
     pub(crate) semver_baseline_rev: Option<String>,
     pub(crate) public_api: bool,
+    pub(crate) public_api_backend: Option<String>,
+    pub(crate) public_api_target: Option<String>,
     pub(crate) feature_matrix: bool,
     pub(crate) mutation: bool,
     pub(crate) flaky_test_runs: usize,
@@ -91,6 +93,8 @@ impl Default for VerificationConfig {
             semver: false,
             semver_baseline_rev: None,
             public_api: false,
+            public_api_backend: None,
+            public_api_target: None,
             feature_matrix: false,
             mutation: false,
             flaky_test_runs: 1,
@@ -656,6 +660,13 @@ impl LensConfig {
         let identity_offline = rust.identity_offline.unwrap_or(true);
         let verification = raw.verification.unwrap_or_default().normalized();
         crate::lint_profiles::validate_selection(verification.lint_profile.as_deref())?;
+        anyhow::ensure!(
+            verification
+                .public_api_backend
+                .as_deref()
+                .is_none_or(|backend| matches!(backend, "cargo-public-api" | "rustdoc-json-v1")),
+            "unsupported verification.public_api_backend"
+        );
         // Resolve Cargo inputs once, before any measurement snapshot. Full
         // metadata may initialize Cargo.lock; the no-deps fallback stays useful
         // when optional dependencies are unavailable offline.
@@ -1045,6 +1056,9 @@ unused_dependency_backend = "cargo-shear"
 semver = false
 # Optional compiler-derived reachable API inventory (cargo-public-api):
 public_api = false
+# Optional rustdoc 1.95 / JSON 57 enrichment; unstable support must be supplied by caller.
+# public_api_backend = "rustdoc-json-v1"
+# public_api_target = "x86_64-unknown-linux-gnu"
 feature_matrix = false
 # Optional behavioral evidence (requires cargo-mutants):
 mutation = false
@@ -1152,6 +1166,8 @@ pub(crate) fn config_schema() -> Result<Value> {
                     "semver": {"type": "boolean", "default": false},
                     "semver_baseline_rev": {"type": "string"},
                     "public_api": {"type": "boolean", "default": false},
+                    "public_api_backend": {"type": "string", "enum": ["cargo-public-api", "rustdoc-json-v1"]},
+                    "public_api_target": {"type": "string"},
                     "feature_matrix": {"type": "boolean", "default": false},
                     "mutation": {"type": "boolean", "default": false},
                     "flaky_test_runs": {"type": "integer", "minimum": 1, "default": 1},
