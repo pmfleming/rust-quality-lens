@@ -275,3 +275,17 @@ not a current capability table. Completion means implementation and validation,
 **not whole-guide compliance, passing every repository gate, Windows runtime
 verification or completed human reviews**. Human decisions remain outstanding;
 compiler/syntax observations and judgments must remain distinct.
+
+### Subsequent interactive Lens review — 2026-10-28
+
+The campaign results above describe the original delivery snapshot. A subsequent
+interactive human review selected and implemented distinct Halstead metric
+newtypes (unchanged numeric JSON/formulas), documented the ownership and
+process-control choices, and accepted the bounded hash documentation contract.
+Operator/custom-macro design was judged not applicable to the selected scopes.
+The refreshed `reviews/style-step-6.json` records four accepted, two
+not-applicable and one changes-requested decisions. The agreed balance-risk
+signal remains unimplemented and therefore unmet. No thresholds or obligations
+were removed. See [review follow-up](design-review.md#interactive-review-follow-up-2026-10-28)
+for identity, source-binding and validity limits. Scratchpad's review records
+were not changed by this follow-up.

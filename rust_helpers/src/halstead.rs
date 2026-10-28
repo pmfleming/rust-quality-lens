@@ -5,35 +5,172 @@ use quote::ToTokens;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+/// Number of distinct operator identities (`n1`), not operator occurrences.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct DistinctOperators(usize);
+
+impl DistinctOperators {
+    /// Returns the raw count for explicit numerical calculations.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// Number of operator occurrences (`N1`), not distinct identities.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct TotalOperators(usize);
+
+impl TotalOperators {
+    /// Returns the raw count for explicit numerical calculations.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// Number of distinct operand identities (`n2`), not operand occurrences.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct DistinctOperands(usize);
+
+impl DistinctOperands {
+    /// Returns the raw count for explicit numerical calculations.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// Number of operand occurrences (`N2`), not distinct identities.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct TotalOperands(usize);
+
+impl TotalOperands {
+    /// Returns the raw count for explicit numerical calculations.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// Combined distinct operator and operand count (`n1 + n2`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct Vocabulary(usize);
+
+impl Vocabulary {
+    /// Returns the raw count for explicit numerical calculations.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// Combined operator and operand occurrence count (`N1 + N2`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct Length(usize);
+
+impl Length {
+    /// Returns the raw count for explicit numerical calculations.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// Halstead volume (`length * log2(vocabulary)`), zero for empty vocabulary.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct Volume(f64);
+
+impl Volume {
+    /// Returns the unrounded calculated value.
+    #[must_use]
+    pub const fn get(self) -> f64 {
+        self.0
+    }
+}
+
+/// Defined Halstead difficulty; absence is represented by `Option<Difficulty>`.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct Difficulty(f64);
+
+impl Difficulty {
+    /// Returns the unrounded calculated value.
+    #[must_use]
+    pub const fn get(self) -> f64 {
+        self.0
+    }
+}
+
+/// Halstead effort (`difficulty * volume`), not time or measured human work.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct Effort(f64);
+
+impl Effort {
+    /// Returns the unrounded calculated value.
+    #[must_use]
+    pub const fn get(self) -> f64 {
+        self.0
+    }
+}
+
 /// Syntax-token measurements for one scope under the versioned Halstead model.
+///
+/// Quantities have distinct types and serialize as ordinary JSON numbers. Use
+/// their `get()` methods when explicit raw arithmetic is needed. These types
+/// prevent category substitution, not inconsistent combinations of measurements.
+///
+/// Operator counts cannot be substituted for operand counts:
+/// ```compile_fail,E0308
+/// use rust_quality_lens_helpers::halstead::{DistinctOperands, DistinctOperators};
+/// fn confuse(value: DistinctOperators) -> DistinctOperands { value }
+/// ```
+/// Distinct counts cannot be substituted for occurrence counts:
+/// ```compile_fail,E0308
+/// use rust_quality_lens_helpers::halstead::{DistinctOperators, TotalOperators};
+/// fn confuse(value: DistinctOperators) -> TotalOperators { value }
+/// ```
+/// Derived quantities are not interchangeable either:
+/// ```compile_fail,E0308
+/// use rust_quality_lens_helpers::halstead::{Difficulty, Effort};
+/// fn confuse(value: Difficulty) -> Effort { value }
+/// ```
 #[derive(Clone, Debug, Serialize)]
 pub struct HalsteadMetrics {
     /// Number of distinct operator identities (`n1`).
-    pub distinct_operators: usize,
+    pub distinct_operators: DistinctOperators,
     /// Number of operator occurrences (`N1`).
-    pub total_operators: usize,
+    pub total_operators: TotalOperators,
     /// Number of distinct operand identities (`n2`).
-    pub distinct_operands: usize,
+    pub distinct_operands: DistinctOperands,
     /// Number of operand occurrences (`N2`).
-    pub total_operands: usize,
+    pub total_operands: TotalOperands,
     /// Sum of distinct operators and operands (`n1 + n2`).
-    pub vocabulary: usize,
+    pub vocabulary: Vocabulary,
     /// Sum of operator and operand occurrences (`N1 + N2`).
-    pub length: usize,
+    pub length: Length,
     /// Token length times log2 vocabulary; zero for an empty vocabulary.
-    pub volume: f64,
+    pub volume: Volume,
     /// `(n1 / 2) * (N2 / n2)`; zero for empty scopes, unknown without operands.
-    pub difficulty: Option<f64>,
+    pub difficulty: Option<Difficulty>,
     /// Difficulty times volume, unknown when difficulty is undefined.
-    pub effort: Option<f64>,
+    pub effort: Option<Effort>,
 }
 
 #[derive(Default)]
 struct Counts {
     operators: BTreeSet<String>,
     operands: BTreeSet<String>,
-    total_operators: usize,
-    total_operands: usize,
+    total_operators: TotalOperators,
+    total_operands: TotalOperands,
 }
 
 /// Measures one scope directly, retaining distinct identities until finalization.
@@ -47,12 +184,12 @@ pub fn measure(syntax: &impl ToTokens) -> HalsteadMetrics {
 impl Counts {
     fn operator(&mut self, value: impl Into<String>) {
         self.operators.insert(value.into());
-        self.total_operators += 1;
+        self.total_operators.0 += 1;
     }
 
     fn operand(&mut self, category: &str, value: impl std::fmt::Display) {
         self.operands.insert(format!("{category}:{value}"));
-        self.total_operands += 1;
+        self.total_operands.0 += 1;
     }
 
     fn scan(&mut self, stream: TokenStream) {
@@ -103,26 +240,26 @@ impl Counts {
     }
 
     fn finish(self) -> HalsteadMetrics {
-        let distinct_operators = self.operators.len();
-        let distinct_operands = self.operands.len();
-        let vocabulary = distinct_operators + distinct_operands;
-        let length = self.total_operators + self.total_operands;
-        let volume = if vocabulary == 0 {
+        let distinct_operators = DistinctOperators(self.operators.len());
+        let distinct_operands = DistinctOperands(self.operands.len());
+        let vocabulary = Vocabulary(distinct_operators.get() + distinct_operands.get());
+        let length = Length(self.total_operators.get() + self.total_operands.get());
+        let volume = Volume(if vocabulary.get() == 0 {
             0.0
         } else {
-            length as f64 * (vocabulary as f64).log2()
-        };
+            length.get() as f64 * (vocabulary.get() as f64).log2()
+        });
         // D is undefined for a nonempty scope with no operands. The empty
         // scope has zero effort by explicit convention, not by dividing 0/0.
-        let difficulty = if length == 0 {
-            Some(0.0)
-        } else if distinct_operands == 0 {
+        let difficulty = if length.get() == 0 {
+            Some(Difficulty(0.0))
+        } else if distinct_operands.get() == 0 {
             None
         } else {
-            Some(
-                distinct_operators as f64 / 2.0 * self.total_operands as f64
-                    / distinct_operands as f64,
-            )
+            Some(Difficulty(
+                distinct_operators.get() as f64 / 2.0 * self.total_operands.get() as f64
+                    / distinct_operands.get() as f64,
+            ))
         };
         HalsteadMetrics {
             distinct_operators,
@@ -133,7 +270,7 @@ impl Counts {
             length,
             volume,
             difficulty,
-            effort: difficulty.map(|difficulty| difficulty * volume),
+            effort: difficulty.map(|difficulty| Effort(difficulty.get() * volume.get())),
         }
     }
 }
@@ -265,10 +402,10 @@ mod tests {
     fn assert_counts(metrics: &HalsteadMetrics, counts: [usize; 4]) {
         assert_eq!(
             [
-                metrics.distinct_operators,
-                metrics.total_operators,
-                metrics.distinct_operands,
-                metrics.total_operands,
+                metrics.distinct_operators.get(),
+                metrics.total_operators.get(),
+                metrics.distinct_operands.get(),
+                metrics.total_operands.get(),
             ],
             counts
         );
@@ -285,18 +422,18 @@ mod tests {
         }"#,
         )?;
         assert_counts(&metrics, [10, 23, 9, 15]);
-        assert_eq!(metrics.vocabulary, 19);
-        assert_eq!(metrics.length, 38);
-        assert!((metrics.volume - 161.42124551085624).abs() < 1e-10);
+        assert_eq!(metrics.vocabulary.get(), 19);
+        assert_eq!(metrics.length.get(), 38);
+        assert!((metrics.volume.get() - 161.42124551085624).abs() < 1e-10);
         assert!(
             metrics
                 .difficulty
-                .is_some_and(|value| (value - 8.333333333333334).abs() < 1e-10)
+                .is_some_and(|value| (value.get() - 8.333333333333334).abs() < 1e-10)
         );
         assert!(
             metrics
                 .effort
-                .is_some_and(|value| (value - 1345.177045923802).abs() < 1e-10)
+                .is_some_and(|value| (value.get() - 1345.177045923802).abs() < 1e-10)
         );
         Ok(())
     }
@@ -306,8 +443,21 @@ mod tests {
         // Operators: fn, (), :, ->, {}, +, +; operands: f, x, i32, i32, x, x, 1.
         let metrics = file("fn f(x: i32) -> i32 { x + x + 1 }")?;
         assert_counts(&metrics, [6, 7, 4, 7]);
-        assert_eq!(metrics.difficulty, Some(5.25));
-        assert_eq!(metrics.effort, Some(5.25 * 14.0 * 10_f64.log2()));
+        assert_eq!(metrics.difficulty.map(super::Difficulty::get), Some(5.25));
+        assert_eq!(
+            metrics.effort.map(super::Effort::get),
+            Some(5.25 * 14.0 * 10_f64.log2())
+        );
+        assert_eq!(
+            serde_json::to_value(&metrics)?,
+            serde_json::json!({
+                "distinct_operators": 6, "total_operators": 7,
+                "distinct_operands": 4, "total_operands": 7,
+                "vocabulary": 10, "length": 14,
+                "volume": 14.0 * 10_f64.log2(),
+                "difficulty": 5.25, "effort": 5.25 * 14.0 * 10_f64.log2()
+            })
+        );
         Ok(())
     }
 
@@ -370,10 +520,10 @@ mod tests {
     fn zero_and_undefined_cases_are_explicit_and_json_safe() -> TestResult {
         let empty = file("// no program")?;
         assert_counts(&empty, [0, 0, 0, 0]);
-        assert_eq!(empty.effort, Some(0.0));
+        assert_eq!(empty.effort.map(super::Effort::get), Some(0.0));
         let operators = measure(&syn::parse_str::<syn::Expr>("{}")?);
         assert_counts(&operators, [1, 1, 0, 0]);
-        assert_eq!(operators.volume, 0.0);
+        assert_eq!(operators.volume.get(), 0.0);
         assert_eq!(operators.difficulty, None);
         assert_eq!(operators.effort, None);
         assert_eq!(
@@ -381,7 +531,7 @@ mod tests {
             serde_json::Value::Null
         );
         let operand = measure(&syn::parse_str::<syn::Expr>("42")?);
-        assert_eq!(operand.effort, Some(0.0));
+        assert_eq!(operand.effort.map(super::Effort::get), Some(0.0));
         Ok(())
     }
 
@@ -392,16 +542,16 @@ mod tests {
         let combined = file("fn a() { 1 } fn b() { 1 }")?;
         assert_counts(&combined, [3, 6, 3, 4]);
         assert_eq!(
-            combined.total_operators,
-            one.total_operators + two.total_operators
+            combined.total_operators.get(),
+            one.total_operators.get() + two.total_operators.get()
         );
         assert_ne!(
-            combined.distinct_operators,
-            one.distinct_operators + two.distinct_operators
+            combined.distinct_operators.get(),
+            one.distinct_operators.get() + two.distinct_operators.get()
         );
         assert_ne!(
-            combined.effort,
-            one.effort.zip(two.effort).map(|(a, b)| a + b)
+            combined.effort.map(super::Effort::get),
+            one.effort.zip(two.effort).map(|(a, b)| a.get() + b.get())
         );
         Ok(())
     }

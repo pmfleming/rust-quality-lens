@@ -57,9 +57,10 @@ days. These length checks validate record shape,
 Only a human who actually reviews the scope should supply that decision. Retain
 compiler/syntax evidence as observations, not substitutes for judgment. In
 particular, accepting unsafe necessity does not prove soundness, and approving
-documentation does not certify every Rust guideline. Actual campaign records
-remain AI-authored pending-human drafts; accepted test records are explicitly
-synthetic fixtures, not project approvals.
+documentation does not certify every Rust guideline. The original campaign
+records were AI-authored pending-human drafts; the subsequent interactive review
+updated the Lens manifest as described below. Accepted test records remain
+explicitly synthetic fixtures, not project approvals.
 
 Source binding uses `fnv1a64-design-source-v1`, a deterministic **noncryptographic
 freshness digest**. Project-relative regular UTF-8 files/directories are supported,
@@ -70,6 +71,46 @@ and configuration/rubric changes separately invalidate artifact freshness
 (fingerprint v7); there
 is no requirement for a commit to contain its own hash. Include relevant Cargo
 or other assumption files explicitly when selecting a scope.
+
+## Schema macro-design decision
+
+Custom-macro design review is **not applicable** to `src/design_review/schema.rs`:
+it uses the established `serde_json::json!` macro to construct schemas but defines
+no macros of its own. Retain `json!`; assess schema readability and agreement with
+runtime validation separately from custom-macro syntax, hygiene and caller
+ergonomics. Revisit this decision if the module introduces its own macros. The
+source-bound decision is recorded in `reviews/style-step-6.json`.
+
+## Stable hash documentation decision
+
+The `stable_hash` documentation in `rust_helpers/src/lib.rs` is accepted as
+sufficient for the function's current contract: it specifies standard 64-bit
+FNV-1a over UTF-8 bytes, fixed-width lowercase hexadecimal output, an executable
+known-vector example, and explicit collision and security limitations. Retain
+these details. A matching hash is not proof of equal inputs or authentication.
+Revisit the implementation and its contract if callers require stronger identity
+or integrity guarantees; documentation alone cannot supply them. This is a
+bounded documentation decision, not approval of every caller's hash usage. The
+source-bound decision is recorded in `reviews/style-step-6.json`.
+
+## Interactive review follow-up (2026-10-28)
+
+The human user discussed the seven Lens questions with the AI assistant and
+authorized recording the decisions. `reviews/style-step-6.json` now binds them
+to the current source: four accepted decisions (newtypes, ownership, process
+control, hash documentation), two not-applicable decisions (operator and custom
+macro design), and one changes-requested decision (balance-risk signals).
+The last obligation remains unmet: count manual pairing sites, report potentially
+unbalanced control-flow paths separately, and preserve unknown analysis explicitly.
+That signal has not been implemented; no guard/builder rewrite was required.
+
+The assistant transcribed the user's decisions and refreshed the bindings; this
+is not an independent human line-by-line code audit. Reviewer identity is declared
+as the human user in this dated interactive review, not inferred from Git identity
+or authenticated. The recorded review time is the transcription time, with a
+90-day validity window under the existing policy. Original AI draft times remain
+intact; the initial pending records are retained in Git history. The manifest
+covers the Lens pilot only, not Scratchpad's separate review obligations.
 
 ## Enforcement and limitations
 

@@ -27,6 +27,17 @@ struct Frame {
 /// Serialization retains every entered scope, but omits the active traversal stack.
 /// Imports, aliases, duplicate bindings and generic type parameters do not establish
 /// nominal ownership; this inventory does not expand macros or resolve Rust paths.
+///
+/// # Ownership decision
+///
+/// Own scope IDs and name bindings rather than borrowing them from the input AST
+/// or introducing shared storage. The active traversal stack and retained output
+/// records have different lifetimes, so IDs and parent IDs are deliberately cloned;
+/// records remain usable after their frames are popped. Lookups borrow stored names
+/// instead of allocating copies. This favors straightforward lifetimes and traversal
+/// over minimizing allocations. Revisit interning or shared ownership only if
+/// profiling representative workloads shows these allocations are a meaningful cost;
+/// no claim of measured allocation optimality is made.
 #[derive(Default, Serialize)]
 pub struct Scopes {
     lexical_scopes: Vec<ScopeRecord>,

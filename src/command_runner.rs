@@ -1,3 +1,15 @@
+//! Bounded command execution using safe standard-library and rustix APIs.
+//!
+//! # Process-control decision
+//!
+//! Retain these safe wrappers rather than introducing direct unsafe OS calls.
+//! Unix process groups support descendant cleanup, but are not a sandbox against
+//! descendants that deliberately escape the group. Windows tree cleanup remains
+//! best effort via `taskkill`; this limitation is accepted, not a guarantee that
+//! every descendant is terminated. Require native Windows validation before
+//! promising stronger cleanup guarantees. This decision does not establish the
+//! soundness of dependency internals or cross-platform runtime correctness.
+
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

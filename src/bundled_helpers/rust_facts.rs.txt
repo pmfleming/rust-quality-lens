@@ -2045,7 +2045,7 @@ mod tests {
         };
         assert_eq!(file.total_operators, outer.total_operators);
         assert_eq!(file.total_operands, outer.total_operands);
-        assert!(inner.total_operators > 0);
+        assert!(inner.total_operators.get() > 0);
         assert!(inner.total_operands < outer.total_operands);
 
         let extracted = facts("struct S; impl S { pub fn method(&self) -> bool { true } }");
@@ -2060,8 +2060,8 @@ mod tests {
             panic!("method should be measured")
         };
         // fn, (), &, ->, {}; method, self, bool, true. Visibility is excluded.
-        assert_eq!(metrics.total_operators, 5);
-        assert_eq!(metrics.total_operands, 4);
+        assert_eq!(metrics.total_operators.get(), 5);
+        assert_eq!(metrics.total_operands.get(), 4);
     }
 
     fn facts(source: &str) -> super::FileFacts {

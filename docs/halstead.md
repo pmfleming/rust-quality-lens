@@ -49,6 +49,34 @@ For a nonempty scope with no operands, difficulty and effort are `null` (the
 formula is undefined); counts and volume remain available. No NaN/infinity is
 serialized. A zero value is distinct from unavailable extraction.
 
+## Rust helper types
+
+The helper's `HalsteadMetrics` uses separate newtypes for `DistinctOperators`,
+`TotalOperators`, `DistinctOperands`, `TotalOperands`, `Vocabulary`, `Length`,
+`Volume`, `Difficulty`, and `Effort`. Operator/operand, distinct/total, and derived
+quantities cannot be substituted implicitly. Private fields keep construction
+inside the measurement module; explicit `.get()` access exposes raw values when
+needed. No cross-category arithmetic operators or implicit conversions are supplied.
+These types distinguish categories, not the source scope or consistency of a
+whole record assembled from multiple measurements.
+
+This changes the Rust helper API: callers doing primitive arithmetic must use
+`.get()` (or map it over optional values). JSON remains unchanged: transparent
+serialization emits the same numeric fields, and undefined difficulty/effort
+remain `null`. The frontend's deserialized wire representation remains primitive.
+Counting rules, formulas, model version, and calibration are unchanged. Compile-fail
+doctests protect category separation alongside numerical and JSON regression tests.
+
+## Operator-design review decision
+
+Operator-overloading review is **not applicable** to `rust_helpers/src/halstead.rs`:
+this module defines no overloaded operators, including on its metric newtypes.
+Calculations use primitive arithmetic after explicit value extraction. Numerical
+correctness remains covered by formula, independent-oracle, and edge-case tests;
+that is separate from reviewing the meaning of custom operators. Revisit this
+decision if operator implementations are introduced. The source-bound decision
+is recorded in `reviews/style-step-6.json`.
+
 ## Rust counting convention v1
 
 The extractor traverses `syn`'s token representation of successfully parsed

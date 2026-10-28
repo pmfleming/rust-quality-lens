@@ -3,112 +3,118 @@
     {
       "binding": {
         "algorithm": "fnv1a64-design-source-v1",
-        "digest": "5f47b4aa6c596caf",
+        "digest": "0810d074afd600d6",
         "files": [
           {
-            "bytes": 6150,
-            "digest": "c81bc578208354b0",
+            "bytes": 6824,
+            "digest": "630db77c0b1882b5",
             "path": "rust_helpers/src/lexical.rs"
           }
         ]
       },
-      "decision": "pending-human",
+      "decision": "changes-requested",
       "drafted_at": "2026-10-28T09:47:56.019736780+00:00",
-      "expires_at": null,
+      "expires_at": "2027-01-26T13:47:49+00:00",
       "observations": [
-        "Read rust_helpers/src/lexical.rs: Default-derived Scopes, explicit enter/leave, and retained serialized scope records."
+        "Decision transcribed by the AI assistant from the human user's interactive review on 2026-10-28; identity is not authenticated. The user authorized updating this manifest and committing the changes.",
+        "The user agreed to the balance-risk signal recommendation instead of requiring a builder or guard. The signal implementation remains outstanding; this obligation is deliberately unmet.",
+        "Scope bindings were refreshed with rqlens design-review prepare against the current source, not inferred from old campaign artifacts."
       ],
-      "rationale": "AI observation: Scopes is Default-constructed and its enter/leave methods maintain an active frame stack separately from serialized records. A human should judge whether construction and balanced-use invariants need a stronger API, guard or builder; this draft does not approve the existing design.",
+      "rationale": "Retain the manual Scopes entry/exit API for now, but implement the agreed review signal: count manual pairing sites and flag potentially unbalanced control-flow paths separately. Start with explicitly configured Scopes::enter/leave pairs, report locations, warn on increases, and keep unsupported analysis unknown rather than balanced. Even one credible unbalanced path deserves investigation; a larger threshold applies only to maintenance exposure from manual sites. Do not substitute global call-count equality for control-flow analysis. This requested signal is not implemented, so the obligation remains changes-requested.",
       "requirement_digest": "f61fcc805732d69f",
       "requirement_id": "lens-construction-builders-v1",
-      "reviewed_at": null,
+      "reviewed_at": "2026-10-28T13:47:49+00:00",
       "reviewer": {
-        "kind": "ai",
-        "identity": "OpenAI coding assistant (AI); pending independent human review"
+        "kind": "human",
+        "identity": "Human user in interactive design review on 2026-10-28 (declared, not authenticated)"
       },
       "topic": "construction-builders"
     },
     {
       "binding": {
         "algorithm": "fnv1a64-design-source-v1",
-        "digest": "0afc82c0d0394e09",
+        "digest": "decefaf5dec1660f",
         "files": [
           {
-            "bytes": 13428,
-            "digest": "6424cb77120ddf16",
+            "bytes": 18519,
+            "digest": "d8d189448a9511ec",
             "path": "rust_helpers/src/halstead.rs"
           }
         ]
       },
-      "decision": "pending-human",
+      "decision": "accepted",
       "drafted_at": "2026-10-28T09:47:56.019857807+00:00",
-      "expires_at": null,
+      "expires_at": "2027-01-26T13:47:49+00:00",
       "observations": [
-        "Read rust_helpers/src/halstead.rs: distinct versus total counts and explicit undefined/empty-scope conventions."
+        "The human user directed the assistant to move to newtypes after discussing the primitive-field alternative, then authorized recording the decisions and committing the implementation. This records the chosen representation, not a claim of an independent line-by-line human code audit.",
+        "The current helper defines nine distinct metric types, private raw fields, explicit get accessors and transparent numeric serialization. Undefined difficulty and effort remain optional.",
+        "The implementation was validated with numerical/JSON regressions and three compile-fail doctests; the workspace run reported 289 passed and 9 ignored. Tests are implementation evidence, not a substitute for the human design choice."
       ],
-      "rationale": "AI observation: HalsteadMetrics uses usize token counts, f64 derived quantities and Option<f64> for undefined difficulty and effort. A human should judge whether named fields suffice or domain newtypes would prevent useful unit/category mistakes. No type-safety adequacy or not-applicable decision is claimed.",
+      "rationale": "Use distinct newtypes for operator versus operand counts, distinct versus total counts, vocabulary, length, volume, difficulty and effort. The additional explicit conversions are accepted in exchange for preventing accidental category substitution in the Rust helper API. Preserve the existing formulas, JSON numeric representation and optional undefined values. Explicit get accessors allow intentional primitive arithmetic; the types do not prove that records assembled from different measurements are internally consistent or that the formulas are correct.",
       "requirement_digest": "3dc1dc6ecbe7fe3b",
       "requirement_id": "lens-newtypes-v1",
-      "reviewed_at": null,
+      "reviewed_at": "2026-10-28T13:47:49+00:00",
       "reviewer": {
-        "kind": "ai",
-        "identity": "OpenAI coding assistant (AI); pending independent human review"
+        "kind": "human",
+        "identity": "Human user in interactive design review on 2026-10-28 (declared, not authenticated)"
       },
       "topic": "newtypes"
     },
     {
       "binding": {
         "algorithm": "fnv1a64-design-source-v1",
-        "digest": "5f47b4aa6c596caf",
+        "digest": "0810d074afd600d6",
         "files": [
           {
-            "bytes": 6150,
-            "digest": "c81bc578208354b0",
+            "bytes": 6824,
+            "digest": "630db77c0b1882b5",
             "path": "rust_helpers/src/lexical.rs"
           }
         ]
       },
-      "decision": "pending-human",
+      "decision": "accepted",
       "drafted_at": "2026-10-28T09:47:56.019941184+00:00",
-      "expires_at": null,
+      "expires_at": "2027-01-26T13:47:49+00:00",
       "observations": [
-        "Read Scopes::enter and owner: owned records, borrowed lookup result, and conservative shadow/module boundaries."
+        "The human user agreed to retain the ownership model and explicitly requested that the choice be documented. The assistant transcribed that decision; no authenticated identity or allocation benchmark is claimed.",
+        "Scopes now documents the ownership decision, different traversal/output lifetimes, deliberate cloning, borrowed lookups and the profiling criterion for revisiting it."
       ],
-      "rationale": "AI observation: Scopes accepts borrowed source/module data but owns recorded strings and clones a generated scope ID into traversal and serialized state. A human should assess lifetime simplicity and allocation costs against actual workloads; no benchmark or ownership optimality claim is made.",
+      "rationale": "Retain owned strings for scope identifiers and bindings, including deliberate identifier and parent-identifier clones between the active traversal stack and retained output records. Their differing lifetimes justify the simpler ownership model, while lookups should continue borrowing stored names. Do not introduce interning, shared ownership or AST-borrowed storage solely to remove these copies. Reconsider only when profiling representative workloads demonstrates a meaningful allocation cost; this accepts the design trade-off without claiming measured optimality.",
       "requirement_digest": "f59168d7f164b0a5",
       "requirement_id": "lens-ownership-borrowing-v1",
-      "reviewed_at": null,
+      "reviewed_at": "2026-10-28T13:47:49+00:00",
       "reviewer": {
-        "kind": "ai",
-        "identity": "OpenAI coding assistant (AI); pending independent human review"
+        "kind": "human",
+        "identity": "Human user in interactive design review on 2026-10-28 (declared, not authenticated)"
       },
       "topic": "ownership-borrowing"
     },
     {
       "binding": {
         "algorithm": "fnv1a64-design-source-v1",
-        "digest": "0afc82c0d0394e09",
+        "digest": "decefaf5dec1660f",
         "files": [
           {
-            "bytes": 13428,
-            "digest": "6424cb77120ddf16",
+            "bytes": 18519,
+            "digest": "d8d189448a9511ec",
             "path": "rust_helpers/src/halstead.rs"
           }
         ]
       },
-      "decision": "pending-human",
+      "decision": "not-applicable",
       "drafted_at": "2026-10-28T09:47:56.020046843+00:00",
-      "expires_at": null,
+      "expires_at": "2027-01-26T13:47:49+00:00",
       "observations": [
-        "Read Counts::finish: vocabulary/length, log2 volume, optional difficulty and effort; no operator trait impl observed in the declared file."
+        "The human user agreed to mark operator-overloading review not applicable after discussing the absence of custom operator implementations, including on the newtypes.",
+        "docs/halstead.md records the scoped decision and its reconsideration condition."
       ],
-      "rationale": "AI observation: the selected Halstead file computes arithmetic formulas but no overloaded operator implementation was observed in this file. A human must decide whether this topic is applicable and examine units and empty/undefined values; an AI observation of syntax is not a human not-applicable judgment.",
+      "rationale": "Operator-overloading design review is not applicable to this bounded Halstead module because it defines no overloaded operators, including on the new metric types. Calculations use ordinary primitive arithmetic after explicit value extraction. Continue testing formulas, empty and undefined cases, and the independent numerical oracle as correctness concerns separate from custom operator meaning. Reopen this applicability decision if operator implementations are introduced; it is not a blanket exemption for other modules or numerical correctness.",
       "requirement_digest": "56c7d9835d7a2e91",
       "requirement_id": "lens-operator-semantics-v1",
-      "reviewed_at": null,
+      "reviewed_at": "2026-10-28T13:47:49+00:00",
       "reviewer": {
-        "kind": "ai",
-        "identity": "OpenAI coding assistant (AI); pending independent human review"
+        "kind": "human",
+        "identity": "Human user in interactive design review on 2026-10-28 (declared, not authenticated)"
       },
       "topic": "operator-semantics"
     },
@@ -124,26 +130,27 @@
           }
         ]
       },
-      "decision": "pending-human",
+      "decision": "not-applicable",
       "drafted_at": "2026-10-28T09:47:56.020118147+00:00",
-      "expires_at": null,
+      "expires_at": "2027-01-26T13:47:49+00:00",
       "observations": [
-        "Read src/design_review/schema.rs: JSON schema emission and declared human-review field constraints."
+        "The human user agreed to retain json! and mark custom-macro design review not applicable to this module; this is a declared applicability judgment, not one inferred automatically from syntax.",
+        "docs/design-review.md records the decision and separates schema correctness from custom-macro design."
       ],
-      "rationale": "AI observation: the selected schema module uses serde_json::json! to construct inspection output; no owned macro definition was observed in that bounded file. Human review must decide applicability of the macro-design rubric and output ergonomics rather than treating macro use or schema serialization as guide compliance.",
+      "rationale": "Custom-macro design review is not applicable to this schema module, which uses the established serde_json::json! macro but defines no macros of its own. Retain json! rather than introducing alternative machinery solely to satisfy the rubric. Review schema readability and agreement with runtime validation separately from custom-macro syntax, hygiene and caller ergonomics. Revisit this scoped decision if the module introduces its own macros; this does not certify the schema's correctness or every macro in the repository.",
       "requirement_digest": "2d3e52592b93b4b1",
       "requirement_id": "lens-macro-ergonomics-v1",
-      "reviewed_at": null,
+      "reviewed_at": "2026-10-28T13:47:49+00:00",
       "reviewer": {
-        "kind": "ai",
-        "identity": "OpenAI coding assistant (AI); pending independent human review"
+        "kind": "human",
+        "identity": "Human user in interactive design review on 2026-10-28 (declared, not authenticated)"
       },
       "topic": "macro-ergonomics"
     },
     {
       "binding": {
         "algorithm": "fnv1a64-design-source-v1",
-        "digest": "cca1f148ae63b706",
+        "digest": "2c4dfa0f056c6e34",
         "files": [
           {
             "bytes": 1494,
@@ -151,25 +158,26 @@
             "path": "Cargo.toml"
           },
           {
-            "bytes": 10942,
-            "digest": "b9e444b3ec98298e",
+            "bytes": 11615,
+            "digest": "8110ff1acc82a6cb",
             "path": "src/command_runner.rs"
           }
         ]
       },
-      "decision": "pending-human",
+      "decision": "accepted",
       "drafted_at": "2026-10-28T09:47:56.020238744+00:00",
-      "expires_at": null,
+      "expires_at": "2027-01-26T13:47:49+00:00",
       "observations": [
-        "Read src/command_runner.rs and Cargo.toml: safe process_group/rustix calls, bounded capture and platform-specific termination limitations."
+        "The human user agreed to bounded acceptance of safe wrappers and the documented Windows limitation. The assistant recorded this in command_runner module documentation.",
+        "No native Windows runtime validation, dependency-internal safety audit or universal process-tree termination guarantee is claimed."
       ],
-      "rationale": "AI observation: command process-group setup and Unix termination use safe standard/rustix APIs in this selected source; Windows cleanup is explicitly best effort. A human must assess necessity, alternatives and dependency/platform assumptions. This draft neither authenticates a safety review nor proves underlying FFI soundness.",
+      "rationale": "Retain safe standard-library and rustix APIs for process-group setup, waiting and termination rather than introducing direct unsafe OS calls without an established benefit. Accept the documented best-effort Windows taskkill cleanup as a bounded limitation, and require native Windows validation before promising stronger guarantees. Unix process groups are not a sandbox against descendants that deliberately escape them. This accepts the chosen dependency and platform trade-offs, not dependency-internal soundness or cross-platform runtime correctness.",
       "requirement_digest": "69cddb39a18713b8",
       "requirement_id": "lens-unsafe-necessity-v1",
-      "reviewed_at": null,
+      "reviewed_at": "2026-10-28T13:47:49+00:00",
       "reviewer": {
-        "kind": "ai",
-        "identity": "OpenAI coding assistant (AI); pending independent human review"
+        "kind": "human",
+        "identity": "Human user in interactive design review on 2026-10-28 (declared, not authenticated)"
       },
       "topic": "unsafe-necessity"
     },
@@ -185,22 +193,20 @@
           }
         ]
       },
-      "decision": "pending-human",
+      "decision": "accepted",
       "drafted_at": "2026-10-28T09:47:56.020310258+00:00",
-      "expires_at": null,
+      "expires_at": "2027-01-26T13:47:49+00:00",
       "observations": [
-        "Actual target/style-step-6/api_health.json: rust_helpers/src/lib.rs observed public=10, documented=10, unexpanded-macro limitations remain.",
-        "Read public stable_hash implementation: standard 64-bit FNV-1a byte loop and 16-digit lower-case hexadecimal formatting.",
-        "Implemented a bounded documentation clarification with no numeric/hash behavior change.",
-        "Actual cargo test --locked -p rust-quality-lens-helpers --doc stable_hash exited 0; this does not establish human approval."
+        "The human user agreed that stable_hash documentation is sufficient for its current function contract; the assistant transcribed that bounded judgment, not an assessment of all public documentation in this file.",
+        "The function documents UTF-8 input, standard 64-bit FNV-1a, fixed hexadecimal output, a known-vector doctest and collision/security limitations. Documentation counts and a passing doctest do not establish prose usefulness by themselves."
       ],
-      "rationale": "AI observation: stable_hash now documents the standard FNV-1a UTF-8 input, fixed hexadecimal result, collision/security limitations and an executable known-vector example. The focused doctest passes, but that verifies the example rather than prose usefulness or authentication safety. Independent human evaluation of the exact contract and caller expectations remains pending.",
+      "rationale": "Accept the stable_hash documentation as sufficient for the current function contract because it explains the exact algorithm, UTF-8 input bytes, fixed lowercase hexadecimal output, executable example, and collision and security limitations. Retain those details, especially that matching hashes do not prove equal inputs or provide authentication. Revisit both implementation and contract if callers require stronger identity or integrity guarantees; documentation alone cannot provide them. This decision does not approve every caller's use of the hash or all documentation in the bound file.",
       "requirement_digest": "02c9307392c9b3d6",
       "requirement_id": "lens-documentation-usefulness-v1",
-      "reviewed_at": null,
+      "reviewed_at": "2026-10-28T13:47:49+00:00",
       "reviewer": {
-        "kind": "ai",
-        "identity": "OpenAI coding assistant (AI); pending independent human review"
+        "kind": "human",
+        "identity": "Human user in interactive design review on 2026-10-28 (declared, not authenticated)"
       },
       "topic": "documentation-usefulness"
     }
