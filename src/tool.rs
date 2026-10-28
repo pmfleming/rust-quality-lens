@@ -11,6 +11,9 @@ pub(crate) enum MeasureTool {
     #[value(name = "type-health")]
     TypeHealth,
     Reliability,
+    /// Opt-in configured manual entry/exit protocol review signal.
+    #[value(name = "balance-risk")]
+    BalanceRisk,
     #[value(name = "test-quality")]
     TestQuality,
     #[value(name = "architecture-rules")]
@@ -64,6 +67,7 @@ impl MeasureTool {
     pub(crate) fn schema_tools() -> Vec<Self> {
         let mut tools = Self::all_tools();
         tools.push(Self::Practices);
+        tools.push(Self::BalanceRisk);
         tools.push(Self::SourceExpansion);
         tools.push(Self::CompilerInventory);
         tools
@@ -72,7 +76,11 @@ impl MeasureTool {
     pub(crate) fn requires_source_facts(&self) -> bool {
         !matches!(
             self,
-            Self::All | Self::Practices | Self::SemanticApi | Self::CompilerInventory
+            Self::All
+                | Self::Practices
+                | Self::SemanticApi
+                | Self::CompilerInventory
+                | Self::BalanceRisk
         )
     }
 
@@ -116,6 +124,7 @@ impl MeasureTool {
             Self::EscapeHatches => "rust_escape_hatches.json",
             Self::TypeHealth => "type_health.json",
             Self::Reliability => "reliability_findings.json",
+            Self::BalanceRisk => "balance_risk.json",
             Self::ArchitectureRules => "architecture_rules.json",
             Self::TestQuality => "test_quality.json",
             Self::ApiHealth => "api_health.json",

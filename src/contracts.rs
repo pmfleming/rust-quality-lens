@@ -334,6 +334,25 @@ fn other_payload_schema(tool: &MeasureTool) -> Value {
                 )],
             ),
         ),
+        MeasureTool::BalanceRisk => {
+            let mut schema = summary_arrays_schema(tool, &["pairs", "findings", "limitations"]);
+            schema["required"] = json!([
+                "summary",
+                "pairs",
+                "findings",
+                "limitations",
+                "model_version",
+                "status",
+                "scope",
+                "measurement_confidence"
+            ]);
+            schema["properties"]["model_version"] = json!({"const":1});
+            schema["properties"]["status"] = json!({"enum":["disabled", "evaluated", "partial"]});
+            schema["properties"]["scope"] = json!({"type":"string"});
+            schema["properties"]["limitations"] =
+                json!({"type":"array", "items":{"type":"string"}});
+            schema
+        }
         MeasureTool::ArchitectureRules => {
             let mut schema = summary_arrays_schema(tool, &["violations"]);
             schema["properties"]["backend"] = json!({"enum": ["syntax", "rustc-hir"]});

@@ -34,7 +34,8 @@ pub(crate) fn is_waivable(finding: &Value) -> bool {
     )
 }
 
-pub(crate) const SOURCE_FILES: [(&str, &str); 4] = [
+pub(crate) const SOURCE_FILES: [(&str, &str); 5] = [
+    ("balance_risk.json", "/data/findings"),
     ("api_health.json", "/records"),
     ("reliability_findings.json", "/records"),
     ("architecture_rules.json", "/data/violations"),

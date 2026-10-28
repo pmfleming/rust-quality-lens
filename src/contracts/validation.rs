@@ -111,6 +111,10 @@ fn validate_policy_payload(
             }
             each(&payload["violations"], finding)
         }
+        "balance_risk.json" => {
+            crate::balance_risk::validate_report(payload)?;
+            each(&payload["findings"], finding)
+        }
         "test_quality.json" => {
             crate::testing_policy::validate_report(payload)?;
             each(&payload["findings"], finding)

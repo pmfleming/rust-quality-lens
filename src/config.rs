@@ -25,6 +25,7 @@ struct RawConfig {
     policy: Option<PolicyConfig>,
     testing_policy: Option<crate::testing_policy::Config>,
     design_review: Option<crate::design_review::Config>,
+    balance_risk: Option<crate::balance_risk::Config>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -504,6 +505,7 @@ pub(crate) struct LensConfig {
     pub(crate) testing_policy: Option<crate::testing_policy::Config>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) design_review: Option<crate::design_review::Config>,
+    pub(crate) balance_risk: crate::balance_risk::Config,
 }
 
 impl LensConfig {
@@ -540,6 +542,7 @@ impl LensConfig {
             policy: Default::default(),
             testing_policy: None,
             design_review: None,
+            balance_risk: Default::default(),
         }
     }
 
@@ -722,6 +725,8 @@ impl LensConfig {
         validate_unused_dependency_backend(&verification.unused_dependency_backend)?;
         let architecture = raw.architecture.unwrap_or_default();
         architecture.validate()?;
+        let balance_risk = raw.balance_risk.unwrap_or_default();
+        balance_risk.validate()?;
         let history = raw.history.unwrap_or_default();
         history.validate()?;
         let profiles = raw.profiles.unwrap_or_default();
@@ -765,6 +770,7 @@ impl LensConfig {
             policy,
             testing_policy: raw.testing_policy,
             design_review: raw.design_review,
+            balance_risk,
         })
     }
 }
@@ -1196,6 +1202,7 @@ pub(crate) fn config_schema() -> Result<Value> {
             },
             "testing_policy": crate::testing_policy::config_schema(),
             "design_review": crate::design_review::config_schema(),
+            "balance_risk": crate::balance_risk::config_schema(),
             "profiles": crate::profiles::config::schema(),
             "history": {
                 "type": "object", "additionalProperties": false,

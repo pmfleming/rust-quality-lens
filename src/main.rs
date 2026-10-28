@@ -7,6 +7,7 @@ use clap::Parser;
 
 mod architecture;
 mod artifacts;
+mod balance_risk;
 mod calibration;
 mod capability_evidence;
 mod catalog;

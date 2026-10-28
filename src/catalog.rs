@@ -125,6 +125,15 @@ fn task_definitions() -> Vec<TaskDefinition> {
             description: "Reports undocumented unsafe contracts and explicit panic paths as source evidence.",
         },
         TaskDefinition {
+            tool: MeasureTool::BalanceRisk,
+            id: "quality.balance_risk",
+            aliases: vec![],
+            category: "quality",
+            subcategory: "reliability",
+            title: "Manual Entry/Exit Balance Risk",
+            description: "Opt-in configured receiver protocols: authored manual sites, baseline increases and potential unbalanced paths with explicit unknowns; advisory, not compiler proof. Not included in measure all.",
+        },
+        TaskDefinition {
             tool: MeasureTool::ArchitectureRules,
             id: "quality.architecture_rules",
             aliases: vec!["quality.boundaries"],

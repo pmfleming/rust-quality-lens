@@ -64,6 +64,7 @@ pub(crate) fn produce_measurement(
         MeasureTool::EscapeHatches => escape_hatches::produce(config, context),
         MeasureTool::TypeHealth => type_health::produce(config, context),
         MeasureTool::Reliability => reliability::produce(config, context),
+        MeasureTool::BalanceRisk => crate::balance_risk::produce(config, context),
         MeasureTool::ArchitectureRules => architecture_rules::produce(config, context),
         MeasureTool::TestQuality => test_quality::produce(config, context),
         MeasureTool::ApiHealth => api_health::produce(config, context),

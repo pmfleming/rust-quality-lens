@@ -17,7 +17,8 @@
       "expires_at": "2027-01-26T13:47:49+00:00",
       "observations": [
         "Decision transcribed by the AI assistant from the human user's interactive review on 2026-10-28; identity is not authenticated. The user authorized updating this manifest and committing the changes.",
-        "The user agreed to the balance-risk signal recommendation instead of requiring a builder or guard. The signal implementation remains outstanding; this obligation is deliberately unmet.",
+        "Historical review: the user agreed to the balance-risk signal recommendation instead of requiring a builder or guard. Implementation was outstanding at the recorded review time.",
+        "Subsequent implementation: src/balance_risk and tests/balance_risk.rs now provide the opt-in signal described in docs/balance-risk.md. The real Lens pilot observed six entry sites, no increase and unknown coverage at opaque visitor boundaries. The new implementation is outside this record's original lexical-file binding; this observation does not change the human decision or claim fresh human acceptance.",
         "Scope bindings were refreshed with rqlens design-review prepare against the current source, not inferred from old campaign artifacts."
       ],
       "rationale": "Retain the manual Scopes entry/exit API for now, but implement the agreed review signal: count manual pairing sites and flag potentially unbalanced control-flow paths separately. Start with explicitly configured Scopes::enter/leave pairs, report locations, warn on increases, and keep unsupported analysis unknown rather than balanced. Even one credible unbalanced path deserves investigation; a larger threshold applies only to maintenance exposure from manual sites. Do not substitute global call-count equality for control-flow analysis. This requested signal is not implemented, so the obligation remains changes-requested.",

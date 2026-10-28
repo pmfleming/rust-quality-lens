@@ -100,9 +100,12 @@ authorized recording the decisions. `reviews/style-step-6.json` now binds them
 to the current source: four accepted decisions (newtypes, ownership, process
 control, hash documentation), two not-applicable decisions (operator and custom
 macro design), and one changes-requested decision (balance-risk signals).
-The last obligation remains unmet: count manual pairing sites, report potentially
-unbalanced control-flow paths separately, and preserve unknown analysis explicitly.
-That signal has not been implemented; no guard/builder rewrite was required.
+The last decision requested manual pairing counts, potentially unbalanced
+control-flow paths, and explicitly unknown analysis rather than a guard/builder
+rewrite. The subsequent [balance-risk implementation](balance-risk.md) delivers
+that signal. The historical changes-requested decision remains unmet pending
+human acceptance of the delivery; implementation/tests are not automatic human
+approval, and the new analyzer is outside that record's original source binding.
 
 The assistant transcribed the user's decisions and refreshed the bindings; this
 is not an independent human line-by-line code audit. Reviewer identity is declared

@@ -289,3 +289,9 @@ signal remains unimplemented and therefore unmet. No thresholds or obligations
 were removed. See [review follow-up](design-review.md#interactive-review-follow-up-2026-10-28)
 for identity, source-binding and validity limits. Scratchpad's review records
 were not changed by this follow-up.
+
+The subsequent [balance-risk signal](balance-risk.md) implements the requested
+manual-site/baseline and potential-path analysis as an opt-in advisory producer.
+The six-site Lens pilot retains unknown coverage at opaque visitor boundaries;
+zero reported potential locations is not a balance proof. The historical human
+request remains unaccepted pending follow-up review of the delivered analyzer.

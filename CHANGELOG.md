@@ -6,6 +6,8 @@ All notable changes to this project will be documented here. The format follows 
 
 ### Added
 
+- Opt-in `measure balance-risk` for explicitly configured manual entry/exit protocols: authored-site counts, warnings above a fixed baseline, and potential unbalanced control-flow locations. Unsupported paths remain unknown; JSON/SARIF share fresh advisory findings without changing existing scores or claiming compiler/lifetime proof.
+
 - Optional versioned source-linked design-review records, a guide-linked rubric and read-only draft/inspection commands. Required-review policy and SARIF evaluate bindings and expiry live. Automated drafts remain pending human judgment; declared reviewer identities are not authenticated and reviews are not compiler or safety proofs.
 
 - Optional versioned rustdoc-JSON public/nonhidden API enrichment: actual expanded documentation, reexports, compiler-identified trait observations and exact same-invocation public-dependency bindings. Owned captures prevent stale-output reuse; unsupported scope remains partial. Standard Cargo profile/build/target and rustdoc/bootstrap settings now participate in fingerprint v6. Native scores and policy units are unchanged.

@@ -39,6 +39,10 @@ RQLens keeps three kinds of evidence separate:
 - **Heuristic signals:** complexity hotspots, duplication, locality, leverage,
   cohesion, change pressure, and architecture risk.
 
+The opt-in [`balance-risk` signal](docs/balance-risk.md) counts configured manual
+entry/exit sites, warns on baseline increases, and flags potentially unbalanced
+paths while keeping unsupported control flow explicitly unknown.
+
 It also records contextual performance, repository-outcome, and operational
 telemetry evidence. See the [quality model](docs/quality-model.md) for the
 interpretation and limits of each class.
