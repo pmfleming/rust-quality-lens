@@ -6,11 +6,11 @@ use rust_quality_lens_helpers::{
     safety_comments::Rationales,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
@@ -203,12 +203,6 @@ impl FactVisitor {
             path: normalize_path(path),
             module_key: module_key_for_path(path),
             rationales: Rationales::new(content),
-            is_cargo_crate_root: env::var_os("RQLENS_CRATE_ROOTS").is_some_and(|roots| {
-                let path = Path::new(path)
-                    .canonicalize()
-                    .unwrap_or_else(|_| Path::new(path).to_path_buf());
-                env::split_paths(&roots).any(|root| root.canonicalize().unwrap_or(root) == path)
-            }),
             source_line_count,
             source_nonblank_line_count,
             source_comment_line_count,
@@ -1369,6 +1363,33 @@ fn main() {
     exit_on_error(run);
 }
 
+fn cargo_crate_roots() -> Result<HashSet<PathBuf>, Box<dyn Error>> {
+    let roots: Vec<PathBuf> = if let Some(path) = env::var_os("RQLENS_CRATE_ROOTS_FILE") {
+        let path = PathBuf::from(path);
+        let content = fs::read(&path).map_err(|error| {
+            format!(
+                "error reading crate roots file '{}': {error}",
+                path.display()
+            )
+        })?;
+        serde_json::from_slice(&content).map_err(|error| {
+            format!(
+                "error parsing crate roots file '{}': {error}",
+                path.display()
+            )
+        })?
+    } else {
+        // Preserve direct helper callers that use the original environment input.
+        env::var_os("RQLENS_CRATE_ROOTS")
+            .map(|roots| env::split_paths(&roots).collect())
+            .unwrap_or_default()
+    };
+    Ok(roots
+        .into_iter()
+        .map(|root| root.canonicalize().unwrap_or(root))
+        .collect())
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().collect();
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
@@ -1381,6 +1402,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let paths = read_paths_file(&args[1])?;
+    let crate_roots = cargo_crate_roots()?;
     let mut results = Vec::new();
 
     for path in &paths {
@@ -1399,6 +1421,11 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
         };
         let mut visitor = FactVisitor::new(path, &content);
+        visitor.is_cargo_crate_root = crate_roots.contains(
+            &Path::new(path)
+                .canonicalize()
+                .unwrap_or_else(|_| path.into()),
+        );
         visitor.visit_file(&file);
         results.push(visitor.into_facts());
     }

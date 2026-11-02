@@ -237,8 +237,19 @@ fn helper_json_for_files<T: serde::de::DeserializeOwned>(
     let helper = helper_binary(config, bin)?;
     let mut command = Command::new(&helper);
     command.arg(temp.path()).current_dir(&config.project_root);
-    if bin == "rust_facts" {
-        command.env("RQLENS_CRATE_ROOTS", env::join_paths(crate_roots)?);
+    // Keep the file alive until the helper exits. Cargo metadata can include enough
+    // dependency targets to exceed the OS limit for a single environment value.
+    let crate_roots_file = if bin == "rust_facts" {
+        let mut roots = NamedTempFile::new()?;
+        serde_json::to_writer(&mut roots, crate_roots)?;
+        Some(roots)
+    } else {
+        None
+    };
+    if let Some(roots) = &crate_roots_file {
+        command
+            .env("RQLENS_CRATE_ROOTS_FILE", roots.path())
+            .env_remove("RQLENS_CRATE_ROOTS");
         command.env(
             "RQLENS_SOURCE_ROOTS",
             env::join_paths(config.source_roots.iter().map(PathBuf::from))?,
@@ -538,8 +549,96 @@ fn path_key(path: impl AsRef<Path>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{helper_binary, helper_target_dir, mark_test_module_findings};
+    use super::{
+        helper_binary, helper_json_for_files, helper_target_dir, mark_test_module_findings,
+    };
     use crate::facts::{FileFacts, ModuleFileFact, QualityFindingFact};
+
+    #[test]
+    fn large_crate_root_lists_preserve_custom_root_module_resolution() -> anyhow::Result<()> {
+        let (root, config) = crate::test_support::source_project(Some(""))?;
+        let entry = root.path().join("src/custom entry é.rs");
+        let module = root.path().join("src/ordinary.rs");
+        std::fs::write(&entry, "mod child;")?;
+        std::fs::write(&module, "mod child;")?;
+        std::fs::write(root.path().join("src/child.rs"), "")?;
+        std::fs::create_dir(root.path().join("src/ordinary"))?;
+        std::fs::write(root.path().join("src/ordinary/child.rs"), "")?;
+        let mut roots = (0..4096)
+            .map(|index| {
+                root.path()
+                    .join(format!("dependencies/long-package-name-{index}/src/lib.rs"))
+            })
+            .collect::<Vec<_>>();
+        // Exercise canonical matching as well as a path with spaces and Unicode.
+        roots.push(root.path().join("src/./custom entry é.rs"));
+        assert!(std::env::join_paths(&roots)?.len() > 256 * 1024);
+        let facts: Vec<FileFacts> = helper_json_for_files(
+            &config,
+            &[entry, module],
+            "rust_facts",
+            "large crate roots regression",
+            &roots,
+        )?;
+        assert_eq!(facts.len(), 2);
+        for (fact, expected) in facts.iter().zip(["src/child.rs", "src/ordinary/child.rs"]) {
+            assert_eq!(fact.parse_status, "ok");
+            assert_eq!(fact.graph.module_files.len(), 1);
+            assert_eq!(
+                fact.graph.module_files[0].path,
+                crate::util::normalize_slashes(root.path().join(expected))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn crate_root_file_errors_are_reported_and_legacy_input_still_works() -> anyhow::Result<()> {
+        let (root, config) = crate::test_support::source_project(Some(""))?;
+        let entry = root.path().join("src/entry.rs");
+        std::fs::write(&entry, "mod child;")?;
+        std::fs::write(root.path().join("src/child.rs"), "")?;
+        let paths = root.path().join("paths.txt");
+        std::fs::write(&paths, entry.to_string_lossy().as_bytes())?;
+        let helper = helper_binary(&config, "rust_facts")?;
+        let invoke =
+            |roots_file: Option<&std::path::Path>| -> anyhow::Result<std::process::Output> {
+                let mut command = std::process::Command::new(&helper);
+                command
+                    .arg(&paths)
+                    .env("RQLENS_CRATE_ROOTS", std::env::join_paths([&entry])?);
+                if let Some(path) = roots_file {
+                    command.env("RQLENS_CRATE_ROOTS_FILE", path);
+                } else {
+                    command.env_remove("RQLENS_CRATE_ROOTS_FILE");
+                }
+                Ok(command.output()?)
+            };
+        let output = invoke(None)?;
+        assert!(output.status.success());
+        let facts: Vec<FileFacts> = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(facts[0].graph.module_files.len(), 1);
+
+        let roots_file = root.path().join("roots.json");
+        for (contents, error) in [(None, "reading"), (Some("invalid JSON"), "parsing")] {
+            if let Some(contents) = contents {
+                std::fs::write(&roots_file, contents)?;
+            }
+            let output = invoke(Some(&roots_file))?;
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains(&format!("error {error} crate roots file"))
+            );
+        }
+        // An explicitly empty file must take precedence over the legacy roots.
+        std::fs::write(&roots_file, "[]")?;
+        let output = invoke(Some(&roots_file))?;
+        assert!(output.status.success());
+        let facts: Vec<FileFacts> = serde_json::from_slice(&output.stdout)?;
+        assert!(facts[0].graph.module_files.is_empty());
+        Ok(())
+    }
 
     fn probe_helper(
         root: &std::path::Path,
