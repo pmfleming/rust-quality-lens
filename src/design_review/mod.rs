@@ -5,7 +5,6 @@ mod model;
 mod schema;
 use crate::{config::LensConfig, util::stable_hash};
 use anyhow::{Context, Result};
-use chrono::Utc;
 use clap::ValueEnum;
 pub(crate) use evaluate::Projection;
 pub(crate) use model::Config;
@@ -38,7 +37,7 @@ pub(crate) fn evaluate(config: &LensConfig) -> Projection {
     let mut projection = evaluate::evaluate(
         &config.project_root,
         config.design_review.as_ref(),
-        Utc::now(),
+        crate::clock::now(),
     );
     crate::findings::policy_context(config, &mut projection.findings);
     if projection
@@ -78,7 +77,7 @@ pub(crate) fn inspect(action: Action, config: Option<PathBuf>) -> Result<Value> 
     let (root, settings) = crate::config::design_review_configuration(config)?;
     match action {
         Action::Inspect => {
-            let projection = evaluate::evaluate(&root, settings.as_ref(), Utc::now());
+            let projection = evaluate::evaluate(&root, settings.as_ref(), crate::clock::now());
             Ok(
                 json!({"evidence":projection.evidence,"findings":projection.findings,"unavailable":projection.unavailable}),
             )
@@ -103,7 +102,7 @@ fn prepare(root: &Path, config: &Config) -> Result<Value> {
     let records = config.requirements.iter().map(|requirement| -> Result<model::Record> {
         Ok(model::Record { requirement_id:requirement.id.clone(),topic:requirement.topic.clone(),requirement_digest:requirement_digest(requirement),binding:binding::snapshot(root,config,requirement)?,
             decision:model::Decision::PendingHuman,reviewer:model::Reviewer { kind:model::ReviewerKind::Ai,identity:"Automated AI draft preparation; no human review performed".into() },
-            rationale:format!("Pending human review of {}: the source snapshot was prepared automatically. No acceptance, applicability, design adequacy or safety judgment has been made. A human reviewer must address the topic's rubric against this exact scope.",requirement.id),drafted_at:Some(Utc::now().to_rfc3339()),reviewed_at:None,expires_at:None,observations:Vec::new() })
+            rationale:format!("Pending human review of {}: the source snapshot was prepared automatically. No acceptance, applicability, design adequacy or safety judgment has been made. A human reviewer must address the topic's rubric against this exact scope.",requirement.id),drafted_at:Some(crate::clock::now_rfc3339()),reviewed_at:None,expires_at:None,observations:Vec::new() })
     }).collect::<Result<Vec<_>>>()?;
     Ok(serde_json::to_value(model::Manifest {
         schema_version: 1,

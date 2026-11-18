@@ -3,8 +3,8 @@ use super::{
     model::{Binding, Config, Decision, Manifest, Record, Requirement, ReviewerKind},
     requirement_digest, rubric, rubric_digest,
 };
+use crate::clock::{Duration, OffsetDateTime};
 use anyhow::{Result, ensure};
-use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
@@ -34,7 +34,7 @@ impl State {
         }
     }
 }
-pub(super) fn evaluate(root: &Path, config: Option<&Config>, now: DateTime<Utc>) -> Projection {
+pub(super) fn evaluate(root: &Path, config: Option<&Config>, now: OffsetDateTime) -> Projection {
     let Some(config) = config else {
         return Projection {
             evidence: json!({"status":"disabled","accepted_required":null,"identity_authenticated":false}),
@@ -100,7 +100,7 @@ pub(super) fn evaluate(root: &Path, config: Option<&Config>, now: DateTime<Utc>)
                 .unwrap_or("one or more required source/binding scopes are unsupported")
         )
     });
-    let evidence = json!({"schema_version":1,"rubric_version":"design-review-v1","rubric_digest":rubric_digest(),"evaluated_at":now.to_rfc3339(),
+    let evidence = json!({"schema_version":1,"rubric_version":"design-review-v1","rubric_digest":rubric_digest(),"evaluated_at":crate::clock::rfc3339(now),
         "status":if complete {"evaluated"} else {"incomplete"},"counting_unit":UNIT,"required_obligations":required,"unmet_required":complete.then_some(findings.len()),"observed_unmet_required":findings.len(),"accepted_required":complete.then_some(required.saturating_sub(findings.len())),
         "required_coverage_complete":complete,"required_human_declarations_satisfied":complete.then_some(findings.is_empty()),"coverage_meaning":"machine evaluation of declared obligations, not completed or authenticated human design review","errors":errors,"obligations":rows,"identity_authenticated":false,
         "limitations":["Human kind/identity and judgments are declarations, not authenticated approvals or safety/API proofs", "Rationale length checks establish minimum record shape, not usefulness or correctness", "Applicability is configured per topic/source; syntax and compiled observations never substitute for human judgment", "No sandbox against concurrently malicious filesystem replacement; scope must remain stable during inspection", "A configured numeric debt budget is not acceptance of the outstanding review records"]});
@@ -181,7 +181,7 @@ fn obligation_state(
     record: Option<&Record>,
     snapshot: Option<&Binding>,
     manifest: Option<&Manifest>,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     valid: bool,
 ) -> State {
     if !valid || rubric()["topics"].get(&requirement.topic).is_none() {
@@ -245,13 +245,10 @@ fn declaration_state(record: &Record) -> Option<State> {
 fn validity(
     record: &Record,
     requirement: &Requirement,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> std::result::Result<(), &'static str> {
-    let parse = |value: Option<&str>| {
-        value
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-            .map(|value| value.with_timezone(&Utc))
-    };
+    let parse =
+        |value: Option<&str>| value.and_then(|value| crate::clock::parse_rfc3339(value).ok());
     let reviewed = parse(record.reviewed_at.as_deref()).ok_or("missing-or-invalid-review-time")?;
     let expires = parse(record.expires_at.as_deref()).ok_or("missing-or-invalid-expiry")?;
     if reviewed > now {

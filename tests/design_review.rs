@@ -4,7 +4,12 @@ mod evidence;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};
-use chrono::{Duration, Utc};
+use time::{Duration, OffsetDateTime};
+
+fn stamp(at: OffsetDateTime) -> String {
+    at.format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
+}
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -101,8 +106,8 @@ fn synthetic_human(root: &Path) -> Result<Value> {
         "SYNTHETIC fixture review: the count function's documented identity behavior matches its small source contract. The caller sees the units and limitations, and this test declaration is not a real human approval."
     );
     record["drafted_at"] = Value::Null;
-    record["reviewed_at"] = json!((Utc::now() - Duration::minutes(1)).to_rfc3339());
-    record["expires_at"] = json!((Utc::now() + Duration::days(1)).to_rfc3339());
+    record["reviewed_at"] = json!(stamp(OffsetDateTime::now_utc() - Duration::minutes(1)));
+    record["expires_at"] = json!(stamp(OffsetDateTime::now_utc() + Duration::days(1)));
     Ok(draft)
 }
 fn assert_unmet(root: &Path) -> Result<Value> {
@@ -184,13 +189,13 @@ fn mutate(manifest: &mut Value, kind: &str) {
         "algorithm" => manifest["records"][0]["binding"]["algorithm"] = json!("unknown-v9"),
         "future" => {
             manifest["records"][0]["reviewed_at"] =
-                json!((Utc::now() + Duration::hours(1)).to_rfc3339())
+                json!(stamp(OffsetDateTime::now_utc() + Duration::hours(1)))
         }
         "expired" => {
             manifest["records"][0]["reviewed_at"] =
-                json!((Utc::now() - Duration::days(2)).to_rfc3339());
+                json!(stamp(OffsetDateTime::now_utc() - Duration::days(2)));
             manifest["records"][0]["expires_at"] =
-                json!((Utc::now() - Duration::days(1)).to_rfc3339());
+                json!(stamp(OffsetDateTime::now_utc() - Duration::days(1)));
         }
         "ai" => manifest["records"][0]["reviewer"]["kind"] = json!("ai"),
         "synthetic" => manifest["records"][0]["reviewer"]["kind"] = json!("synthetic"),
@@ -393,13 +398,13 @@ fn review_metadata_changes_invalidate_cached_artifacts_and_duplicates_abstain() 
 fn expiry_is_rechecked_by_later_sarif_and_check_without_source_changes() -> Result<()> {
     let root = fixture()?;
     let mut manifest = synthetic_human(root.path())?;
-    let expiry = Utc::now() + Duration::seconds(10);
-    manifest["records"][0]["expires_at"] = json!(expiry.to_rfc3339());
+    let expiry = OffsetDateTime::now_utc() + Duration::seconds(10);
+    manifest["records"][0]["expires_at"] = json!(stamp(expiry));
     write_manifest(root.path(), &manifest)?;
     invoke(root.path(), &["measure", "api-health"], true)?;
     invoke(root.path(), &["check"], true)?;
     let fingerprint = inspect(root.path(), "fingerprint")?;
-    while Utc::now() <= expiry {
+    while OffsetDateTime::now_utc() <= expiry {
         thread::sleep(Wait::from_millis(100));
     }
     assert_eq!(fingerprint, inspect(root.path(), "fingerprint")?);

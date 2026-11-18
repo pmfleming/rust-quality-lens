@@ -376,7 +376,7 @@ impl PolicyConfig {
             {
                 bail!("policy waivers require non-empty rule_id, reason, and owner");
             }
-            chrono::NaiveDate::parse_from_str(&waiver.expires, "%Y-%m-%d").with_context(|| {
+            crate::clock::parse_date(&waiver.expires).with_context(|| {
                 format!(
                     "policy waiver {} has invalid expiry {}; expected YYYY-MM-DD",
                     waiver.rule_id, waiver.expires
@@ -417,8 +417,8 @@ impl PolicyWaiver {
     }
 
     fn expired(&self) -> bool {
-        chrono::NaiveDate::parse_from_str(&self.expires, "%Y-%m-%d")
-            .map_or(true, |expiry| expiry < chrono::Utc::now().date_naive())
+        crate::clock::parse_date(&self.expires)
+            .map_or(true, |expiry| expiry < crate::clock::today())
     }
 }
 

@@ -13,6 +13,7 @@ mod calibration;
 mod capability_evidence;
 mod catalog;
 mod cli;
+mod clock;
 mod command_runner;
 mod commands;
 mod config;

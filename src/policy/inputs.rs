@@ -40,7 +40,7 @@ impl Inputs {
             .rows::<crate::schema::TelemetryWindow>("operational-evidence")
             .unwrap_or_default();
         if let Some(window) = window.first()
-            && let Err(error) = crate::telemetry::validate_freshness(window, chrono::Utc::now())
+            && let Err(error) = crate::telemetry::validate_freshness(window, crate::clock::now())
         {
             inputs.status.insert(
                 "operational-evidence".into(),

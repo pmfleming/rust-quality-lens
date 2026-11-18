@@ -40,7 +40,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0"
-chrono = "0.4"
+time = { version = "0.3.47", features = ["formatting", "parsing", "macros"] }
 clap = { version = "4.5", features = ["derive"] }
 hostname = "0.4"
 proc-macro2 = { version = "1.0.106", features = ["span-locations"] }

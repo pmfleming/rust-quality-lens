@@ -1,5 +1,5 @@
+use crate::clock::{Duration, OffsetDateTime};
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,10 +21,8 @@ pub(crate) fn ingest(config: &LensConfig, input: &Path, max_age_hours: u64) -> R
     let window_end = value["window"]["end"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("telemetry input requires window.end as RFC 3339"))?;
-    let end = DateTime::parse_from_rfc3339(window_end)
-        .with_context(|| format!("invalid telemetry window.end {window_end}"))?
-        .with_timezone(&Utc);
-    let now = Utc::now();
+    let end = crate::clock::parse_rfc3339(window_end).context("invalid telemetry window.end")?;
+    let now = crate::clock::now();
     let age_hours = telemetry_age_hours(end, now)?;
     let stale = telemetry_expired(end, now, max_age_hours)?;
     let records = signals
@@ -66,28 +64,29 @@ pub(crate) fn ingest(config: &LensConfig, input: &Path, max_age_hours: u64) -> R
     )
 }
 
-fn telemetry_age_hours(end: DateTime<Utc>, now: DateTime<Utc>) -> Result<u64> {
-    if end > now + chrono::Duration::seconds(MAX_FUTURE_SKEW_SECONDS) {
+fn telemetry_age_hours(end: OffsetDateTime, now: OffsetDateTime) -> Result<u64> {
+    if end > now + Duration::seconds(MAX_FUTURE_SKEW_SECONDS) {
         bail!(
             "telemetry window.end {end} is in the future beyond the allowed {} second clock skew",
             MAX_FUTURE_SKEW_SECONDS
         );
     }
-    Ok(now.signed_duration_since(end).num_hours().max(0) as u64)
+    Ok((now - end).whole_hours().max(0) as u64)
 }
 
-fn telemetry_expired(end: DateTime<Utc>, now: DateTime<Utc>, max_age_hours: u64) -> Result<bool> {
+fn telemetry_expired(end: OffsetDateTime, now: OffsetDateTime, max_age_hours: u64) -> Result<bool> {
     // Keep the rounded age for display only, never for enforcing a deadline.
     telemetry_age_hours(end, now)?;
     let maximum = i64::try_from(max_age_hours)
         .ok()
-        .and_then(chrono::Duration::try_hours)
+        .and_then(|hours| hours.checked_mul(3600))
+        .map(Duration::seconds)
         .context("telemetry max_age_hours is out of range")?;
-    Ok(now.signed_duration_since(end) > maximum)
+    Ok(now - end > maximum)
 }
 
-pub(crate) fn validate_freshness(window: &TelemetryWindow, now: DateTime<Utc>) -> Result<()> {
-    let end = DateTime::parse_from_rfc3339(&window.window_end)?.with_timezone(&Utc);
+pub(crate) fn validate_freshness(window: &TelemetryWindow, now: OffsetDateTime) -> Result<()> {
+    let end = crate::clock::parse_rfc3339(&window.window_end)?;
     let maximum = window.max_age_hours;
     anyhow::ensure!(
         !telemetry_expired(end, now, maximum)?,
@@ -136,40 +135,38 @@ fn required_string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::{normalize_signal, telemetry_age_hours, telemetry_expired, validate_freshness};
-    use chrono::Utc;
+    use crate::clock::Duration;
     use serde_json::json;
 
     #[test]
     fn freshness_is_exact_and_rechecked_at_consumption() -> anyhow::Result<()> {
-        let end = chrono::DateTime::parse_from_rfc3339("2026-08-20T12:00:00Z")?.with_timezone(&Utc);
+        let end = crate::clock::parse_rfc3339("2026-08-20T12:00:00Z")?;
         assert_eq!(
-            telemetry_age_hours(end + chrono::Duration::minutes(4), end).ok(),
+            telemetry_age_hours(end + Duration::minutes(4), end).ok(),
             Some(0)
         );
-        assert!(telemetry_age_hours(end + chrono::Duration::minutes(6), end).is_err());
+        assert!(telemetry_age_hours(end + Duration::minutes(6), end).is_err());
         assert_eq!(
-            telemetry_age_hours(end - chrono::Duration::hours(25), end).ok(),
+            telemetry_age_hours(end - Duration::hours(25), end).ok(),
             Some(25)
         );
         let document = crate::schema::TelemetryWindow {
             input_path: String::new(),
             input_digest: String::new(),
             window_start: None,
-            window_end: end.to_rfc3339(),
+            window_end: crate::clock::rfc3339(end),
             age_hours: 0,
             max_age_hours: 24,
         };
-        let boundary = end + chrono::Duration::hours(24);
+        let boundary = end + Duration::hours(24);
         assert!(validate_freshness(&document, boundary).is_ok());
-        assert!(
-            validate_freshness(&document, boundary + chrono::Duration::nanoseconds(1)).is_err()
-        );
+        assert!(validate_freshness(&document, boundary + Duration::nanoseconds(1)).is_err());
         assert!(telemetry_expired(
             end,
-            boundary + chrono::Duration::minutes(30),
+            boundary + Duration::minutes(30),
             24
         )?);
-        assert!(validate_freshness(&document, end + chrono::Duration::days(30)).is_err());
+        assert!(validate_freshness(&document, end + Duration::days(30)).is_err());
         assert!(telemetry_expired(end, end, u64::MAX).is_err());
         Ok(())
     }

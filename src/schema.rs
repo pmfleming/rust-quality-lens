@@ -373,7 +373,7 @@ impl Header {
                 complete: confidence["complete"] == true,
                 confidence_scope: text("confidence_scope"),
                 inventory_scope: text("inventory_scope"),
-                measured_at: chrono::Utc::now().to_rfc3339(),
+                measured_at: crate::clock::now_rfc3339(),
                 generator_version: env!("CARGO_PKG_VERSION").to_string(),
                 input_digest: fingerprint["digest"]
                     .as_str()

@@ -62,7 +62,7 @@ pub(crate) fn artifact_document(
         "schema_version": 3,
         "capabilities": [capability],
         "generated_from": "rqlens",
-        "generated_at": chrono::Utc::now().to_rfc3339(),
+        "generated_at": crate::clock::now_rfc3339(),
         "generator_version": env!("CARGO_PKG_VERSION"),
         "toolchain": crate::toolchain::as_json(&context.snapshot.toolchain),
         "input_fingerprint": input_fingerprint,

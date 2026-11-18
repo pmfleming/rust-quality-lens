@@ -138,7 +138,7 @@ fn operational_policy_rechecks_observation_age() -> anyhow::Result<()> {
         input_path: "telemetry.json".into(),
         input_digest: String::new(),
         window_start: None,
-        window_end: (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339(),
+        window_end: crate::clock::rfc3339(crate::clock::now() - crate::clock::Duration::days(30)),
         age_hours: 0,
         max_age_hours: 24,
     }]);

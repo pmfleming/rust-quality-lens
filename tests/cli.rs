@@ -1013,7 +1013,7 @@ fn telemetry_command_preserves_observed_operational_evidence() -> anyhow::Result
     fs::write(
         &input,
         serde_json::to_string(&serde_json::json!({
-            "window": {"end": chrono::Utc::now().to_rfc3339()},
+            "window": {"end": time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339)?},
             "signals": [{
                 "id": "api-errors", "kind": "error-rate", "status": "healthy",
                 "value": 0.1, "unit": "percent", "source": "test-monitor"
