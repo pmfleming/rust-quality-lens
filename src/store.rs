@@ -356,6 +356,30 @@ impl Store {
     pub(crate) fn rows<T: Table>(&self, tool: &str) -> Result<Vec<T>> {
         select(&self.connection, Some(tool))
     }
+
+    /// Every row of `T` with its producing tool, in insertion order.
+    pub(crate) fn all_rows_with_tool<T: Table>(&self) -> Result<Vec<(String, T)>> {
+        let columns = T::COLUMNS
+            .iter()
+            .map(|column| format!("\"{}\"", column.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!("SELECT tool, {columns} FROM \"{}\" ORDER BY rowid", T::NAME);
+        block_on(async {
+            let mut rows = self.connection.query(&sql, ()).await?;
+            let mut output = Vec::new();
+            while let Some(row) = rows.next().await? {
+                let mut values = (0..=T::COLUMNS.len())
+                    .map(|index| row.get_value(index))
+                    .collect::<turso::Result<Vec<_>>>()?
+                    .into_iter();
+                let tool = String::from_sql(values.next().unwrap_or(Value::Null))?;
+                output.push((tool, T::decode(&mut values)?));
+            }
+            anyhow::Ok(output)
+        })
+        .with_context(|| format!("reading {}", T::NAME))
+    }
 }
 
 /// Write access inside [`Store::transaction`].

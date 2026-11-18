@@ -1,5 +1,6 @@
-use super::{add_source_findings, annotate_result};
+use super::add_findings;
 use crate::config::PolicyWaiver;
+use crate::schema::Finding;
 use crate::test_support::source_project;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -11,9 +12,9 @@ fn common_report_cases_preserve_disposition_and_waivers() -> Result<()> {
     let cases: Vec<Value> =
         serde_json::from_str(include_str!("../contracts/reporting-cases.json"))?;
     for case in cases {
-        let mut finding = case.clone();
-        finding["rule_id"] = case["id"].clone();
-        finding["message"] = json!("fixture");
+        let mut value = case.clone();
+        value["rule_id"] = case["id"].clone();
+        value["message"] = json!("fixture");
         if case["suppressed"] == true {
             config.policy.waivers.push(PolicyWaiver {
                 rule_id: case["id"].as_str().context("case ID")?.into(),
@@ -23,16 +24,17 @@ fn common_report_cases_preserve_disposition_and_waivers() -> Result<()> {
                 expires: "2099-01-01".into(),
             });
         }
+        let finding = Finding::from_value(&value);
         let mut results = Vec::new();
-        add_source_findings(
+        add_findings(
             &config,
-            std::iter::once(&finding),
+            std::slice::from_ref(&finding),
             &mut BTreeMap::new(),
             &mut results,
         );
         assert_eq!(results[0]["level"], case["expected_level"]);
         assert_eq!(
-            crate::findings::finding_level(&finding),
+            finding.level(),
             case["expected_level"].as_str().context("expected level")?
         );
         assert_eq!(
@@ -40,11 +42,19 @@ fn common_report_cases_preserve_disposition_and_waivers() -> Result<()> {
             case["suppressed"] == true
         );
         for status in ["unavailable", "timed-out", "incomplete", "failed_execution"] {
-            finding["status"] = json!(status);
-            let mut result = json!({});
-            annotate_result(&config, &finding, &mut result);
-            assert!(result.get("suppressions").is_none());
-            assert!(!crate::findings::is_waivable(&finding));
+            let unavailable = Finding {
+                status: Some(status.into()),
+                ..finding.clone()
+            };
+            let mut results = Vec::new();
+            add_findings(
+                &config,
+                std::slice::from_ref(&unavailable),
+                &mut BTreeMap::new(),
+                &mut results,
+            );
+            assert!(results[0].get("suppressions").is_none());
+            assert!(!unavailable.waivable());
         }
     }
     Ok(())

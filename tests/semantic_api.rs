@@ -1,3 +1,5 @@
+#[path = "support/report.rs"]
+mod report;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
@@ -46,7 +48,9 @@ fn run(
     for (key, value) in environment {
         command.env(key, value);
     }
-    Ok(command.output()?)
+    let output = command.output()?;
+    report::keep(&root.join("analysis"), args, &output.stdout);
+    Ok(output)
 }
 fn measure(root: &Path, bootstrap: bool, environment: &[(&str, &str)]) -> Result<Value> {
     let output = run(root, &["measure", "semantic-api"], bootstrap, environment)?;

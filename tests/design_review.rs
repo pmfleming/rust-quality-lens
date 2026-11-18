@@ -1,4 +1,6 @@
 //! Real CLI review contracts. Every positive human declaration below is SYNTHETIC.
+#[path = "support/report.rs"]
+mod report;
 use anyhow::{Context, Result};
 use chrono::{Duration, Utc};
 use serde_json::{Value, json};
@@ -53,6 +55,7 @@ fn invoke(root: &Path, args: &[&str], success: bool) -> Result<Output> {
         .current_dir(root)
         .args(args)
         .output()?;
+    report::keep(&root.join("analysis"), args, &output.stdout);
     assert_eq!(
         output.status.success(),
         success,
@@ -363,7 +366,7 @@ fn review_metadata_changes_invalidate_cached_artifacts_and_duplicates_abstain() 
     invoke(root.path(), &["sarif"], false)?;
     invoke(root.path(), &["check"], true)?;
     assert_eq!(
-        report(root.path(), "policy_report.json")?["artifact_status"]["api_health.json"]["status"],
+        report(root.path(), "policy_report.json")?["artifact_status"]["api-health"]["status"],
         "stale"
     );
     assert_eq!(

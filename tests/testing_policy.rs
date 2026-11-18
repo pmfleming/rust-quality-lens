@@ -1,6 +1,8 @@
 //! Primary public-workflow owner: real CLI, manifest, Cargo execution and artifacts.
 #[path = "testing_policy/campaign.rs"]
 mod campaign;
+#[path = "support/report.rs"]
+mod report;
 use anyhow::{Context, Result};
 use campaign::{fault_sensitivity, required_owner_policy};
 use serde_json::Value;
@@ -13,6 +15,7 @@ fn invoke(root: &Path, args: &[&str]) -> Result<std::process::Output> {
         .arg(root.join("rqlens.toml"))
         .current_dir(root.parent().context("fixture parent")?)
         .output()?;
+    report::keep(&root.join("target/analysis"), args, &output.stdout);
     Ok(output)
 }
 

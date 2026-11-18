@@ -1098,19 +1098,7 @@ fn check_command_enforces_threshold_policy() -> anyhow::Result<()> {
     let root = write_architecture_fixture("threshold-policy", true)?;
     let config_path = root.join("rqlens.toml");
     let config = config_path.to_str().context("fixture value")?;
-    let analysis = root.join("target/analysis");
-    let mut map = read_document(analysis.join("api_health.json"))?;
-    map.as_object_mut()
-        .context("fixture value")?
-        .remove("records");
-    map["tool"] = serde_json::json!("map");
-    map["measurement_confidence"] = serde_json::json!({"complete": true, "partial": false});
-    map["data"] =
-        serde_json::json!({"graph": {"nodes": [{"data": {"id": "lib", "total_score": 10.0}}]}});
-    fs::write(
-        analysis.join("map.json"),
-        serde_json::to_vec(&map).context("fixture value")?,
-    )?;
+    run(&["measure", "map", "--config", config])?;
     let check = run(&[
         "check",
         "--fail-on",

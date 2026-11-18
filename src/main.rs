@@ -17,6 +17,7 @@ mod commands;
 mod config;
 mod contracts;
 mod design_review;
+mod evidence;
 mod external;
 mod facts;
 mod findings;

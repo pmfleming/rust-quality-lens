@@ -42,11 +42,96 @@ table! {
     }
 }
 
+table! {
+    /// One finding from any producer. `detail` holds rule-specific fields as
+    /// JSON for display only; policy, SARIF and scoring never read it.
+    pub(crate) struct Finding in "finding" {
+        id: String,
+        identity_version: String,
+        rule_id: String,
+        message: String,
+        severity: String,
+        disposition: Option<String>,
+        status: Option<String>,
+        category: Option<String>,
+        kind: Option<String>,
+        scope: Option<String>,
+        path: Option<String>,
+        line: Option<i64>,
+        column: Option<i64>,
+        package_name: Option<String>,
+        target_name: Option<String>,
+        module_key: Option<String>,
+        help_uri: Option<String>,
+        counting_unit: Option<String>,
+        policy_selected: bool,
+        detail: Option<String>,
+    }
+}
+
+table! {
+    /// One executed or skipped practice check (rustfmt, clippy, tests, ...).
+    pub(crate) struct PracticeCheck in "practice_check" {
+        rule_id: String,
+        title: String,
+        status: String,
+        severity: String,
+        category: String,
+        help_uri: Option<String>,
+        tool_name: Option<String>,
+        tool_version: Option<String>,
+        command: Option<String>,
+        exit_code: Option<i64>,
+        duration_ms: Option<i64>,
+        reason: Option<String>,
+        lint_profile: Option<String>,
+    }
+}
+
+table! {
+    /// Outcome of the latest `check` or `enforce`.
+    pub(crate) struct PolicyOutcome in "policy_outcome" {
+        passed: bool,
+        enabled_policies: String,
+        failed_policies: String,
+        max_total_score: f64,
+    }
+}
+
+table! {
+    /// One configured policy rule evaluation from the latest check.
+    pub(crate) struct PolicyRule in "policy_rule" {
+        rule_id: String,
+        level: String,
+        maximum: i64,
+        counting_unit: Option<String>,
+        observed: Option<i64>,
+        excluded: i64,
+        status: String,
+        reason: Option<String>,
+    }
+}
+
+table! {
+    /// One unmet evidence requirement from the latest check.
+    pub(crate) struct PolicyInputFailure in "policy_input_failure" {
+        policy: String,
+        artifact: Option<String>,
+        status: String,
+        reason: Option<String>,
+    }
+}
+
 /// The complete set of tables in `lens.db`.
 pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<Artifact>(),
     TableSpec::of::<ArtifactGap>(),
     TableSpec::of::<ArtifactInput>(),
+    TableSpec::of::<Finding>(),
+    TableSpec::of::<PracticeCheck>(),
+    TableSpec::of::<PolicyOutcome>(),
+    TableSpec::of::<PolicyRule>(),
+    TableSpec::of::<PolicyInputFailure>(),
 ];
 
 /// Header rows describing one published artifact.

@@ -41,6 +41,13 @@ pub(crate) fn publish(
                 "artifact must be a JSON basename"
             );
             transaction.clear(&publication.tool)?;
+            let (findings, checks) = crate::findings::rows::published_rows(
+                config,
+                &publication.file,
+                &publication.document,
+            );
+            transaction.insert(&publication.tool, &findings)?;
+            transaction.insert(&publication.tool, &checks)?;
             if let Some(confidence) = publication.document.get("measurement_confidence") {
                 Header::new(confidence, &snapshot.fingerprint, &snapshot.toolchain)
                     .publish(transaction, &publication.tool)?;

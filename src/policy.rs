@@ -1,12 +1,12 @@
 use anyhow::{Result, bail};
 use clap::ValueEnum;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 
 use crate::config::LensConfig;
 use crate::contracts::InputStatus;
+use crate::evidence::Evidence;
+use crate::schema::Finding;
 use crate::tool::MeasureTool;
-use crate::util::write_json;
 
 #[cfg(test)]
 #[path = "policy/tests.rs"]
@@ -28,7 +28,22 @@ pub(crate) fn run_check(
     fail_on: &[FailPolicy],
     max_total_score: f64,
 ) -> Result<()> {
-    let inputs = inputs::Inputs::load(config);
+    let report = evaluate(config, fail_on, max_total_score)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    if report["passed"] == false {
+        bail!("quality policy failed: {}", report["failed_policies"]);
+    }
+    Ok(())
+}
+
+/// Evaluates policy against current evidence and stores the outcome rows.
+pub(crate) fn evaluate(
+    config: &LensConfig,
+    fail_on: &[FailPolicy],
+    max_total_score: f64,
+) -> Result<Value> {
+    let evidence = Evidence::load(config)?;
+    let inputs = inputs::Inputs::load(config, &evidence);
     let mut input_failures = inputs.failures(config, fail_on);
     let stale_artifacts = inputs
         .status
@@ -37,26 +52,35 @@ pub(crate) fn run_check(
         .map(|(name, _)| name.clone())
         .collect::<Vec<_>>();
     let documents = &inputs.documents;
-    let partial_artifacts = partial_artifacts(documents, &stale_artifacts);
+    let partial_artifacts = partial_artifacts(&inputs);
     let test_failures = test_failures(documents);
-    let practice_projection =
-        crate::findings::practices::project(config, documents.get("rust_practices.json"));
-    let practices = classify_findings(config, practice_projection.findings);
-    let source_findings = |file| {
-        classify_findings(
-            config,
-            crate::findings::source(config, file, documents.get(file)),
-        )
+    let classify_tool = |tool| -> Result<FindingClassification> {
+        Ok(classify_findings(config, evidence.findings(tool)?))
     };
-    let api = source_findings("api_health.json");
-    let reliability = source_findings("reliability_findings.json");
-    let architecture = source_findings("architecture_rules.json");
-    let test_quality = source_findings("test_quality.json");
+    let practices = classify_tool("practices")?;
+    let api = classify_tool("api-health")?;
+    let reliability = classify_tool("reliability")?;
+    let architecture = classify_tool("architecture-rules")?;
+    let test_quality = classify_tool("test-quality")?;
     let operational_failures = operational_failures(documents);
     let external_evidence = crate::external::current_findings(config);
-    let external = classify_findings(config, external_evidence.findings);
+    let external = classify_findings(
+        config,
+        external_evidence
+            .findings
+            .iter()
+            .map(Finding::from_value)
+            .collect(),
+    );
     let design_review = crate::design_review::evaluate(config);
-    let design_findings = classify_findings(config, design_review.findings.clone());
+    let design_findings = classify_findings(
+        config,
+        design_review
+            .findings
+            .iter()
+            .map(Finding::from_value)
+            .collect(),
+    );
     input_failures.extend(external_input_failures(config, &external_evidence.reasons));
     let classified = [
         &practices,
@@ -74,7 +98,7 @@ pub(crate) fn run_check(
             if rule == crate::design_review::RULE {
                 design_review.unavailable.clone()
             } else {
-                inputs.rule_unavailability(config, rule)
+                inputs.rule_unavailability(config, rule, &evidence)
             }
         },
     );
@@ -124,8 +148,25 @@ pub(crate) fn run_check(
     let enabled_policies = enabled_policies(config, fail_on);
     failed_policies.sort();
     failed_policies.dedup();
+    let view = |findings: &[Finding]| -> Vec<Value> {
+        findings
+            .iter()
+            .map(|finding| finding.report(config))
+            .collect()
+    };
+    let api_findings = api
+        .active
+        .iter()
+        .chain(
+            practices
+                .active
+                .iter()
+                .filter(|finding| crate::findings::api::artifact(&finding.rule_id).is_some()),
+        )
+        .cloned()
+        .collect::<Vec<_>>();
     let report = json!({
-        "version": 2,
+        "version": 3,
         "generated_from": "rqlens",
         "passed": failed_policies.is_empty(),
         "enabled_policies": enabled_policies,
@@ -135,23 +176,22 @@ pub(crate) fn run_check(
         "artifact_status": inputs.status,
         "input_failures": input_failures,
         "test_failures": test_failures,
-        "api_findings": api.active.iter().chain(practices.active.iter().filter(|finding| crate::findings::api::artifact(finding["rule_id"].as_str().unwrap_or_default()).is_some())).collect::<Vec<_>>(),
+        "api_findings": view(&api_findings),
         "api_rule_coverage": crate::findings::api::coverage_view(config, documents),
         "design_review": design_review.evidence,
-        "design_review_findings": design_findings.active,
-        "practice_evidence": practice_projection.evidence,
-        "practice_failures": practices.errors,
-        "practice_warnings": practices.warnings,
-        "reliability_findings": reliability.errors,
-        "reliability_warnings": reliability.warnings,
-        "architecture_violations": architecture.errors,
-        "architecture_warnings": architecture.warnings,
-        "test_quality_findings": test_quality.errors,
-        "test_quality_warnings": test_quality.warnings,
-        "reliability_out_of_scope": reliability.out_of_scope,
-        "source_evidence": crate::findings::SOURCE_FILES.iter().map(|(file, _)| (*file, documents.get(*file))).collect::<BTreeMap<_, _>>(),
+        "design_review_findings": view(&design_findings.active),
+        "practice_checks": evidence.checks()?,
+        "practice_failures": view(&practices.errors),
+        "practice_warnings": view(&practices.warnings),
+        "reliability_findings": view(&reliability.errors),
+        "reliability_warnings": view(&reliability.warnings),
+        "architecture_violations": view(&architecture.errors),
+        "architecture_warnings": view(&architecture.warnings),
+        "test_quality_findings": view(&test_quality.errors),
+        "test_quality_warnings": view(&test_quality.warnings),
+        "reliability_out_of_scope": view(&reliability.out_of_scope),
         "operational_failures": operational_failures,
-        "external_findings": external.active,
+        "external_findings": view(&external.active),
         "external_evidence_reasons": external_evidence.reasons,
         "external_evidence": external_evidence.documents,
         "waived_findings": waived_findings,
@@ -161,16 +201,61 @@ pub(crate) fn run_check(
         "threshold_violations": threshold_violations,
         "limits": {"max_total_score": max_total_score},
     });
-    let output = config.output_dir.join("policy_report.json");
-    write_json(&output, &report)?;
-    println!("{}", serde_json::to_string_pretty(&report)?);
-    if report["passed"] == false {
-        bail!(
-            "quality policy failed; report written to {}",
-            output.display()
-        );
-    }
-    Ok(())
+    store_outcome(config, &report)?;
+    Ok(report)
+}
+
+fn store_outcome(config: &LensConfig, report: &Value) -> Result<()> {
+    let text = |value: &Value| value.as_str().map(str::to_string);
+    let join = |value: &Value| {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let outcome = crate::schema::PolicyOutcome {
+        passed: report["passed"] == true,
+        enabled_policies: join(&report["enabled_policies"]),
+        failed_policies: join(&report["failed_policies"]),
+        max_total_score: report["limits"]["max_total_score"]
+            .as_f64()
+            .unwrap_or_default(),
+    };
+    let rules = report["policy_rule_evaluations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|rule| crate::schema::PolicyRule {
+            rule_id: text(&rule["rule_id"]).unwrap_or_default(),
+            level: text(&rule["level"]).unwrap_or_default(),
+            maximum: rule["maximum"].as_i64().unwrap_or_default(),
+            counting_unit: text(&rule["counting_unit"]),
+            observed: rule["observed"].as_i64(),
+            excluded: rule["excluded"].as_i64().unwrap_or_default(),
+            status: text(&rule["status"]).unwrap_or_default(),
+            reason: text(&rule["reason"]),
+        })
+        .collect::<Vec<_>>();
+    let failures = report["input_failures"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|failure| crate::schema::PolicyInputFailure {
+            policy: text(&failure["policy"]).unwrap_or_default(),
+            artifact: text(&failure["artifact"]),
+            status: text(&failure["status"]).unwrap_or_default(),
+            reason: text(&failure["reason"]),
+        })
+        .collect::<Vec<_>>();
+    crate::store::Store::open(&config.output_dir)?.transaction(|transaction| {
+        transaction.clear("check")?;
+        transaction.insert("check", &[outcome])?;
+        transaction.insert("check", &rules)?;
+        transaction.insert("check", &failures)
+    })
 }
 
 fn external_input_failures(config: &LensConfig, reasons: &[String]) -> Vec<Value> {
@@ -197,8 +282,8 @@ fn enabled_policies(config: &LensConfig, fail_on: &[FailPolicy]) -> Vec<String> 
 struct PolicyEvidence<'a> {
     partial_artifacts: &'a [String],
     test_failures: &'a [Value],
-    practice_failures: &'a [Value],
-    reliability_findings: &'a [Value],
+    practice_failures: &'a [Finding],
+    reliability_findings: &'a [Finding],
     operational_failures: &'a [Value],
     threshold_violations: &'a [Value],
 }
@@ -231,28 +316,20 @@ impl FailPolicy {
     }
 }
 
-fn partial_artifacts(
-    documents: &BTreeMap<String, Value>,
-    stale_artifacts: &[String],
-) -> Vec<String> {
-    let mut partial = documents
+fn partial_artifacts(inputs: &inputs::Inputs) -> Vec<String> {
+    MeasureTool::all_tools()
         .iter()
-        .filter(|(_, document)| document["measurement_confidence"]["partial"] == true)
-        .map(|(name, _)| name.clone())
-        .collect::<Vec<_>>();
-    partial.extend(stale_artifacts.iter().cloned());
-    for tool in MeasureTool::all_tools() {
-        let name = tool.output_file();
-        if !documents.contains_key(name) && !partial.iter().any(|item| item == name) {
-            partial.push(name.to_string());
-        }
-    }
-    partial.sort();
-    partial.dedup();
-    partial
+        .map(MeasureTool::name)
+        .filter(|tool| {
+            inputs
+                .status
+                .get(tool)
+                .is_none_or(|state| state.status != InputStatus::Available)
+        })
+        .collect()
 }
 
-fn test_failures(documents: &BTreeMap<String, Value>) -> Vec<Value> {
+fn test_failures(documents: &std::collections::BTreeMap<String, Value>) -> Vec<Value> {
     let Some(document) = documents.get("correctness_review.json") else {
         return vec![json!({"reason": "correctness_review.json is missing"})];
     };
@@ -270,7 +347,7 @@ fn test_failures(documents: &BTreeMap<String, Value>) -> Vec<Value> {
     }
 }
 
-fn operational_failures(documents: &BTreeMap<String, Value>) -> Vec<Value> {
+fn operational_failures(documents: &std::collections::BTreeMap<String, Value>) -> Vec<Value> {
     documents
         .get("operational_evidence.json")
         .map(artifact_payload)
@@ -283,22 +360,22 @@ fn operational_failures(documents: &BTreeMap<String, Value>) -> Vec<Value> {
 }
 
 struct FindingClassification {
-    active: Vec<Value>,
-    errors: Vec<Value>,
-    warnings: Vec<Value>,
+    active: Vec<Finding>,
+    errors: Vec<Finding>,
+    warnings: Vec<Finding>,
     waived: Vec<Value>,
-    out_of_scope: Vec<Value>,
+    out_of_scope: Vec<Finding>,
 }
 
-fn classify_findings(config: &LensConfig, findings: Vec<Value>) -> FindingClassification {
+fn classify_findings(config: &LensConfig, findings: Vec<Finding>) -> FindingClassification {
     let (active, waived) = apply_waivers(config, findings);
     let (active, out_of_scope): (Vec<_>, Vec<_>) = active
         .into_iter()
-        .partition(|finding| finding["policy_selected"] != false);
+        .partition(|finding| finding.policy_selected);
     let (errors, warnings) = active
         .iter()
         .cloned()
-        .partition(|finding| crate::findings::finding_level(finding) == "error");
+        .partition(|finding| finding.level() == "error");
     FindingClassification {
         active,
         errors,
@@ -308,12 +385,12 @@ fn classify_findings(config: &LensConfig, findings: Vec<Value>) -> FindingClassi
     }
 }
 
-fn apply_waivers(config: &LensConfig, findings: Vec<Value>) -> (Vec<Value>, Vec<Value>) {
+fn apply_waivers(config: &LensConfig, findings: Vec<Finding>) -> (Vec<Finding>, Vec<Value>) {
     let mut active = Vec::new();
     let mut waived = Vec::new();
     for finding in findings {
-        if let Some(waiver) = crate::findings::active_waiver(config, &finding) {
-            waived.push(json!({"finding": finding, "waiver": waiver}));
+        if let Some(waiver) = finding.active_waiver(config) {
+            waived.push(json!({"finding": finding.report(config), "waiver": waiver}));
         } else {
             active.push(finding);
         }
@@ -323,7 +400,7 @@ fn apply_waivers(config: &LensConfig, findings: Vec<Value>) -> (Vec<Value>, Vec<
 
 fn evaluate_policy_rules<'a>(
     policy: &crate::config::PolicyConfig,
-    findings: impl Iterator<Item = &'a Value> + Clone,
+    findings: impl Iterator<Item = &'a Finding> + Clone,
     unavailability: impl Fn(&str) -> Option<String>,
 ) -> Vec<Value> {
     policy
@@ -332,12 +409,12 @@ fn evaluate_policy_rules<'a>(
         .map(|(rule_id, rule)| {
             let matching = findings
                 .clone()
-                .filter(|finding| finding["rule_id"].as_str() == Some(rule_id))
+                .filter(|finding| &finding.rule_id == rule_id)
                 .collect::<Vec<_>>();
             let observed = matching
                 .iter()
                 .filter(|finding| {
-                    rule.includes(finding["path"].as_str(), finding["package_name"].as_str())
+                    rule.includes(finding.path.as_deref(), finding.package_name.as_deref())
                 })
                 .count();
             let excluded = matching.len().saturating_sub(observed);

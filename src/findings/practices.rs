@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 
 pub(crate) struct PracticeProjection {
     pub(crate) findings: Vec<Value>,
-    pub(crate) evidence: Value,
 }
 
 struct DiagnosticGroup {
@@ -49,10 +48,7 @@ pub(crate) fn project(config: &LensConfig, document: Option<&Value>) -> Practice
         .collect::<Vec<_>>();
     findings.extend(aliases);
     super::policy_context(config, &mut findings);
-    PracticeProjection {
-        findings,
-        evidence: json!({"projection": "practice-v1", "scope_relation": "not_established", "artifact_with_diagnostic_refs": source}),
-    }
+    PracticeProjection { findings }
 }
 
 fn collect_diagnostics(source: &mut Value) -> BTreeMap<String, DiagnosticGroup> {

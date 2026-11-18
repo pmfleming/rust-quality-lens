@@ -1,4 +1,6 @@
 //! CLI trust regressions: compare evidence without sorting or deleting findings.
+#[path = "support/report.rs"]
+mod report;
 use anyhow::Context;
 use serde_json::Value;
 use std::fs;
@@ -21,14 +23,16 @@ fn fixture(source: &str) -> anyhow::Result<tempfile::TempDir> {
 }
 
 fn invoke(root: &Path, args: &[&str]) -> anyhow::Result<Output> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_rqlens"))
+    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .args(args)
         .args([
             "--config",
             root.join("rqlens.toml").to_str().context("fixture value")?,
         ])
         .current_dir(root)
-        .output()?)
+        .output()?;
+    report::keep(&root.join("analysis"), args, &output.stdout);
+    Ok(output)
 }
 
 fn measure(root: &Path, tool: &str, file: &str) -> anyhow::Result<Value> {
@@ -66,7 +70,7 @@ fn type_policy_status(root: &Path) -> anyhow::Result<Value> {
     let _output = invoke(root, &["check", "--fail-on", "partial"])?;
     let report: Value =
         serde_json::from_slice(&fs::read(root.join("analysis/policy_report.json"))?)?;
-    Ok(report["artifact_status"]["type_health.json"]["status"].clone())
+    Ok(report["artifact_status"]["type-health"]["status"].clone())
 }
 
 fn compile_fixture(root: &Path) -> anyhow::Result<()> {

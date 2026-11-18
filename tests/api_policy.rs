@@ -1,4 +1,6 @@
 //! Stable API rules through real producer -> policy -> SARIF flows.
+#[path = "support/report.rs"]
+mod report;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
@@ -73,6 +75,7 @@ fn invoke_environment(
         .env("CARGO_NET_OFFLINE", "true")
         .env("CARGO_TARGET_DIR", root.join("target"))
         .output()?;
+    report::keep(&root.join("analysis"), args, &output.stdout);
     assert_eq!(
         output.status.success(),
         success,

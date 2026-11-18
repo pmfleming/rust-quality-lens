@@ -115,15 +115,19 @@ fn reject_unavailable_required_report(root: &Path) -> Result<()> {
     let original = fs::read(&path)?;
     fs::remove_file(&path)?;
     assert_eq!(evaluation(root)?["status"], "incomplete");
-    let mut stale: Value = serde_json::from_slice(&original)?;
-    stale["input_fingerprint"]["digest"] = json!("0000000000000000");
-    fs::write(&path, serde_json::to_vec(&stale)?)?;
+    fs::write(path, original)?;
+    // Evidence measured from different inputs is stale, not a negative result.
+    let source = root.join("src/lib.rs");
+    let unchanged = fs::read(&source)?;
+    let mut changed = unchanged.clone();
+    changed.extend_from_slice(b"\n// changed after measurement\n");
+    fs::write(&source, changed)?;
     assert_eq!(evaluation(root)?["status"], "incomplete");
     assert_eq!(
-        document(root, "policy_report.json")?["artifact_status"]["test_quality.json"]["status"],
+        document(root, "policy_report.json")?["artifact_status"]["test-quality"]["status"],
         "stale"
     );
-    fs::write(path, original)?;
+    fs::write(source, unchanged)?;
     Ok(())
 }
 

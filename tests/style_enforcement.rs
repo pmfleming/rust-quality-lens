@@ -1,4 +1,6 @@
 //! Real, isolated Cargo fixtures for the producer/enforcement boundary.
+#[path = "support/report.rs"]
+mod report;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::fs;
@@ -33,6 +35,7 @@ fn invoke(root: &Path, arguments: &[&str], success: bool) -> Result<Output> {
         .env("CARGO_TARGET_DIR", root.join("target"))
         .env("CARGO_NET_OFFLINE", "true")
         .output()?;
+    report::keep(&root.join("analysis"), arguments, &output.stdout);
     assert_eq!(
         output.status.success(),
         success,
@@ -143,6 +146,7 @@ fn full_enforcement_also_refreshes_practices() -> Result<()> {
         .env("CARGO_NET_OFFLINE", "true")
         .env("CARGO_TARGET_DIR", root.path().join("target"))
         .output()?;
+    report::keep(&root.path().join("analysis"), &["enforce"], &output.stdout);
     let policy = report(root.path(), "policy_report.json")?;
     assert_eq!(output.status.success(), policy["passed"] == true);
     assert_eq!(

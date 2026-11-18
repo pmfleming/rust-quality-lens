@@ -1,7 +1,8 @@
 //! Stable source anchors shared by artifacts, review and exporters.
 pub(crate) mod api;
 pub(crate) mod practices;
-use crate::config::{LensConfig, PolicyWaiver};
+pub(crate) mod rows;
+use crate::config::LensConfig;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
 
@@ -11,27 +12,6 @@ pub(crate) fn counting_unit(rule: &str) -> Option<String> {
     } else {
         api::counting_unit(rule)
     }
-}
-
-/// Policy disposition is distinct from impact. Legacy records retain native severity.
-pub(crate) fn finding_level(finding: &Value) -> &'static str {
-    match finding["disposition"].as_str() {
-        Some("block") => "error",
-        Some("warn") => "warning",
-        Some("review" | "info") => "note",
-        _ => match finding["severity"].as_str() {
-            Some("error") => "error",
-            Some("warning") => "warning",
-            _ => "note",
-        },
-    }
-}
-
-pub(crate) fn is_waivable(finding: &Value) -> bool {
-    !matches!(
-        finding["status"].as_str(),
-        Some("unavailable" | "timed-out" | "failed_execution" | "incomplete")
-    )
 }
 
 pub(crate) const SOURCE_FILES: [(&str, &str); 5] = [
@@ -84,16 +64,6 @@ pub(crate) fn policy_context(config: &LensConfig, rows: &mut [Value]) {
             row["policy_scope"] = json!({"included": rule.includes(row["path"].as_str(), row["package_name"].as_str()), "configuration": rule});
         }
     }
-}
-
-pub(crate) fn active_waiver<'a>(
-    config: &'a LensConfig,
-    finding: &Value,
-) -> Option<&'a PolicyWaiver> {
-    config
-        .policy
-        .active_waiver(finding["rule_id"].as_str()?, finding["path"].as_str())
-        .filter(|_| is_waivable(finding))
 }
 
 pub(crate) fn normalize(config: &LensConfig, value: &mut Value) {

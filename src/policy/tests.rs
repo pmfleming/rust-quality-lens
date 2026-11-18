@@ -1,4 +1,4 @@
-use super::{FailPolicy, run_check};
+use super::{FailPolicy, evaluate, run_check};
 use crate::measurement::MODEL_VERSION;
 use crate::util::write_json;
 use crate::{config::LensConfig, contracts::InputStatus};
@@ -19,10 +19,25 @@ fn document(config: &LensConfig, tool: &str, data: Value) -> Value {
     })
 }
 
-fn read_report(config: &LensConfig) -> anyhow::Result<Value> {
-    Ok(serde_json::from_str(&fs::read_to_string(
-        config.output_dir.join("policy_report.json"),
-    )?)?)
+/// Publishes a fixture document the way `measure` does.
+fn publish(config: &LensConfig, tool: &str, file: &str, document: &Value) -> anyhow::Result<()> {
+    let snapshot = crate::measurement::InputSnapshot::capture(config);
+    crate::measurement::publish(
+        config,
+        &snapshot,
+        &[crate::measurement::Publication::new(
+            tool.into(),
+            file,
+            document.clone(),
+        )],
+    )
+}
+
+fn stored_outcome(config: &LensConfig) -> anyhow::Result<crate::schema::PolicyOutcome> {
+    crate::store::Store::open(&config.output_dir)?
+        .rows::<crate::schema::PolicyOutcome>("check")?
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("no stored policy outcome"))
 }
 
 #[test]
@@ -36,8 +51,11 @@ fn enabled_policies_require_evidence_and_write_failure_reports() -> anyhow::Resu
         FailPolicy::Threshold,
     ] {
         assert!(run_check(&config, std::slice::from_ref(&policy), 600.0).is_err());
-        let report = read_report(&config)?;
+        let report = evaluate(&config, std::slice::from_ref(&policy), 600.0)?;
         assert_eq!(report["passed"], false);
+        let stored = stored_outcome(&config)?;
+        assert!(!stored.passed);
+        assert!(stored.failed_policies.contains(policy.as_str()));
         assert!(
             report["failed_policies"]
                 .as_array()
@@ -56,7 +74,7 @@ fn enabled_policies_require_evidence_and_write_failure_reports() -> anyhow::Resu
 
 #[test]
 fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()> {
-    let (_root, config) = fixture()?;
+    let (root, config) = fixture()?;
     let path = config.output_dir.join("correctness_review.json");
     let valid = document(
         &config,
@@ -65,7 +83,12 @@ fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()>
             "summary": {"failed": 0, "run_failed": false, "compile_failed": false, "unknown": 0, "last_run": {"status": "passed"}}, "tests": []
         }),
     );
-    write_json(&path, &valid)?;
+    publish(
+        &config,
+        "correctness-run",
+        "correctness_review.json",
+        &valid,
+    )?;
     assert!(run_check(&config, &[FailPolicy::TestFailure], 600.0).is_ok());
     for (pointer, replacement) in [
         ("/schema_version", Value::Null),
@@ -78,13 +101,17 @@ fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()>
             "/measurement_confidence",
             json!({"complete": false, "partial": true}),
         ),
-        ("/input_fingerprint/digest", json!("old")),
     ] {
         let mut invalid = valid.clone();
         *invalid
             .pointer_mut(pointer)
             .ok_or_else(|| anyhow::anyhow!("missing test pointer"))? = replacement;
-        write_json(&path, &invalid)?;
+        publish(
+            &config,
+            "correctness-run",
+            "correctness_review.json",
+            &invalid,
+        )?;
         assert!(
             run_check(&config, &[FailPolicy::TestFailure], 600.0).is_err(),
             "{pointer}"
@@ -92,10 +119,17 @@ fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()>
     }
     fs::write(&path, "{broken")?;
     assert!(run_check(&config, &[FailPolicy::TestFailure], 600.0).is_err());
-    let report = read_report(&config)?;
+    publish(
+        &config,
+        "correctness-run",
+        "correctness_review.json",
+        &valid,
+    )?;
+    fs::write(root.path().join("src/lib.rs"), "pub fn changed() {}")?;
+    let report = evaluate(&config, &[FailPolicy::TestFailure], 600.0)?;
     assert_eq!(
-        report["artifact_status"]["correctness_review.json"]["status"],
-        "unreadable"
+        report["artifact_status"]["correctness-run"]["status"],
+        "stale"
     );
     Ok(())
 }
@@ -117,9 +151,10 @@ fn operational_policy_rechecks_observation_age() -> anyhow::Result<()> {
         &evidence,
     )?;
     assert!(run_check(&config, &[FailPolicy::OperationalFailure], 600.0).is_err());
-    let inputs = super::inputs::Inputs::load(&config);
+    let evidence = crate::evidence::Evidence::load(&config)?;
+    let inputs = super::inputs::Inputs::load(&config, &evidence);
     assert_eq!(
-        inputs.status["operational_evidence.json"].status,
+        inputs.status["operational-evidence"].status,
         InputStatus::Stale
     );
     Ok(())
@@ -128,16 +163,15 @@ fn operational_policy_rechecks_observation_age() -> anyhow::Result<()> {
 #[test]
 fn threshold_policy_rejects_unknown_scores() -> anyhow::Result<()> {
     let (_root, config) = fixture()?;
-    let path = config.output_dir.join("map.json");
     let mut map = document(
         &config,
         "map",
         json!({"graph": {"nodes": [{"data": {"id": "lib", "total_score": null}}]}}),
     );
-    write_json(&path, &map)?;
+    publish(&config, "map", "map.json", &map)?;
     assert!(run_check(&config, &[FailPolicy::Threshold], 600.0).is_err());
     map["data"]["graph"]["nodes"][0]["data"]["total_score"] = json!(10.0);
-    write_json(&path, &map)?;
+    publish(&config, "map", "map.json", &map)?;
     assert!(run_check(&config, &[FailPolicy::Threshold], 600.0).is_ok());
     assert!(run_check(&config, &[FailPolicy::Threshold], 1.0).is_err());
     Ok(())

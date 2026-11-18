@@ -5,27 +5,51 @@ use std::fs;
 use super::FailPolicy;
 use crate::config::{LensConfig, PolicyRuleLevel};
 use crate::contracts::{ArtifactHeader, InputState, InputStatus, validate_artifact};
+use crate::evidence::Evidence;
 use crate::tool::MeasureTool;
+
+/// JSON artifacts not yet stored as tables; read until their producers move.
+const FILE_TOOLS: [(&str, &str); 3] = [
+    ("performance", "performance.json"),
+    ("repository-outcomes", "repository_outcomes.json"),
+    ("operational-evidence", "operational_evidence.json"),
+];
 
 #[derive(Default)]
 pub(super) struct Inputs {
     pub(super) documents: BTreeMap<String, Value>,
+    /// Availability keyed by tool name.
     pub(super) status: BTreeMap<String, InputState>,
 }
 
+/// Tool that publishes a legacy artifact file name.
+pub(super) fn tool_for_file(file: &str) -> Option<String> {
+    MeasureTool::schema_tools()
+        .into_iter()
+        .find(|tool| tool.output_file() == file)
+        .map(|tool| tool.name())
+        .or_else(|| {
+            FILE_TOOLS
+                .iter()
+                .find(|(_, name)| *name == file)
+                .map(|(tool, _)| (*tool).to_string())
+        })
+}
+
 impl Inputs {
-    pub(super) fn load(config: &LensConfig) -> Self {
+    pub(super) fn load(config: &LensConfig, evidence: &Evidence) -> Self {
         let mut inputs = Self::default();
+        for tool in MeasureTool::schema_tools() {
+            let file = tool.output_file();
+            if let Ok((document, _)) = read_document(config, file) {
+                inputs.documents.insert(file.to_string(), document);
+            }
+            inputs
+                .status
+                .insert(tool.name(), evidence.state(&tool.name()));
+        }
         let current = config.input_fingerprint();
-        for file in MeasureTool::schema_tools()
-            .into_iter()
-            .map(|tool| tool.output_file())
-            .chain([
-                "performance.json",
-                "repository_outcomes.json",
-                "operational_evidence.json",
-            ])
-        {
+        for (tool, file) in FILE_TOOLS {
             let state = match read_document(config, file) {
                 Ok((document, header)) => {
                     let state = document_state(file, &document, &header, &current);
@@ -34,7 +58,7 @@ impl Inputs {
                 }
                 Err(state) => state,
             };
-            inputs.status.insert(file.to_string(), state);
+            inputs.status.insert(tool.to_string(), state);
         }
         inputs
     }
@@ -42,8 +66,8 @@ impl Inputs {
     pub(super) fn failures(&self, config: &LensConfig, policies: &[FailPolicy]) -> Vec<Value> {
         let mut failures = Vec::new();
         for policy in policies {
-            for file in required_files(policy) {
-                self.require(policy.as_str(), file, &mut failures);
+            for tool in required_tools(policy) {
+                self.require(policy.as_str(), &tool, &mut failures);
             }
             failures.extend(self.semantic_failure(policy));
         }
@@ -53,18 +77,19 @@ impl Inputs {
             .iter()
             .any(|rule| rule.level == PolicyRuleLevel::Error)
         {
-            self.require(
-                "architecture-rules",
-                "architecture_rules.json",
-                &mut failures,
-            );
+            self.require("architecture-rules", "architecture-rules", &mut failures);
         }
         // Configured rules use rule_unavailability's explicit contract mapping.
         // Unknown IDs abstain there; --fail-on partial remains the global gate.
         failures
     }
 
-    pub(super) fn rule_unavailability(&self, config: &LensConfig, rule: &str) -> Option<String> {
+    pub(super) fn rule_unavailability(
+        &self,
+        config: &LensConfig,
+        rule: &str,
+        evidence: &Evidence,
+    ) -> Option<String> {
         if rule == crate::design_review::RULE {
             return crate::design_review::evaluate(config).unavailable;
         }
@@ -94,30 +119,31 @@ impl Inputs {
         let family = contracts["rules"][rule]
             .as_str()
             .or_else(|| architecture.map(|_| "architecture"));
-        let Some(file) = family.and_then(|name| contracts["families"][name]["artifact"].as_str())
+        let Some(tool) = family
+            .and_then(|name| contracts["families"][name]["artifact"].as_str())
+            .and_then(tool_for_file)
         else {
             return Some("No supported per-rule evaluation coverage; finding absence is not a negative result".into());
         };
-        if self.status[file].status != InputStatus::Available {
-            return Some(format!("{file}: {:?}", self.status[file].status));
+        let state = &self.status[&tool];
+        if state.status != InputStatus::Available {
+            return Some(format!("{tool}: {:?}", state.status));
         }
         if rule == crate::testing_policy::REQUIRED_OWNER_RULE {
             return crate::testing_policy::required_owner_unavailability(
-                &self.documents[file]["data"],
+                &self
+                    .documents
+                    .get("test_quality.json")
+                    .map_or(Value::Null, |document| document["data"].clone()),
             );
         }
-        if file == "rust_practices.json" {
-            let matching = self.documents[file]["data"]["checks"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|check| check["rule_id"] == rule)
+        if tool == "practices" {
+            let checks = evidence.checks().unwrap_or_default();
+            let matching = checks
+                .iter()
+                .filter(|check| check.rule_id == rule)
                 .collect::<Vec<_>>();
-            if matching.is_empty()
-                || matching
-                    .iter()
-                    .any(|check| !matches!(check["status"].as_str(), Some("passed" | "failed")))
-            {
+            if matching.is_empty() || matching.iter().any(|check| !check.executed()) {
                 return Some("The practice check is absent, disabled, unavailable or has an unknown execution status".into());
             }
         }
@@ -125,7 +151,7 @@ impl Inputs {
     }
 
     fn semantic_failure(&self, policy: &FailPolicy) -> Option<Value> {
-        let (file, reason) = match policy {
+        let (tool, reason) = match policy {
             FailPolicy::TestFailure
                 if self
                     .documents
@@ -136,39 +162,40 @@ impl Inputs {
                     }) =>
             {
                 (
-                    "correctness_review.json",
+                    "correctness-run",
                     "test execution must be observed and all test statuses known",
                 )
             }
             FailPolicy::Threshold if self.documents.get("map.json").is_some_and(unknown_scores) => {
-                ("map.json", "one or more modules have unknown scores")
+                ("map", "one or more modules have unknown scores")
             }
             _ => return None,
         };
         Some(
-            json!({"policy": policy.as_str(), "artifact": file, "status": "partial", "reason": reason}),
+            json!({"policy": policy.as_str(), "artifact": tool, "status": "partial", "reason": reason}),
         )
     }
 
-    fn require(&self, policy: &str, file: &str, failures: &mut Vec<Value>) {
-        let status = &self.status[file];
+    fn require(&self, policy: &str, tool: &str, failures: &mut Vec<Value>) {
+        let missing = InputState::new(InputStatus::Missing, None);
+        let status = self.status.get(tool).unwrap_or(&missing);
         if status.status != InputStatus::Available {
-            failures.push(json!({"policy": policy, "artifact": file, "status": status.status, "reason": status.reason}));
+            failures.push(json!({"policy": policy, "artifact": tool, "status": status.status, "reason": status.reason}));
         }
     }
 }
 
-fn required_files(policy: &FailPolicy) -> Vec<&'static str> {
+fn required_tools(policy: &FailPolicy) -> Vec<String> {
     match policy {
         FailPolicy::Partial => MeasureTool::all_tools()
             .iter()
-            .map(MeasureTool::output_file)
+            .map(MeasureTool::name)
             .collect(),
-        FailPolicy::TestFailure => vec!["correctness_review.json"],
-        FailPolicy::PracticeFailure => vec!["rust_practices.json"],
-        FailPolicy::ReliabilityFinding => vec!["reliability_findings.json"],
-        FailPolicy::OperationalFailure => vec!["operational_evidence.json"],
-        FailPolicy::Threshold => vec!["map.json"],
+        FailPolicy::TestFailure => vec!["correctness-run".into()],
+        FailPolicy::PracticeFailure => vec!["practices".into()],
+        FailPolicy::ReliabilityFinding => vec!["reliability".into()],
+        FailPolicy::OperationalFailure => vec!["operational-evidence".into()],
+        FailPolicy::Threshold => vec!["map".into()],
     }
 }
 
