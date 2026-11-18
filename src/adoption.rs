@@ -530,41 +530,22 @@ fn slow_freshness(
     project: &Project,
     evidence: &Evidence,
 ) {
-    let ran = evidence.state(freshness.tool).status != crate::contracts::InputStatus::Missing
-        && (freshness.rules.is_empty()
-            || evidence
-                .rows::<crate::schema::PracticeCheck>(freshness.tool)
-                .unwrap_or_default()
-                .iter()
-                .any(|check| {
-                    freshness
-                        .rules
-                        .iter()
-                        .any(|rule| check.rule_id.starts_with(rule))
-                        && check.status != "skipped"
-                }));
-    if !ran {
-        row.status = "never-run".into();
-        row.detail = Some("enabled but never run".into());
+    if !ran(freshness, evidence) {
         // Never running a slow check is a warning; only measured drift fails.
-        row.gate = "warn".into();
-        return;
+        return set(row, "never-run", "warn", "enabled but never run".into());
     }
-    let revision = evidence
-        .rows::<crate::schema::ArtifactInput>(freshness.tool)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|input| input.name == "git_revision")
-        .and_then(|input| input.text);
-    let changed = revision
+    row.since_revision = last_revision(freshness, evidence);
+    let Some(changed) = row
+        .since_revision
         .as_deref()
-        .and_then(|revision| changed_rust_lines(&config.project_root, revision));
-    row.since_revision = revision;
-    let Some(changed) = changed else {
-        row.status = "unknown-age".into();
-        row.detail = Some("no Git revision recorded for the last run".into());
-        row.gate = "warn".into();
-        return;
+        .and_then(|revision| changed_rust_lines(&config.project_root, revision))
+    else {
+        return set(
+            row,
+            "unknown-age",
+            "warn",
+            "no Git revision recorded for the last run".into(),
+        );
     };
     let percent = if project.rust_lines == 0 {
         0.0
@@ -574,20 +555,53 @@ fn slow_freshness(
     row.changed_lines = Some(changed);
     row.changed_percent = Some(percent);
     let limits = &config.adoption;
-    if percent >= limits.slow_fail_percent {
-        row.status = "stale".into();
-        row.gate = "fail".into();
+    let (status, gate) = if percent >= limits.slow_fail_percent {
+        ("stale", "fail")
     } else if percent >= limits.slow_warn_percent || changed >= limits.slow_warn_lines {
-        row.status = "aging".into();
-        row.gate = "warn".into();
+        ("aging", "warn")
     } else {
-        row.status = "fresh".into();
+        ("fresh", "ok")
+    };
+    let detail = format!("{changed} Rust lines ({percent}%) changed since it last ran");
+    set(row, status, gate, detail);
+    if gate == "ok" {
+        row.detail = None;
     }
-    if row.gate != "ok" {
-        row.detail = Some(format!(
-            "{changed} Rust lines ({percent}%) changed since it last ran"
-        ));
+}
+
+fn set(row: &mut AdoptionCapability, status: &str, gate: &str, detail: String) {
+    row.status = status.into();
+    row.gate = gate.into();
+    row.detail = Some(detail);
+}
+
+/// Whether the slow tool has evidence in which one of its rules executed.
+fn ran(freshness: Freshness, evidence: &Evidence) -> bool {
+    if evidence.state(freshness.tool).status == crate::contracts::InputStatus::Missing {
+        return false;
     }
+    freshness.rules.is_empty()
+        || evidence
+            .rows::<crate::schema::PracticeCheck>(freshness.tool)
+            .unwrap_or_default()
+            .iter()
+            .any(|check| {
+                check.status != "skipped"
+                    && freshness
+                        .rules
+                        .iter()
+                        .any(|rule| check.rule_id.starts_with(rule))
+            })
+}
+
+/// The Git revision the slow tool last ran at.
+fn last_revision(freshness: Freshness, evidence: &Evidence) -> Option<String> {
+    evidence
+        .rows::<crate::schema::ArtifactInput>(freshness.tool)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|input| input.name == "git_revision")
+        .and_then(|input| input.text)
 }
 
 /// Every capability's adoption state for this project.
