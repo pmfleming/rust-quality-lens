@@ -1,22 +1,11 @@
 //! Profile results as typed rows.
 use crate::measurement::Rows;
+use crate::measurement::field::{each, optional, text};
 use crate::schema::{
     CompatibilityResult, ResourceArtifact, ResourceBudget, ResourceMetric, ResourceObservation,
     ResourceResult,
 };
 use serde_json::Value;
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_string()
-}
-
-fn optional(value: &Value) -> Option<String> {
-    match value {
-        Value::Null => None,
-        Value::String(text) => Some(text.clone()),
-        other => Some(other.to_string()),
-    }
-}
 
 fn limitations(row: &Value) -> String {
     let confidence = &row["measurement_confidence"];
@@ -63,7 +52,7 @@ pub(super) fn add(compatibility: &[Value], resources: &[Value], rows: &mut Rows)
             complete: row["measurement_confidence"]["complete"] == true,
             limitations: limitations(row),
         });
-        for observation in row["observations"].as_array().into_iter().flatten() {
+        for observation in each(&row["observations"]) {
             let iteration = observation["iteration"].as_u64().unwrap_or_default();
             observations.push(ResourceObservation {
                 profile_id: id.clone(),
@@ -82,7 +71,7 @@ pub(super) fn add(compatibility: &[Value], resources: &[Value], rows: &mut Rows)
                     });
                 }
             }
-            for budget in observation["budgets"].as_array().into_iter().flatten() {
+            for budget in each(&observation["budgets"]) {
                 budgets.push(ResourceBudget {
                     profile_id: id.clone(),
                     iteration,
@@ -92,7 +81,7 @@ pub(super) fn add(compatibility: &[Value], resources: &[Value], rows: &mut Rows)
                     status: text(&budget["status"]),
                 });
             }
-            for artifact in observation["artifacts"].as_array().into_iter().flatten() {
+            for artifact in each(&observation["artifacts"]) {
                 artifacts.push(ResourceArtifact {
                     profile_id: id.clone(),
                     iteration,

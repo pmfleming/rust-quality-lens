@@ -1,38 +1,11 @@
 //! The public-API inventory as typed rows.
 use crate::measurement::Rows;
+use crate::measurement::field::{each, joined, lines, optional, text};
 use crate::schema::{ApiContext, ApiDependency, ApiExport, ApiInventory, ApiItem, ApiRelationship};
 use serde_json::Value;
 
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_string()
-}
-
-fn optional(value: &Value) -> Option<String> {
-    match value {
-        Value::Null => None,
-        Value::String(text) => Some(text.clone()),
-        other => Some(other.to_string()),
-    }
-}
-
-fn lines(value: &Value) -> String {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|item| item.as_str().map_or_else(|| item.to_string(), Into::into))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn path(value: &Value) -> String {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect::<Vec<_>>()
-        .join("::")
+    joined(value, "::")
 }
 
 pub(crate) fn add(data: &Value, rows: &mut Rows) {
@@ -52,10 +25,7 @@ pub(crate) fn add(data: &Value, rows: &mut Rows) {
     rows.add(contexts.iter().map(context).collect::<Vec<_>>());
     let backend = text(&data["backend"]);
     rows.add(
-        data["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        each(&data["items"])
             .map(|item| ApiItem {
                 backend: item["backend"]
                     .as_str()
@@ -81,10 +51,7 @@ pub(crate) fn add(data: &Value, rows: &mut Rows) {
             .collect::<Vec<_>>(),
     );
     rows.add(
-        data["exports"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        each(&data["exports"])
             .map(|export| ApiExport {
                 context_id: optional(&export["context_id"]),
                 kind: text(&export["kind"]),
@@ -100,11 +67,7 @@ pub(crate) fn add(data: &Value, rows: &mut Rows) {
     let mut relationships = Vec::new();
     for context in &contexts {
         let context_id = optional(&context["context_id"]);
-        for dependency in context["inventory"]["public_dependencies"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
+        for dependency in each(&context["inventory"]["public_dependencies"]) {
             let crate_id = dependency["crate_id"].as_u64().unwrap_or_default();
             let package = &dependency["provenance"]["binding"]["package"];
             dependencies.push(ApiDependency {

@@ -1,12 +1,10 @@
 //! Source-expansion observations as typed rows.
 use crate::measurement::Rows;
+use crate::measurement::field::{count, each, optional, text};
 use crate::schema::{ExpansionSummary, GeneratedDeclaration, MacroExpansion};
 use serde_json::Value;
 
 pub(crate) fn add(data: &Value, rows: &mut Rows) {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-    let optional = |value: &Value| value.as_str().map(String::from);
-    let count = |value: &Value| value.as_u64().unwrap_or_default();
     let summary = &data["summary"];
     rows.add(vec![ExpansionSummary {
         backend: text(&data["backend"]),
@@ -19,7 +17,7 @@ pub(crate) fn add(data: &Value, rows: &mut Rows) {
     }]);
     let mut expansions = Vec::new();
     let mut declarations = Vec::new();
-    for expansion in data["expansions"].as_array().into_iter().flatten() {
+    for expansion in each(&data["expansions"]) {
         let source = &expansion["source"];
         let generated = &expansion["generated_syntax"];
         expansions.push(MacroExpansion {
@@ -37,7 +35,7 @@ pub(crate) fn add(data: &Value, rows: &mut Rows) {
             parsed: generated["parsed"].as_bool(),
             reason: optional(&expansion["reason"]).or_else(|| optional(&generated["reason"])),
         });
-        for declaration in generated["declarations"].as_array().into_iter().flatten() {
+        for declaration in each(&generated["declarations"]) {
             declarations.push(GeneratedDeclaration {
                 path: text(&source["path"]),
                 line: count(&source["line"]),

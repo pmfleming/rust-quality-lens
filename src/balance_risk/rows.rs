@@ -1,15 +1,12 @@
 //! The balance-risk report as typed rows.
 use crate::measurement::Rows;
+use crate::measurement::field::{count, each, len, text};
 use crate::schema::{BalanceFunction, BalancePair, BalanceSummary};
 use serde_json::Value;
 
 pub(crate) fn add(data: &Value, rows: &mut Rows) {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-    let count = |value: &Value| value.as_u64().unwrap_or_default();
-    let items = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let reasons = |value: &Value| {
-        items(value)
-            .iter()
+        each(value)
             .map(|reason| match reason.as_str() {
                 Some(reason) => reason.to_string(),
                 None => format!(
@@ -31,7 +28,7 @@ pub(crate) fn add(data: &Value, rows: &mut Rows) {
         potential_imbalance_locations: count(&summary["potential_imbalance_locations"]),
         unknown_pairs: count(&summary["unknown_pairs"]),
     }]);
-    let pairs = items(&data["pairs"]);
+    let pairs = each(&data["pairs"]).collect::<Vec<_>>();
     rows.add(
         pairs
             .iter()
@@ -54,15 +51,14 @@ pub(crate) fn add(data: &Value, rows: &mut Rows) {
         pairs
             .iter()
             .flat_map(|pair| {
-                items(&pair["functions"])
-                    .into_iter()
+                each(&pair["functions"])
                     .map(|function| BalanceFunction {
                         pair_id: text(&pair["id"]),
                         function: text(&function["function"]),
                         line: count(&function["line"]),
                         status: text(&function["status"]),
-                        enter_sites: function["enter_sites"].as_array().map_or(0, Vec::len) as u64,
-                        leave_sites: function["leave_sites"].as_array().map_or(0, Vec::len) as u64,
+                        enter_sites: len(&function["enter_sites"]),
+                        leave_sites: len(&function["leave_sites"]),
                         unknown_reasons: reasons(&function["unknown_reasons"]),
                     })
                     .collect::<Vec<_>>()

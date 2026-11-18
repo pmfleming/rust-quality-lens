@@ -1,3 +1,4 @@
+pub(crate) mod field;
 mod output;
 mod publish;
 pub(crate) use output::{Produced, Rows};
