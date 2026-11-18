@@ -51,6 +51,8 @@ syn = { version = "2.0", features = ["full", "visit"] }
 tempfile = "3.10"
 toml = "1.1"
 walkdir = "2.5"
+turso = { version = "=0.8.3", default-features = false }
+futures-lite = "2.6"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["process"] }
