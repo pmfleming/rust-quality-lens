@@ -8,7 +8,6 @@ pub(crate) use publish::publish;
 pub(crate) use publish::{Publication, publish_in};
 mod confidence;
 mod paths;
-mod provenance;
 mod scoring;
 mod snapshot;
 pub(crate) use snapshot::InputSnapshot;
@@ -19,8 +18,7 @@ pub(crate) use confidence::{
 pub(crate) use paths::{
     classify_module, classify_path, module_for_path, test_kind_for_path, title_from_name,
 };
-pub(crate) use provenance::{Provenance, ToolScoreMetadata, provenance, tool_score_metadata};
-pub(crate) use scoring::{TypeScoreComponent, escape_labels, escape_weights, type_risk};
+pub(crate) use scoring::{escape_labels, escape_weights, type_risk};
 
 pub(crate) const MODEL_ID: &str = "rqlens.architecture_risk";
 pub(crate) const MODEL_VERSION: u64 = 4;

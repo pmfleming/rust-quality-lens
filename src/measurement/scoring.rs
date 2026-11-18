@@ -11,6 +11,23 @@ pub(crate) struct TypeScoreComponent {
     contribution: f64,
 }
 
+impl TypeScoreComponent {
+    /// Score-component row for `subject` (implementation spread counts files).
+    pub(crate) fn row(&self, path: &str, subject: &str) -> crate::schema::ScoreComponent {
+        crate::schema::ScoreComponent {
+            kind: "type".into(),
+            path: path.into(),
+            subject: subject.into(),
+            signal: self.signal.into(),
+            raw: match self.raw {
+                TypeScoreInput::Count(count) => count as f64,
+                TypeScoreInput::ImplSpread { files, .. } => files as f64,
+            },
+            contribution: self.contribution,
+        }
+    }
+}
+
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 enum TypeScoreInput {

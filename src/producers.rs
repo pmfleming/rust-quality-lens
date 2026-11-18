@@ -59,16 +59,17 @@ pub(crate) fn produce_measurement(
         MeasureTool::Reliability => return Ok(reliability::produce(config, context)),
         MeasureTool::Clones => return clones::produce(config, context),
         MeasureTool::EscapeHatches => return Ok(escape_hatches::produce(context)),
+        MeasureTool::TypeHealth => return Ok(type_health::produce(context)),
         _ => {}
     }
     document(match tool {
         MeasureTool::Hotspots
         | MeasureTool::Reliability
         | MeasureTool::Clones
-        | MeasureTool::EscapeHatches => {
+        | MeasureTool::EscapeHatches
+        | MeasureTool::TypeHealth => {
             unreachable!("typed above")
         }
-        MeasureTool::TypeHealth => type_health::produce(config, context),
         MeasureTool::BalanceRisk => crate::balance_risk::produce(config, context),
         MeasureTool::ArchitectureRules => architecture_rules::produce(config, context),
         MeasureTool::TestQuality => test_quality::produce(config, context, evidence),

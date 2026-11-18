@@ -1,3 +1,5 @@
+#[path = "support/evidence.rs"]
+mod evidence;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
@@ -125,8 +127,9 @@ fn live_item_and_impl_expansions_preserve_origins_and_abstention() -> Result<()>
         "rust-analyzer",
     )?;
     assert!(invoke(root.path(), "type-health")?.status.success());
-    let types = root.path().join("analysis/type_health.json");
-    let original = fs::read(&types)?;
+    let config = root.path().join("rqlens.toml");
+    let types = || evidence::query(&config, "SELECT * FROM type_health");
+    let original = types()?;
     let mut first = measure(root.path())?;
     assert_eq!(first["summary"]["expanded_sites"], 2, "{first}");
     assert_eq!(first["summary"]["response_complete"], true);
@@ -161,7 +164,7 @@ fn live_item_and_impl_expansions_preserve_origins_and_abstention() -> Result<()>
             .as_str()
             .is_some_and(|text| text.contains("answer"))
     );
-    assert_eq!(fs::read(types)?, original);
+    assert_eq!(types()?, original);
     let mut second = measure(root.path())?;
     normalize(&mut first);
     normalize(&mut second);

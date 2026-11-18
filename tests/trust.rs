@@ -1,4 +1,6 @@
 //! CLI trust regressions: compare evidence without sorting or deleting findings.
+#[path = "support/evidence.rs"]
+mod evidence;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::Context;
@@ -42,6 +44,9 @@ fn measure(root: &Path, tool: &str, file: &str) -> anyhow::Result<Value> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    if tool == "type-health" {
+        return evidence::document(&root.join("rqlens.toml"), tool, "type_health");
+    }
     Ok(serde_json::from_slice(&fs::read(
         root.join("analysis").join(file),
     )?)?)
@@ -96,7 +101,6 @@ fn omitted_macro_types_and_impl_only_inputs_are_not_complete_empty_results() -> 
         let document = measure(root.path(), "type-health", "type_health.json")?;
         assert_eq!(document["records"], serde_json::json!([]));
         assert_eq!(document["measurement_confidence"]["complete"], false);
-        assert_eq!(document["capabilities"][0]["status"], "partial");
         assert!(
             !document["measurement_confidence"]["unsupported_pattern"]
                 .as_array()

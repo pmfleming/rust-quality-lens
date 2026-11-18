@@ -44,26 +44,16 @@ fn type_implementations_are_package_and_target_local() -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("expected package-local implementation"))?;
         assert_eq!(summary.method_count, methods);
         assert_eq!(summary.block_count, 1);
-        let metadata = crate::measurement::tool_score_metadata("type_health");
-        let provenance = crate::measurement::provenance();
-        let confidence = serde_json::json!({"complete": true, "partial": false});
-        let row = super::type_row(
-            fact,
-            &fact.items.types[0],
-            &index,
-            &metadata,
-            &provenance,
-            &confidence,
-        );
+        let mut components = Vec::new();
+        let row = super::type_row(fact, &fact.items.types[0], &index, true, &mut components);
         assert_eq!(row.method_count, Some(methods));
-        let wire = serde_json::to_value(row)?;
-        assert_eq!(wire["package_name"], fact.package_name);
-        assert_eq!(wire["qualified_name"], "lib::Widget");
-        assert_eq!(wire["score_components"][4]["raw"]["files"], 1);
-        assert!(
-            wire.get("declaration").is_none(),
-            "typed fields preserve the flat wire format"
-        );
+        assert_eq!(row.package_name, fact.package_name);
+        assert_eq!(row.qualified_name, "lib::Widget");
+        let spread = components
+            .iter()
+            .find(|component| component.signal == "impl_spread")
+            .ok_or_else(|| anyhow::anyhow!("impl spread component"))?;
+        assert_eq!(spread.raw, 1.0);
     }
     Ok(())
 }

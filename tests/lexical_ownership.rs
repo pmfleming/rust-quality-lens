@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{fs, process::Command};
+#[path = "support/evidence.rs"]
+mod evidence;
 mod support;
 
 fn measure(source: &str) -> Result<Value> {
@@ -25,7 +27,20 @@ fn measure(source: &str) -> Result<Value> {
         &config,
         "source_roots=['src']\n[rust]\nidentity_resolution='disabled'\n",
     )?;
-    let document = support::measure(root.path(), "type-health", "type_health.json")?;
+    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .args(["measure", "type-health", "--config"])
+        .arg(root.path().join("rqlens.toml"))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let document = evidence::document(
+        &root.path().join("rqlens.toml"),
+        "type-health",
+        "type_health",
+    )?;
     let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .args(["measure", "hotspots", "--config"])
         .arg(root.path().join("rqlens.toml"))

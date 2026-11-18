@@ -1,3 +1,4 @@
+#![allow(dead_code, reason = "shared by test crates that each use a subset")]
 //! Shared public CLI measurement boundary for native integration fixtures.
 use anyhow::Result;
 use serde_json::Value;
@@ -19,7 +20,6 @@ pub fn measure(root: &Path, tool: &str, artifact: &str) -> Result<Value> {
 }
 
 /// Rows from the fixture's evidence database through the public CLI.
-#[allow(dead_code)]
 pub fn query(root: &Path, sql: &str) -> Result<Vec<Value>> {
     let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .args(["query", "--config"])

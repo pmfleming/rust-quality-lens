@@ -73,7 +73,11 @@ impl MeasureTool {
     pub(crate) fn stores_rows(&self) -> bool {
         matches!(
             self,
-            Self::Hotspots | Self::Reliability | Self::Clones | Self::EscapeHatches
+            Self::Hotspots
+                | Self::Reliability
+                | Self::Clones
+                | Self::EscapeHatches
+                | Self::TypeHealth
         )
     }
 

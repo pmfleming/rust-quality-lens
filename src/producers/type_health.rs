@@ -1,94 +1,59 @@
-use anyhow::Result;
-use serde::Serialize;
-use serde_json::Value;
-
-use crate::config::LensConfig;
+//! Type pressure from declared types and their implementation blocks.
 use crate::facts::{FileFacts, RunContext, TypeFact, TypeImplIndex};
-use crate::measurement::{provenance, tool_score_metadata, type_risk};
+use crate::measurement::{Produced, Rows, type_risk};
+use crate::schema::{ScoreComponent, TypeHealth};
 use crate::util::round2;
 
 #[cfg(test)]
 #[path = "type_health_tests.rs"]
 mod tests;
 
-pub(super) fn produce(_config: &LensConfig, context: &RunContext) -> Result<Value> {
-    let confidence = context.type_confidence();
-    let metadata = tool_score_metadata("type_health");
-    let provenance = provenance();
+pub(super) fn produce(context: &RunContext) -> Produced {
+    let complete = context.type_confidence()["complete"] == true;
     let impls = context.type_impl_index();
+    let mut components = Vec::new();
     let mut rows = context
         .source_facts
         .iter()
         .filter(|fact| fact.parse_status == "ok")
-        .flat_map(|fact| {
-            fact.items
-                .types
-                .iter()
-                .map(|ty| type_row(fact, ty, impls, &metadata, &provenance, &confidence))
-        })
+        .flat_map(|fact| fact.items.types.iter().map(move |ty| (fact, ty)))
+        .map(|(fact, ty)| type_row(fact, ty, impls, complete, &mut components))
         .collect::<Vec<_>>();
     rows.sort_by(|a, b| {
         b.structural_risk
             .unwrap_or(-1.0)
             .total_cmp(&a.structural_risk.unwrap_or(-1.0))
             .then_with(|| b.observed_method_count.cmp(&a.observed_method_count))
-            .then_with(|| b.declaration.field_count.cmp(&a.declaration.field_count))
+            .then_with(|| b.field_count.cmp(&a.field_count))
             .then_with(|| {
                 (
-                    a.package_name,
-                    a.target_name,
-                    &a.declaration.qualified_name,
-                    &a.declaration.path,
-                    a.declaration.line,
+                    &a.package_name,
+                    &a.target_name,
+                    &a.qualified_name,
+                    &a.path,
+                    a.line,
                 )
                     .cmp(&(
-                        b.package_name,
-                        b.target_name,
-                        &b.declaration.qualified_name,
-                        &b.declaration.path,
-                        b.declaration.line,
+                        &b.package_name,
+                        &b.target_name,
+                        &b.qualified_name,
+                        &b.path,
+                        b.line,
                     ))
             })
     });
-    Ok(serde_json::to_value(rows)?)
+    let mut output = Rows::default();
+    output.add(rows).add(components);
+    Produced::rows(output)
 }
 
-#[derive(Serialize)]
-struct TypeHealthRecord<'a> {
-    #[serde(flatten)]
-    declaration: &'a TypeFact,
-    module_id: &'a str,
-    package_name: &'a str,
-    target_name: &'a str,
-    identity_backend: &'a str,
-    method_count: Option<usize>,
-    impl_block_count: Option<usize>,
-    impl_file_count: Option<usize>,
-    observed_method_count: usize,
-    observed_impl_block_count: usize,
-    observed_impl_file_count: usize,
-    impl_files: Vec<&'a str>,
-    structural_risk: Option<f64>,
-    structural_score: Option<f64>,
-    signals: Vec<String>,
-    score_components: Vec<crate::measurement::TypeScoreComponent>,
-    #[serde(flatten)]
-    provenance: &'a crate::measurement::Provenance,
-    #[serde(flatten)]
-    metadata: &'a crate::measurement::ToolScoreMetadata,
-    measurement_confidence: &'a Value,
-    source: &'static str,
-    mock: bool,
-}
-
-fn type_row<'a>(
-    fact: &'a FileFacts,
-    ty: &'a TypeFact,
-    impls: &'a TypeImplIndex,
-    metadata: &'a crate::measurement::ToolScoreMetadata,
-    provenance: &'a crate::measurement::Provenance,
-    confidence: &'a Value,
-) -> TypeHealthRecord<'a> {
+fn type_row(
+    fact: &FileFacts,
+    ty: &TypeFact,
+    impls: &TypeImplIndex,
+    complete: bool,
+    components: &mut Vec<ScoreComponent>,
+) -> TypeHealth {
     let summary = impls.get(fact, &ty.qualified_name);
     let methods = summary.map_or(0, |item| item.method_count);
     let blocks = summary.map_or(0, |item| item.block_count);
@@ -96,10 +61,14 @@ fn type_row<'a>(
         .into_iter()
         .flat_map(|item| item.files.iter().map(String::as_str))
         .collect::<Vec<_>>();
-    let complete = confidence["complete"] == true;
-    let (risk, signals, components) = if complete {
-        let (risk, signals, components) = type_risk(ty, methods, blocks, files.len());
-        (Some(risk), signals, components)
+    let (risk, signals) = if complete {
+        let (risk, signals, scored) = type_risk(ty, methods, blocks, files.len());
+        components.extend(
+            scored
+                .iter()
+                .map(|component| component.row(&ty.path, &ty.qualified_name)),
+        );
+        (Some(risk), signals)
     } else {
         (
             None,
@@ -107,30 +76,33 @@ fn type_row<'a>(
                 "incomplete type/impl inventory; only resolved source observations are shown"
                     .to_string(),
             ],
-            Vec::new(),
         )
     };
-    TypeHealthRecord {
-        declaration: ty,
-        module_id: &fact.module_id,
-        package_name: &fact.package_name,
-        target_name: &fact.target_name,
-        identity_backend: &fact.identity_backend,
+    TypeHealth {
+        backend: "syntax".into(),
+        type_name: ty.type_name.clone(),
+        qualified_name: ty.qualified_name.clone(),
+        module_key: ty.module_key.clone(),
+        module_id: fact.module_id.clone(),
+        package_name: fact.package_name.clone(),
+        target_name: fact.target_name.clone(),
+        path: ty.path.clone(),
+        line: ty.line,
+        kind: ty.kind.clone(),
+        shape: ty.shape.clone(),
+        field_count: ty.field_count,
+        variant_count: ty.variant_count,
+        variant_field_count: ty.variant_field_count,
+        declaration_span: ty.declaration_span,
         method_count: complete.then_some(methods),
         impl_block_count: complete.then_some(blocks),
         impl_file_count: complete.then_some(files.len()),
         observed_method_count: methods,
         observed_impl_block_count: blocks,
         observed_impl_file_count: files.len(),
-        impl_files: files,
+        impl_files: files.join(","),
         structural_risk: risk,
         structural_score: risk.map(|risk| round2(100.0 - risk)),
-        signals,
-        score_components: components,
-        provenance,
-        metadata,
-        measurement_confidence: confidence,
-        source: "static_type_health",
-        mock: false,
+        signals: signals.join(","),
     }
 }

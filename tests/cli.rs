@@ -545,7 +545,6 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
     let properties = payload["properties"].as_object().context("fixture value")?;
     for file in [
         "api_health.json",
-        "type_health.json",
         "correctness_review.json",
         "coverage.json",
         "locality_metrics.json",
@@ -842,8 +841,7 @@ fn golden_fixture_preserves_type_ownership_and_test_attribution() -> anyhow::Res
     let analysis = measure_fixture("type-health", config)?;
     measure_fixture("correctness", config)?;
     correctness_attributes_inline_tests_to_production_modules(&analysis)?;
-    let payload = read_json(analysis.join("type_health.json"))?;
-    let rows = json_array(&payload)?;
+    let rows = query(&analysis, "SELECT * FROM type_health")?;
     let alpha = rows
         .iter()
         .find(|item| item["qualified_name"] == "alpha::Config")
@@ -856,11 +854,17 @@ fn golden_fixture_preserves_type_ownership_and_test_attribution() -> anyhow::Res
     // but do not present source observations as complete type inventories.
     assert_eq!(alpha["observed_method_count"], 1);
     assert_eq!(beta["observed_method_count"], 2);
-    for row in rows {
+    for row in &rows {
         assert!(row["method_count"].is_null());
         assert!(row["structural_risk"].is_null());
-        assert_eq!(row["measurement_confidence"]["complete"], false);
     }
+    assert_eq!(
+        query_one(
+            &analysis,
+            "SELECT complete FROM artifact WHERE tool = 'type-health'"
+        )?["complete"],
+        0
+    );
     assert!(rows.iter().any(|item| item["qualified_name"] == "domain::TupleConfig"
         && item["shape"] == "tuple"));
     let domain = rows
@@ -870,7 +874,7 @@ fn golden_fixture_preserves_type_ownership_and_test_attribution() -> anyhow::Res
     assert_eq!(domain["observed_method_count"], 1);
     assert_eq!(domain["observed_impl_file_count"], 1);
     assert!(
-        domain["impl_files"][0]
+        domain["impl_files"]
             .as_str()
             .context("fixture value")?
             .ends_with("src/service.rs")

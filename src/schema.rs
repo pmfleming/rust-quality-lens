@@ -1,10 +1,12 @@
 //! Every evidence table, declared once. `TABLES` is the complete schema.
 mod clones;
 mod hotspots;
+mod types;
 pub(crate) use clones::{
     CloneGroup, CloneInstance, CloneSummary, EscapeCount, EscapeHatch, EscapeLocation,
 };
 pub(crate) use hotspots::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
+pub(crate) use types::TypeHealth;
 
 use crate::store::{Table, TableSpec};
 use serde::{Deserialize, Serialize};
@@ -174,6 +176,7 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<EscapeHatch>(),
     TableSpec::of::<EscapeCount>(),
     TableSpec::of::<EscapeLocation>(),
+    TableSpec::of::<TypeHealth>(),
 ];
 
 /// Header rows describing one published artifact.
@@ -207,12 +210,29 @@ impl Header {
                 });
             }
         }
+        // Observed inputs keep their names; other detail groups (for example
+        // type_identity) are stored as `group.name`.
+        let detail_groups = confidence
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, value)| value.is_object() && key.as_str() != "observed_inputs")
+            .flat_map(|(group, value)| {
+                value
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(move |(name, value)| (format!("{group}.{name}"), value))
+            });
         let inputs = confidence["observed_inputs"]
             .as_object()
             .into_iter()
             .flatten()
+            .map(|(name, value)| (name.clone(), value))
+            .chain(detail_groups)
+            .filter(|(_, value)| !value.is_object() && !value.is_array())
             .map(|(name, value)| ArtifactInput {
-                name: name.clone(),
+                name,
                 count: value.as_i64().or_else(|| value.as_bool().map(i64::from)),
                 text: (!value.is_i64() && !value.is_boolean()).then(|| {
                     value
