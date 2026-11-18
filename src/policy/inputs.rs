@@ -63,13 +63,18 @@ impl Inputs {
         inputs
     }
 
-    pub(super) fn failures(&self, config: &LensConfig, policies: &[FailPolicy]) -> Vec<Value> {
+    pub(super) fn failures(
+        &self,
+        config: &LensConfig,
+        policies: &[FailPolicy],
+        evidence: &Evidence,
+    ) -> Vec<Value> {
         let mut failures = Vec::new();
         for policy in policies {
             for tool in required_tools(policy) {
                 self.require(policy.as_str(), &tool, &mut failures);
             }
-            failures.extend(self.semantic_failure(policy));
+            failures.extend(self.semantic_failure(policy, evidence));
         }
         if config
             .architecture
@@ -150,16 +155,16 @@ impl Inputs {
         None
     }
 
-    fn semantic_failure(&self, policy: &FailPolicy) -> Option<Value> {
+    fn semantic_failure(&self, policy: &FailPolicy, evidence: &Evidence) -> Option<Value> {
+        let run = evidence
+            .rows::<crate::schema::TestRun>("correctness-run")
+            .ok()
+            .and_then(|mut rows| rows.pop());
         let (tool, reason) = match policy {
             FailPolicy::TestFailure
-                if self
-                    .documents
-                    .get("correctness_review.json")
-                    .is_some_and(|document| {
-                        document["data"]["summary"]["last_run"]["status"] != "passed"
-                            || document["data"]["summary"]["unknown"].as_u64() != Some(0)
-                    }) =>
+                if run.as_ref().is_some_and(|run| {
+                    run.run_status.as_deref() != Some("passed") || run.unknown != 0
+                }) =>
             {
                 (
                     "correctness-run",

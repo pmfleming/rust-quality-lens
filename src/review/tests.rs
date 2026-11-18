@@ -1,7 +1,6 @@
 use super::{changed_line_coverage, diff, git_diff};
-use crate::{test_support::source_project, util::write_json};
+use crate::test_support::source_project;
 use anyhow::Result;
-use serde_json::json;
 use std::{fs, process::Command};
 
 #[test]
@@ -41,45 +40,36 @@ fn git_quoted_unicode_filename_is_included_in_scope() -> Result<()> {
 
 #[test]
 fn covered_context_does_not_inflate_changed_line_coverage() -> Result<()> {
-    let (_root, config) = source_project(Some("pub fn value() {}\n"))?;
-    let coverage = json!({
-        "schema_version": 3,
-        "risk_model_version": crate::measurement::MODEL_VERSION,
-        "tool": "coverage",
-        "input_fingerprint": config.input_fingerprint(),
-        "measurement_confidence": {"complete": true, "partial": false},
-        "data": {
-            "summary": {"lines": {"count": 7, "covered": 6, "percent": 85.71}},
-            "files": [{"path": "src/lib.rs", "line_hits": (1..=7).map(|line| json!({"line": line, "covered": line != 4})).collect::<Vec<_>>() }]
-        }
-    });
-    write_json(&config.output_dir.join("coverage.json"), &coverage)?;
+    let (root, config) = source_project(Some("pub fn value() {}\n"))?;
+    let publish = |complete: bool| {
+        let mut rows = crate::measurement::Rows::default();
+        rows.add(
+            (1..=7)
+                .map(|line| crate::schema::CoverageLine {
+                    path: "src/lib.rs".into(),
+                    line,
+                    covered: line != 4,
+                })
+                .collect(),
+        );
+        crate::test_support::publish_rows(&config, "coverage", complete, rows)
+    };
     let scope = diff::parse(
         "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,7 +1,7 @@\n one\n two\n three\n-old\n+new\n five\n six\n seven\n",
     )?;
-    let evidence = changed_line_coverage(&config, &scope.additions, &config.input_fingerprint());
+    let changed = || changed_line_coverage(&config, &scope.additions, &config.input_fingerprint());
+    assert_eq!(changed()["status"], "unavailable");
+    publish(true)?;
+    let evidence = changed();
     assert_eq!(evidence["status"], "observed");
     assert_eq!(evidence["changed_executable_lines"], 1);
     assert_eq!(evidence["changed_covered_lines"], 0);
     assert_eq!(evidence["changed_line_coverage_percent"], 0.0);
-    let mut coverage = coverage;
-    coverage["measurement_confidence"] = json!({"complete": false, "partial": true});
-    write_json(&config.output_dir.join("coverage.json"), &coverage)?;
-    assert_eq!(
-        changed_line_coverage(&config, &scope.additions, &config.input_fingerprint())["status"],
-        "partial"
-    );
-    coverage["input_fingerprint"]["digest"] = json!("stale");
-    write_json(&config.output_dir.join("coverage.json"), &coverage)?;
-    assert_eq!(
-        changed_line_coverage(&config, &scope.additions, &config.input_fingerprint())["status"],
-        "stale"
-    );
-    fs::write(config.output_dir.join("coverage.json"), "invalid JSON")?;
-    assert_eq!(
-        changed_line_coverage(&config, &scope.additions, &config.input_fingerprint())["status"],
-        "unavailable"
-    );
+    publish(false)?;
+    assert_eq!(changed()["status"], "partial");
+    publish(true)?;
+    fs::write(root.path().join("src/lib.rs"), "pub fn changed() {}\n")?;
+    assert_eq!(changed()["status"], "stale");
     Ok(())
 }
 

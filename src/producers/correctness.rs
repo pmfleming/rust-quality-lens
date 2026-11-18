@@ -1,17 +1,26 @@
+//! Test inventory, attribution to production modules and execution status.
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::coverage::Stored;
 use crate::config::LensConfig;
+use crate::contracts::InputStatus;
 use crate::facts::{FileFacts, RunContext, TestFact, TestStatus, resolve_dependency, run_tests};
 use crate::measurement::{
-    RULESET_ID, RULESET_VERSION, classify_path, module_for_path, test_kind_for_path,
-    title_from_name,
+    Produced, RULESET_ID, RULESET_VERSION, Rows, classify_path, module_for_path,
+    test_kind_for_path, title_from_name,
 };
-
+use crate::schema::{TestCase, TestLayer, TestRun};
+use crate::store::Transaction;
 use crate::util::project_relative_path;
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext, run: bool) -> Result<Value> {
+pub(super) fn produce(
+    config: &LensConfig,
+    context: &RunContext,
+    evidence: &Transaction<'_>,
+    run: bool,
+) -> Result<Produced> {
     let facts = &context.correctness_facts;
     let mut confidence = context.correctness_confidence();
     let statuses = if run {
@@ -25,134 +34,57 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext, run: bool) -> R
         .filter(|fact| fact.parse_status == "ok")
         .map(|fact| fact.module_key.clone())
         .collect::<BTreeSet<_>>();
-    let statuses_ref = &statuses;
-    let coverage = coverage_evidence(config, &context.snapshot.fingerprint);
-    if coverage.stale {
+    let coverage = Stored::load(evidence, &context.snapshot.fingerprint);
+    if coverage.state.status == InputStatus::Stale {
         mark_stale_coverage(&mut confidence);
     }
-    let coverage_evidence = coverage.records;
-    let covered_modules = coverage_evidence
+    // Modules with executed lines in fresh aggregate coverage.
+    let covered = coverage
+        .files
         .iter()
-        .filter_map(|row| row["module_key"].as_str())
-        .collect::<BTreeSet<_>>();
-    let covered_module_ids = coverage_evidence
-        .iter()
-        .filter_map(|row| row["module_id"].as_str())
-        .collect::<BTreeSet<_>>();
-    let mut tests = facts
-        .iter()
-        .filter(|fact| fact.parse_status == "ok")
-        .flat_map(|fact| {
-            let tested_modules = tested_modules(config, fact, &source_modules);
-            let tested_module_ids = context
-                .source_facts
-                .iter()
-                .filter(|source| {
-                    source.package_name == fact.package_name
-                        && tested_modules.contains(&source.module_key)
-                })
-                .map(|source| source.module_id.clone())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>();
-            fact.items.tests.iter().map(move |test| {
-                test_row(
-                    config,
-                    fact,
-                    test,
-                    &tested_modules,
-                    &tested_module_ids,
-                    statuses_ref,
-                )
-            })
-        })
+        .filter(|file| file.covered > 0)
         .collect::<Vec<_>>();
-    for test in &mut tests {
-        for (input, output, covered) in [
-            (
-                "tested_modules",
-                "coverage_observed_modules",
-                &covered_modules,
-            ),
-            (
-                "tested_module_ids",
-                "coverage_observed_module_ids",
-                &covered_module_ids,
-            ),
-        ] {
-            let observed = test[input]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .filter(|module| covered.contains(module))
-                .map(str::to_string)
-                .collect::<Vec<_>>();
-            test[output] = json!(observed);
+    let covered_modules = covered
+        .iter()
+        .filter_map(|file| file.module_key.as_deref())
+        .collect::<BTreeSet<_>>();
+    let covered_module_ids = covered
+        .iter()
+        .filter_map(|file| file.module_id.as_deref())
+        .collect::<BTreeSet<_>>();
+    let mut tests = Vec::new();
+    for fact in facts.iter().filter(|fact| fact.parse_status == "ok") {
+        let tested = tested_modules(config, fact, &source_modules);
+        let tested_ids = context
+            .source_facts
+            .iter()
+            .filter(|source| {
+                source.package_name == fact.package_name && tested.contains(&source.module_key)
+            })
+            .map(|source| source.module_id.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        for test in &fact.items.tests {
+            let observed = |modules: &[String], covered: &BTreeSet<&str>| {
+                modules
+                    .iter()
+                    .filter(|module| covered.contains(module.as_str()))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            let mut row = test_row(config, fact, test, &tested, &tested_ids, &statuses);
+            row.coverage_observed_modules = observed(&tested, &covered_modules);
+            row.coverage_observed_module_ids = observed(&tested_ids, &covered_module_ids);
+            tests.push(row);
         }
     }
     let layers = layer_rows(&tests);
-    let mut summary = correctness_summary(&tests, &layers, &statuses);
-    if let Some(object) = summary.as_object_mut() {
-        object.insert(
-            "coverage_module_count".to_string(),
-            Value::from(coverage_evidence.len()),
-        );
-    }
-    Ok(json!({
-        "version": 1,
-        "generated_from": "rqlens",
-        "layer_ruleset": {"id": RULESET_ID, "version": RULESET_VERSION},
-        "summary": summary,
-        "measurement_confidence": confidence,
-        "layers": layers,
-        "tests": tests,
-        "module_coverage_evidence": coverage_evidence,
-        "attribution_sources": ["syntax_dependencies", "aggregate_line_coverage"],
-    }))
-}
-
-#[derive(Default)]
-struct CoverageEvidence {
-    records: Vec<Value>,
-    stale: bool,
-}
-
-fn coverage_evidence(config: &LensConfig, fingerprint: &Value) -> CoverageEvidence {
-    let path = config.output_dir.join("coverage.json");
-    let Ok(artifact) = crate::contracts::read_current(&path, "coverage.json", fingerprint) else {
-        return CoverageEvidence::default();
-    };
-    if !artifact.complete {
-        return CoverageEvidence::default();
-    }
-    if !artifact.current {
-        return CoverageEvidence {
-            records: Vec::new(),
-            stale: true,
-        };
-    }
-    let document = artifact.document;
-    let data = document.get("data").unwrap_or(&document);
-    let records = data["files"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|file| file["lines"]["covered"].as_u64().unwrap_or(0) > 0)
-        .map(|file| {
-            json!({
-                "module_key": file["module_key"],
-                "module_id": file["module_id"],
-                "path": file["path"],
-                "line_coverage_percent": file["lines"]["percent"],
-                "source": "cargo_llvm_cov_aggregate",
-            })
-        })
-        .collect();
-    CoverageEvidence {
-        records,
-        stale: false,
-    }
+    let summary = run_summary(&tests, layers.len(), &statuses, covered.len());
+    let mut rows = Rows::default();
+    rows.add(tests).add(layers).add(vec![summary]);
+    Ok(Produced::rows_with_confidence(rows, confidence))
 }
 
 fn mark_stale_coverage(confidence: &mut Value) {
@@ -179,43 +111,42 @@ fn test_row(
     tested_modules: &[String],
     tested_module_ids: &[String],
     statuses: &HashMap<String, TestStatus>,
-) -> Value {
+) -> TestCase {
     let path = project_relative_path(&config.project_root, &test.path);
-    let name = test.name.clone();
     let qualified_name = test.qualified_name.clone();
     let id = format!("{path}::{qualified_name}");
-    let status_keys = status_keys(&id, &path, test, &qualified_name, &name);
-    let (last_status, last_duration) = status_for_test(statuses, &status_keys, &qualified_name)
-        .map(|status| {
-            (
-                status.status.clone(),
-                status.duration.map(Value::from).unwrap_or(Value::Null),
-            )
-        })
-        .unwrap_or_else(|| ("unknown".to_string(), Value::Null));
-
-    json!({
-        "id": id,
-        "name": name,
-        "qualified_name": qualified_name,
-        "path": path,
-        "line": test.line,
-        "layer": classify_path(&path),
-        "module": tested_modules.first().cloned().unwrap_or_else(|| if test.module_key.is_empty() { module_for_path(&test.path) } else { test.module_key.clone() }),
-        "tested_modules": tested_modules,
-        "tested_module_ids": tested_module_ids,
-        "defining_package": fact.package_name,
-        "defining_target": fact.target_name,
-        "identity_backend": fact.identity_backend,
-        "description": title_from_name(&test.name),
-        "kind": test_kind_for_path(&path),
-        "last_status": last_status,
-        "last_duration": last_duration,
-        "command": format!(
+    let status_keys = status_keys(&id, &path, test, &qualified_name, &test.name);
+    let status = status_for_test(statuses, &status_keys, &qualified_name);
+    TestCase {
+        name: test.name.clone(),
+        line: test.line,
+        layer: classify_path(&path).to_string(),
+        module: tested_modules.first().cloned().unwrap_or_else(|| {
+            if test.module_key.is_empty() {
+                module_for_path(&test.path)
+            } else {
+                test.module_key.clone()
+            }
+        }),
+        tested_modules: tested_modules.join(","),
+        tested_module_ids: tested_module_ids.join(","),
+        coverage_observed_modules: String::new(),
+        coverage_observed_module_ids: String::new(),
+        defining_package: fact.package_name.clone(),
+        defining_target: fact.target_name.clone(),
+        identity_backend: fact.identity_backend.clone(),
+        description: title_from_name(&test.name),
+        kind: test_kind_for_path(&path).to_string(),
+        last_status: status.map_or_else(|| "unknown".to_string(), |status| status.status.clone()),
+        last_duration: status.and_then(|status| status.duration),
+        command: format!(
             "cargo test --package {} {} -- --exact",
             fact.package_name, test.qualified_name
         ),
-    })
+        id,
+        qualified_name,
+        path,
+    }
 }
 
 fn tested_modules(
@@ -290,56 +221,69 @@ fn status_keys(
     ]
 }
 
-fn layer_rows(tests: &[Value]) -> Vec<Value> {
-    let mut by_layer: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
+fn layer_rows(tests: &[TestCase]) -> Vec<TestLayer> {
+    let mut by_layer: BTreeMap<&str, BTreeMap<&str, u64>> = BTreeMap::new();
     for test in tests {
-        let layer = test["layer"].as_str().unwrap_or("Unclassified").to_string();
-        let status = test["last_status"]
-            .as_str()
-            .unwrap_or("unknown")
-            .to_string();
-        let entry = by_layer.entry(layer).or_default();
-        *entry.entry("total".into()).or_default() += 1;
-        *entry.entry(status).or_default() += 1;
+        let entry = by_layer.entry(test.layer.as_str()).or_default();
+        *entry.entry("total").or_default() += 1;
+        *entry.entry(test.last_status.as_str()).or_default() += 1;
     }
     by_layer
         .into_iter()
         .map(|(layer, counts)| {
-            let total = *counts.get("total").unwrap_or(&0);
-            let failed = *counts.get("failed").unwrap_or(&0);
-            json!({
-                "name": layer,
-                "total": total,
-                "passed": *counts.get("passed").unwrap_or(&0),
-                "failed": failed,
-                "skipped": *counts.get("skipped").unwrap_or(&0),
-                "unknown": *counts.get("unknown").unwrap_or(&0),
-                "failed_ratio": if total == 0 { 0.0 } else { failed as f64 / total as f64 },
-            })
+            let count = |key: &str| counts.get(key).copied().unwrap_or(0);
+            let (total, failed) = (count("total"), count("failed"));
+            TestLayer {
+                name: layer.to_string(),
+                total,
+                passed: count("passed"),
+                failed,
+                skipped: count("skipped"),
+                unknown: count("unknown"),
+                failed_ratio: if total == 0 {
+                    0.0
+                } else {
+                    failed as f64 / total as f64
+                },
+            }
         })
         .collect()
 }
 
-fn correctness_summary(
-    tests: &[Value],
-    layers: &[Value],
+fn run_summary(
+    tests: &[TestCase],
+    layer_count: usize,
     statuses: &HashMap<String, TestStatus>,
-) -> Value {
-    let run_status = statuses.get("__run__").map(|status| status.status.as_str());
-    json!({
-        "test_count": tests.len(),
-        "integration_count": tests.iter().filter(|t| t["kind"] == "integration").count(),
-        "inline_count": tests.iter().filter(|t| t["kind"] == "inline").count(),
-        "benchmark_count": tests.iter().filter(|t| t["kind"] == "benchmark").count(),
-        "example_count": tests.iter().filter(|t| t["kind"] == "example").count(),
-        "binary_count": tests.iter().filter(|t| t["kind"] == "binary").count(),
-        "layers": layers.len(),
-        "failed": tests.iter().filter(|t| t["last_status"] == "failed").count(),
-        "unknown": tests.iter().filter(|t| t["last_status"] == "unknown").count(),
-        "run_failed": run_status.is_some_and(|status| status != "passed"),
-        "compile_failed": run_status == Some("compile_failed"),
-        "last_run": statuses.get("__run__").map(|s| json!({"status": s.status, "duration": s.duration, "stdout_tail": s.stdout_tail, "stderr_tail": s.stderr_tail})),
-    })
+    coverage_module_count: usize,
+) -> TestRun {
+    let run = statuses.get("__run__");
+    let run_status = run.map(|status| status.status.as_str());
+    let count = |kind: &str| tests.iter().filter(|test| test.kind == kind).count();
+    TestRun {
+        test_count: tests.len(),
+        integration_count: count("integration"),
+        inline_count: count("inline"),
+        benchmark_count: count("benchmark"),
+        example_count: count("example"),
+        binary_count: count("binary"),
+        layer_count,
+        failed: tests
+            .iter()
+            .filter(|test| test.last_status == "failed")
+            .count(),
+        unknown: tests
+            .iter()
+            .filter(|test| test.last_status == "unknown")
+            .count(),
+        run_failed: run_status.is_some_and(|status| status != "passed"),
+        compile_failed: run_status == Some("compile_failed"),
+        run_status: run_status.map(str::to_string),
+        run_duration: run.and_then(|status| status.duration),
+        stdout_tail: run.and_then(|status| status.stdout_tail.clone()),
+        stderr_tail: run.and_then(|status| status.stderr_tail.clone()),
+        coverage_module_count,
+        layer_ruleset: format!("{RULESET_ID}@{RULESET_VERSION}"),
+    }
 }
 
 fn status_for_test<'a>(
@@ -364,9 +308,8 @@ fn status_for_test<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{coverage_evidence, status_for_test};
+    use super::status_for_test;
     use crate::facts::TestStatus;
-    use serde_json::json;
 
     fn status(status: &str) -> TestStatus {
         TestStatus {
@@ -415,58 +358,5 @@ mod tests {
                 "lookup keys: {keys:?}"
             );
         }
-    }
-
-    #[test]
-    fn stale_coverage_is_not_attributed_to_current_sources() -> anyhow::Result<()> {
-        let root = tempfile::tempdir()?;
-        let config = crate::config::LensConfig::test_config("coverage", root.path());
-        std::fs::create_dir_all(&config.output_dir)?;
-        let path = config.output_dir.join("coverage.json");
-        let mut document = json!({
-            "schema_version": 3, "tool": "coverage", "risk_model_version": crate::measurement::MODEL_VERSION,
-            "input_fingerprint": {"digest": "old", "algorithm": "test", "complete": true},
-            "measurement_confidence": {"complete": true, "partial": false},
-            "data": {"summary": {"lines": {"percent": 100.0}}, "files": [{
-                "module_key": "domain",
-                "module_id": "app::lib::domain",
-                "path": "src/domain.rs",
-                "lines": {"covered": 4, "percent": 100.0}
-            }]}
-        });
-
-        std::fs::write(&path, serde_json::to_vec(&document)?)?;
-        let stale = coverage_evidence(
-            &config,
-            &json!({"digest": "current", "algorithm": "test", "complete": true}),
-        );
-        assert!(stale.stale);
-        assert!(stale.records.is_empty());
-        let fresh = coverage_evidence(&config, &document["input_fingerprint"]);
-        assert!(!fresh.stale);
-        assert_eq!(fresh.records.len(), 1);
-        for payload in [
-            {
-                document["measurement_confidence"] = json!({"complete": false, "partial": true});
-                serde_json::to_string(&document)?
-            },
-            {
-                document["schema_version"] = json!(0);
-                serde_json::to_string(&document)?
-            },
-            "{".into(),
-        ] {
-            std::fs::write(&path, payload)?;
-            let absent = coverage_evidence(&config, &document["input_fingerprint"]);
-            assert!(!absent.stale);
-            assert!(absent.records.is_empty());
-        }
-        std::fs::remove_file(path)?;
-        assert!(
-            coverage_evidence(&config, &document["input_fingerprint"])
-                .records
-                .is_empty()
-        );
-        Ok(())
     }
 }

@@ -17,3 +17,23 @@ pub(crate) fn source_project(source: Option<&str>) -> Result<(TempDir, LensConfi
     let config = LensConfig::load(Some(path))?;
     Ok((root, config))
 }
+
+/// Publishes typed rows for `tool` as `measure` would, with the given
+/// completeness, against the project's current inputs.
+pub(crate) fn publish_rows(
+    config: &crate::config::LensConfig,
+    tool: &str,
+    complete: bool,
+    rows: crate::measurement::Rows,
+) -> anyhow::Result<()> {
+    let snapshot = crate::measurement::InputSnapshot::capture(config);
+    let confidence = serde_json::json!({"complete": complete, "partial": !complete});
+    crate::store::Store::open(&config.output_dir)?.transaction(|transaction| {
+        crate::measurement::publish_in(
+            transaction,
+            config,
+            &snapshot,
+            &crate::measurement::Publication::rows(tool.into(), confidence, rows),
+        )
+    })
+}

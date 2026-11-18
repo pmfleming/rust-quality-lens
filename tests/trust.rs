@@ -44,8 +44,17 @@ fn measure(root: &Path, tool: &str, file: &str) -> anyhow::Result<Value> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    if tool == "type-health" {
-        return evidence::document(&root.join("rqlens.toml"), tool, "type_health");
+    let config = root.join("rqlens.toml");
+    match tool {
+        "type-health" => return evidence::document(&config, tool, "type_health"),
+        "correctness" => {
+            let mut document = evidence::document(&config, tool, "test_case")?;
+            let summary =
+                evidence::query(&config, "SELECT * FROM test_run WHERE tool = 'correctness'")?;
+            document["data"]["summary"] = summary.into_iter().next().unwrap_or_default();
+            return Ok(document);
+        }
+        _ => {}
     }
     Ok(serde_json::from_slice(&fs::read(
         root.join("analysis").join(file),

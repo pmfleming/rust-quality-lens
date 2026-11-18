@@ -200,7 +200,7 @@ fn write_architecture_fixture(name: &str, artifacts: bool) -> anyhow::Result<Pat
             ),
             (
                 "Cargo.toml",
-                "[package]\nname = \"arch-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[package]\nname = \"arch-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n",
             ),
             ("src/lib.rs", "pub mod domain;\npub mod service;\n"),
             (
@@ -214,69 +214,13 @@ fn write_architecture_fixture(name: &str, artifacts: bool) -> anyhow::Result<Pat
         ],
     )?;
     if artifacts {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let analysis = root.join("target").join("analysis");
-        fs::create_dir_all(&analysis).context("analysis dir should be created")?;
-        measure_fixture(
-            "hotspots",
-            root.join("rqlens.toml").to_str().context("fixture value")?,
-        )?;
-        fs::write(
-            analysis.join("correctness_review.json"),
-            serde_json::to_string(&serde_json::json!({
-                "tests": [
-                    {"module": "domain", "last_status": "failed"},
-                    {"module": "service", "last_status": "passed"}
-                ]
-            }))
-            .context("fixture value")?,
-        )
-        .context("correctness should be written")?;
-        fs::write(analysis.join("locality_metrics.json"), "[]")
-            .context("locality should be written")?;
-        fs::write(analysis.join("leverage_metrics.json"), "[]")
-            .context("leverage should be written")?;
-        wrap_fixture_artifacts(&root)?;
+        let config = root.join("rqlens.toml");
+        let config = config.to_str().context("fixture value")?;
+        for tool in ["hotspots", "correctness-run", "locality", "leverage"] {
+            measure_fixture(tool, config)?;
+        }
     }
     Ok(root)
-}
-
-fn wrap_fixture_artifacts(root: &Path) -> anyhow::Result<()> {
-    let analysis = measure_fixture(
-        "api-health",
-        root.join("rqlens.toml").to_str().context("fixture value")?,
-    )?;
-    let template = read_document(analysis.join("api_health.json"))?;
-    for (file, tool) in [
-        ("correctness_review.json", "correctness-run"),
-        ("locality_metrics.json", "locality"),
-        ("leverage_metrics.json", "leverage"),
-    ] {
-        let mut payload = read_json(analysis.join(file))?;
-        if tool == "correctness-run" {
-            payload["summary"] =
-                serde_json::json!({"failed": 1, "run_failed": false, "compile_failed": false});
-        }
-        let mut envelope = template.clone();
-        envelope
-            .as_object_mut()
-            .context("fixture value")?
-            .remove("records");
-        envelope["tool"] = serde_json::json!(tool);
-        envelope["measurement_confidence"] =
-            serde_json::json!({"complete": true, "partial": false});
-        let payload_key = if payload.is_array() {
-            "records"
-        } else {
-            "data"
-        };
-        envelope[payload_key] = payload;
-        fs::write(
-            analysis.join(file),
-            serde_json::to_vec(&envelope).context("fixture value")?,
-        )?;
-    }
-    Ok(())
 }
 
 fn write_syntax_error_fixture(name: &str) -> anyhow::Result<PathBuf> {
@@ -545,8 +489,6 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
     let properties = payload["properties"].as_object().context("fixture value")?;
     for file in [
         "api_health.json",
-        "correctness_review.json",
-        "coverage.json",
         "locality_metrics.json",
         "leverage_metrics.json",
         "map.json",
@@ -694,57 +636,6 @@ fn measurement_bundle_preserves_contracts_scores_and_attribution() -> anyhow::Re
     assert_eq!(unconsumed["leverage_score"], 0.0);
     correctness_writes_review_and_test_catalog(&analysis)?;
     hotspots_report_syntax_fact_confidence(&analysis)?;
-    function_risk_uses_current_coverage(&analysis)?;
-
-    Ok(())
-}
-
-fn function_risk_uses_current_coverage(analysis: &Path) -> anyhow::Result<()> {
-    // A fresh synthetic coverage artifact, not whatever a previous run left behind.
-    let mut document = read_document(analysis.join("correctness_review.json"))?;
-    let function = query_one(
-        analysis,
-        "SELECT path, start_line, qualified_name AS name, cyclomatic_complexity FROM function_hotspot LIMIT 1",
-    )?;
-    let root = repo_root().join("tests/fixtures/mini_rust_project");
-    let path = Path::new(function["path"].as_str().context("fixture value")?)
-        .strip_prefix(&root)
-        .context("fixture value")?
-        .to_string_lossy()
-        .replace('\\', "/");
-    document
-        .as_object_mut()
-        .context("fixture value")?
-        .remove("records");
-    document["tool"] = serde_json::json!("coverage");
-    document["generated_from"] = serde_json::json!("test-fixture");
-    document["capabilities"] = serde_json::json!([]);
-    document["measurement_confidence"] = serde_json::json!({"complete": true, "partial": false});
-    document["data"] = serde_json::json!({
-        "summary": {"lines": {"count": 1, "covered": 1, "percent": 100.0}},
-        "files": [{"path": path, "line_hits": [{"line": function["start_line"], "covered": true}]}]
-    });
-    fs::write(
-        analysis.join("coverage.json"),
-        serde_json::to_vec(&document).context("fixture value")?,
-    )?;
-    measure_fixture(
-        "function-risk",
-        root.join("rqlens.toml").to_str().context("fixture value")?,
-    )?;
-    let report = read_json(analysis.join("function_risk.json"))?;
-    assert_eq!(report["measurement_confidence"]["complete"], true);
-    let measured = json_array(&report["functions"])?
-        .iter()
-        .find(|row| row["name"] == function["name"])
-        .context("fixture value")?;
-    assert_eq!(measured["coverage_percent"], 100.0);
-    assert_eq!(
-        measured["crap"].as_f64().context("fixture value")?,
-        function["cyclomatic_complexity"]
-            .as_f64()
-            .context("fixture value")?
-    );
 
     Ok(())
 }
@@ -778,9 +669,9 @@ fn generated_artifacts_keep_expected_top_level_shapes(analysis: &Path) -> anyhow
         )?;
         assert!(halstead["total_operators"].as_u64().is_some());
     }
-    let correctness = read_json(analysis.join("correctness_review.json"))?;
-    for key in ["version", "generated_from", "summary", "tests"] {
-        assert!(correctness.get(key).is_some(), "missing {key}");
+    let run = query_one(analysis, "SELECT * FROM test_run")?;
+    for key in ["test_count", "layer_ruleset", "run_status"] {
+        assert!(run.get(key).is_some(), "missing test_run column {key}");
     }
     let map = read_json(analysis.join("map.json"))?;
     for key in ["meta", "graph", "modules", "measurement_confidence"] {
@@ -1060,10 +951,9 @@ fn validate_entrypoint_review(fixture: &Path, config: &str, analysis: &Path) -> 
 }
 
 fn correctness_writes_review_and_test_catalog(root: &Path) -> anyhow::Result<()> {
-    let review = read_json(root.join("correctness_review.json"))?;
-    let catalog = read_json(root.join("test_catalog.json"))?;
-    assert_eq!(review["summary"]["test_count"], 0);
-    assert!(json_array(&catalog)?.is_empty());
+    let run = query_one(root, "SELECT test_count FROM test_run")?;
+    assert_eq!(run["test_count"], 0);
+    assert!(query(root, "SELECT id FROM test_case")?.is_empty());
 
     Ok(())
 }
@@ -1071,25 +961,25 @@ fn correctness_writes_review_and_test_catalog(root: &Path) -> anyhow::Result<()>
 fn correctness_attributes_inline_tests_to_production_modules(
     analysis: &Path,
 ) -> anyhow::Result<()> {
-    let review = read_json(analysis.join("correctness_review.json"))?;
-    let domain_test = json_array(&review["tests"])?
+    let tests = query(analysis, "SELECT name, path, tested_modules FROM test_case")?;
+    let tested = |test: &Value| -> Vec<String> {
+        test["tested_modules"]
+            .as_str()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::to_string)
+            .collect()
+    };
+    let domain_test = tests
         .iter()
         .find(|test| test["name"] == "macro_case_test")
         .context("domain test should be discovered")?;
-    assert!(
-        json_array(&domain_test["tested_modules"])?
-            .iter()
-            .any(|module| module == "domain")
-    );
-    let integration_test = json_array(&review["tests"])?
+    assert!(tested(domain_test).contains(&"domain".to_string()));
+    let integration_test = tests
         .iter()
         .find(|test| test["path"] == "tests/duplicate_a.rs")
         .context("integration test should be discovered")?;
-    assert!(
-        json_array(&integration_test["tested_modules"])?
-            .iter()
-            .any(|module| module == "alpha")
-    );
+    assert!(tested(integration_test).contains(&"alpha".to_string()));
 
     Ok(())
 }

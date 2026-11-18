@@ -5,7 +5,7 @@ use std::path::Path;
 pub(crate) enum ArtifactReadError {
     Missing,
     Malformed,
-    Incompatible(String),
+    Incompatible,
 }
 
 pub(crate) struct CurrentArtifact {
@@ -21,8 +21,7 @@ pub(crate) fn read_current(
 ) -> Result<CurrentArtifact, ArtifactReadError> {
     let text = std::fs::read_to_string(path).map_err(|_| ArtifactReadError::Missing)?;
     let document = serde_json::from_str(&text).map_err(|_| ArtifactReadError::Malformed)?;
-    validated_current(document, file, fingerprint)
-        .map_err(|error| ArtifactReadError::Incompatible(error.to_string()))
+    validated_current(document, file, fingerprint).map_err(|_| ArtifactReadError::Incompatible)
 }
 
 pub(crate) fn validated_current(

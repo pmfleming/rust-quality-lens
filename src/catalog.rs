@@ -6,8 +6,8 @@ pub(crate) fn print_catalog(config: &LensConfig) -> Result<()> {
     let tasks: Vec<Value> = task_definitions()
         .into_iter()
         .map(|task| {
-            let output_files = if matches!(task.tool, MeasureTool::Correctness) {
-                vec!["correctness_review.json", "test_catalog.json"]
+            let output_files = if task.tool.stores_rows() {
+                vec![crate::store::FILE_NAME]
             } else {
                 vec![task.tool.output_file()]
             };

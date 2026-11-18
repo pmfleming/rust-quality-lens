@@ -29,19 +29,13 @@ pub(super) fn metric_index(value: &Value, score_keys: &[&str]) -> BTreeMap<Strin
         .collect()
 }
 
-pub(super) fn coverage_index(value: &Value) -> BTreeMap<String, f64> {
-    let value = artifact_payload(value);
-    value["files"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
+pub(super) fn coverage_index(files: &[crate::schema::CoverageMetric]) -> BTreeMap<String, f64> {
+    files
+        .iter()
+        .filter_map(|file| {
             Some((
-                row["module_id"]
-                    .as_str()
-                    .or_else(|| row["module_key"].as_str())?
-                    .to_string(),
-                row["lines"]["percent"].as_f64()?,
+                file.module_id.clone().or_else(|| file.module_key.clone())?,
+                file.percent?,
             ))
         })
         .collect()
@@ -55,51 +49,31 @@ pub(crate) struct CorrectnessIndex {
 }
 
 impl CorrectnessIndex {
-    pub(super) fn from_review(value: &Value) -> Self {
-        let value = artifact_payload(value);
+    pub(super) fn from_rows(
+        tests: &[crate::schema::TestCase],
+        run: Option<&crate::schema::TestRun>,
+    ) -> Self {
         let mut by_module = BTreeMap::<String, CorrectnessFacts>::new();
-        for test in value["tests"].as_array().into_iter().flatten() {
-            let modules = test["tested_module_ids"]
-                .as_array()
-                .map(|modules| {
-                    modules
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect::<Vec<_>>()
-                })
-                .filter(|modules| !modules.is_empty())
-                .or_else(|| {
-                    test["tested_modules"]
-                        .as_array()
-                        .map(|modules| {
-                            modules
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_string)
-                                .collect::<Vec<_>>()
-                        })
-                        .filter(|modules| !modules.is_empty())
-                })
-                .or_else(|| {
-                    test["module"]
-                        .as_str()
-                        .map(|module| vec![module.to_string()])
-                        .or_else(|| module_from_record(test).map(|module| vec![module]))
-                })
-                .unwrap_or_default();
+        for test in tests {
+            let ids = test.module_list("tested_module_ids");
+            let modules = if !ids.is_empty() {
+                ids
+            } else if !test.module_list("tested_modules").is_empty() {
+                test.module_list("tested_modules")
+            } else {
+                vec![test.module.as_str()]
+            };
             for module in modules {
-                update_correctness(by_module.entry(module).or_default(), test);
+                update_correctness(
+                    by_module.entry(module.to_string()).or_default(),
+                    &test.last_status,
+                );
             }
         }
-        let run_failed = value["summary"]["run_failed"].as_bool().unwrap_or(false);
-        let compile_failed = value["summary"]["compile_failed"]
-            .as_bool()
-            .unwrap_or(false);
         Self {
             by_module,
-            run_failed,
-            compile_failed,
+            run_failed: run.is_some_and(|run| run.run_failed),
+            compile_failed: run.is_some_and(|run| run.compile_failed),
         }
     }
 
@@ -124,9 +98,9 @@ impl CorrectnessIndex {
     }
 }
 
-fn update_correctness(facts: &mut CorrectnessFacts, test: &Value) {
+fn update_correctness(facts: &mut CorrectnessFacts, status: &str) {
     facts.test_count += 1;
-    match test["last_status"].as_str().unwrap_or("unknown") {
+    match status {
         "failed" => facts.failed_count += 1,
         "skipped" | "ignored" => facts.skipped_count += 1,
         "passed" => {}

@@ -75,62 +75,84 @@ fn enabled_policies_require_evidence_and_write_failure_reports() -> anyhow::Resu
 #[test]
 fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()> {
     let (root, config) = fixture()?;
-    let path = config.output_dir.join("correctness_review.json");
-    let valid = document(
-        &config,
-        "correctness-run",
-        json!({
-            "summary": {"failed": 0, "run_failed": false, "compile_failed": false, "unknown": 0, "last_run": {"status": "passed"}}, "tests": []
-        }),
-    );
-    publish(
-        &config,
-        "correctness-run",
-        "correctness_review.json",
-        &valid,
-    )?;
+    let passed = crate::schema::TestRun {
+        test_count: 0,
+        integration_count: 0,
+        inline_count: 0,
+        benchmark_count: 0,
+        example_count: 0,
+        binary_count: 0,
+        layer_count: 0,
+        failed: 0,
+        unknown: 0,
+        run_failed: false,
+        compile_failed: false,
+        run_status: Some("passed".into()),
+        run_duration: None,
+        stdout_tail: None,
+        stderr_tail: None,
+        coverage_module_count: 0,
+        layer_ruleset: "rqlens.generic_layers@1".into(),
+    };
+    let publish_run = |run: crate::schema::TestRun, complete: bool| {
+        let mut rows = crate::measurement::Rows::default();
+        rows.add(vec![run]);
+        crate::test_support::publish_rows(&config, "correctness-run", complete, rows)
+    };
+    publish_run(passed.clone(), true)?;
     assert!(run_check(&config, &[FailPolicy::TestFailure], 600.0).is_ok());
-    for (pointer, replacement) in [
-        ("/schema_version", Value::Null),
-        ("/data/summary/last_run", Value::Null),
-        ("/data/summary/unknown", json!(1)),
-        ("/data/summary/failed", json!("0")),
-        ("/data/summary/run_failed", Value::Null),
-        ("/data/summary/compile_failed", json!(true)),
+    for (run, complete) in [
         (
-            "/measurement_confidence",
-            json!({"complete": false, "partial": true}),
+            crate::schema::TestRun {
+                run_status: None,
+                ..passed.clone()
+            },
+            true,
         ),
+        (
+            crate::schema::TestRun {
+                unknown: 1,
+                ..passed.clone()
+            },
+            true,
+        ),
+        (
+            crate::schema::TestRun {
+                failed: 1,
+                ..passed.clone()
+            },
+            true,
+        ),
+        (
+            crate::schema::TestRun {
+                run_failed: true,
+                ..passed.clone()
+            },
+            true,
+        ),
+        (
+            crate::schema::TestRun {
+                compile_failed: true,
+                ..passed.clone()
+            },
+            true,
+        ),
+        (passed.clone(), false),
     ] {
-        let mut invalid = valid.clone();
-        *invalid
-            .pointer_mut(pointer)
-            .ok_or_else(|| anyhow::anyhow!("missing test pointer"))? = replacement;
-        publish(
-            &config,
-            "correctness-run",
-            "correctness_review.json",
-            &invalid,
-        )?;
+        publish_run(run.clone(), complete)?;
         assert!(
             run_check(&config, &[FailPolicy::TestFailure], 600.0).is_err(),
-            "{pointer}"
+            "{run:?} complete={complete}"
         );
     }
-    fs::write(&path, "{broken")?;
-    assert!(run_check(&config, &[FailPolicy::TestFailure], 600.0).is_err());
-    publish(
-        &config,
-        "correctness-run",
-        "correctness_review.json",
-        &valid,
-    )?;
+    publish_run(passed, true)?;
     fs::write(root.path().join("src/lib.rs"), "pub fn changed() {}")?;
     let report = evaluate(&config, &[FailPolicy::TestFailure], 600.0)?;
     assert_eq!(
         report["artifact_status"]["correctness-run"]["status"],
         "stale"
     );
+    assert_eq!(report["passed"], false);
     Ok(())
 }
 

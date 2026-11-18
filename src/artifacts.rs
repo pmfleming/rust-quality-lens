@@ -165,10 +165,24 @@ impl MapArtifacts {
     ) -> Self {
         let digest = fingerprint["digest"].as_str().unwrap_or_default();
         let hotspot_read = stored_read(evidence, "hotspots", "hotspots.json", true, digest);
-        let correctness_read = read_artifact(config, "correctness_review.json", true, fingerprint);
+        // Executed correctness evidence wins over a static inventory.
+        let correctness_tool = ["correctness-run", "correctness"]
+            .into_iter()
+            .find(|tool| {
+                crate::evidence::state_in(evidence, tool, digest).status
+                    != crate::contracts::InputStatus::Missing
+            })
+            .unwrap_or("correctness-run");
+        let correctness_read = stored_read(
+            evidence,
+            correctness_tool,
+            "correctness_review.json",
+            true,
+            digest,
+        );
         let locality_read = read_artifact(config, "locality_metrics.json", true, fingerprint);
         let leverage_read = read_artifact(config, "leverage_metrics.json", true, fingerprint);
-        let coverage_read = read_artifact(config, "coverage.json", false, fingerprint);
+        let coverage_read = stored_read(evidence, "coverage", "coverage.json", false, digest);
         let hotspots = (hotspot_read.status != "missing")
             .then(|| {
                 evidence
@@ -177,10 +191,17 @@ impl MapArtifacts {
             })
             .flatten()
             .map(|rows| indices::hotspot_index(&rows));
-        let correctness = correctness_read
-            .value
-            .as_ref()
-            .map(CorrectnessIndex::from_review);
+        let correctness = (correctness_read.status != "missing").then(|| {
+            CorrectnessIndex::from_rows(
+                &evidence
+                    .rows::<crate::schema::TestCase>(correctness_tool)
+                    .unwrap_or_default(),
+                evidence
+                    .rows::<crate::schema::TestRun>(correctness_tool)
+                    .unwrap_or_default()
+                    .first(),
+            )
+        });
         let locality = locality_read
             .value
             .as_ref()
@@ -189,7 +210,11 @@ impl MapArtifacts {
             .value
             .as_ref()
             .map(|value| indices::metric_index(value, &["pressure_score", "leverage_pressure"]));
-        let coverage = coverage_read.value.as_ref().map(indices::coverage_index);
+        let coverage = (coverage_read.status == "available").then(|| {
+            indices::coverage_index(
+                &crate::producers::coverage::Stored::load(evidence, fingerprint).files,
+            )
+        });
         Self {
             hotspots,
             correctness,

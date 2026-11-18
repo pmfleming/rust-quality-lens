@@ -12,7 +12,7 @@ mod architecture_rules;
 mod clones;
 mod cohesion;
 mod correctness;
-mod coverage;
+pub(crate) mod coverage;
 mod escape_hatches;
 mod function_risk;
 mod hotspots;
@@ -54,40 +54,33 @@ pub(crate) fn produce_measurement(
     context: &RunContext,
     evidence: &Transaction<'_>,
 ) -> Result<Produced> {
-    match tool {
-        MeasureTool::Hotspots => return Ok(hotspots::produce(context)),
-        MeasureTool::Reliability => return Ok(reliability::produce(config, context)),
-        MeasureTool::Clones => return clones::produce(config, context),
-        MeasureTool::EscapeHatches => return Ok(escape_hatches::produce(context)),
-        MeasureTool::TypeHealth => return Ok(type_health::produce(config, context)),
-        _ => {}
-    }
-    document(match tool {
-        MeasureTool::Hotspots
-        | MeasureTool::Reliability
-        | MeasureTool::Clones
-        | MeasureTool::EscapeHatches
-        | MeasureTool::TypeHealth => {
-            unreachable!("typed above")
-        }
-        MeasureTool::BalanceRisk => crate::balance_risk::produce(config, context),
-        MeasureTool::ArchitectureRules => architecture_rules::produce(config, context),
-        MeasureTool::TestQuality => test_quality::produce(config, context, evidence),
-        MeasureTool::ApiHealth => api_health::produce(config, context),
+    Ok(match tool {
+        MeasureTool::Hotspots => hotspots::produce(context),
+        MeasureTool::Reliability => reliability::produce(config, context),
+        MeasureTool::Clones => clones::produce(config, context)?,
+        MeasureTool::EscapeHatches => escape_hatches::produce(context),
+        MeasureTool::TypeHealth => type_health::produce(config, context),
+        MeasureTool::Coverage => coverage::produce(config, context)?,
+        MeasureTool::FunctionRisk => function_risk::produce(config, context, evidence),
+        MeasureTool::BalanceRisk => document(crate::balance_risk::produce(config, context))?,
+        MeasureTool::ArchitectureRules => document(architecture_rules::produce(config, context))?,
+        MeasureTool::TestQuality => document(test_quality::produce(config, context, evidence))?,
+        MeasureTool::ApiHealth => document(api_health::produce(config, context))?,
         MeasureTool::SemanticApi | MeasureTool::SourceExpansion => {
-            produce_semantic(tool, config, context)
+            document(produce_semantic(tool, config, context))?
         }
-        MeasureTool::Correctness | MeasureTool::CorrectnessRun => {
-            correctness::produce(config, context, matches!(tool, MeasureTool::CorrectnessRun))
-        }
-        MeasureTool::Locality => topology::locality(context),
-        MeasureTool::Leverage => topology::leverage(context),
-        MeasureTool::ModuleCohesion => cohesion::produce(config, context),
-        MeasureTool::Map => map::produce(config, context, evidence),
-        MeasureTool::Coverage => coverage::produce(config, context),
-        MeasureTool::FunctionRisk => function_risk::produce(config, context),
-        MeasureTool::Practices => practices::produce(config, context),
-        MeasureTool::All => unreachable!(),
+        MeasureTool::Correctness | MeasureTool::CorrectnessRun => correctness::produce(
+            config,
+            context,
+            evidence,
+            matches!(tool, MeasureTool::CorrectnessRun),
+        )?,
+        MeasureTool::Locality => document(topology::locality(context))?,
+        MeasureTool::Leverage => document(topology::leverage(context))?,
+        MeasureTool::ModuleCohesion => document(cohesion::produce(config, context))?,
+        MeasureTool::Map => document(map::produce(config, context, evidence))?,
+        MeasureTool::Practices => document(practices::produce(config, context))?,
+        MeasureTool::All => unreachable!("measure all expands to individual tools"),
     })
 }
 

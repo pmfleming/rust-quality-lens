@@ -1,11 +1,15 @@
 //! Every evidence table, declared once. `TABLES` is the complete schema.
 mod clones;
+mod coverage;
 mod hotspots;
+mod tests;
 mod types;
 pub(crate) use clones::{
     CloneGroup, CloneInstance, CloneSummary, EscapeCount, EscapeHatch, EscapeLocation,
 };
+pub(crate) use coverage::{CoverageLine, CoverageMetric, FunctionRisk};
 pub(crate) use hotspots::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
+pub(crate) use tests::{TestCase, TestLayer, TestRun};
 pub(crate) use types::TypeHealth;
 
 use crate::store::{Table, TableSpec};
@@ -177,6 +181,12 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<EscapeCount>(),
     TableSpec::of::<EscapeLocation>(),
     TableSpec::of::<TypeHealth>(),
+    TableSpec::of::<CoverageMetric>(),
+    TableSpec::of::<CoverageLine>(),
+    TableSpec::of::<FunctionRisk>(),
+    TableSpec::of::<TestCase>(),
+    TableSpec::of::<TestLayer>(),
+    TableSpec::of::<TestRun>(),
 ];
 
 /// Header rows describing one published artifact.

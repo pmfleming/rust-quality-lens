@@ -1,14 +1,20 @@
+//! Line, region, function and branch coverage from cargo-llvm-cov.
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::time::Duration;
 
 use crate::command_runner::{CommandRequest, CommandStatus, run as run_command};
 use crate::config::LensConfig;
+use crate::contracts::{InputState, InputStatus};
 use crate::facts::{FileFacts, RunContext};
-use crate::measurement::module_for_path;
+use crate::measurement::{Produced, Rows, module_for_path};
+use crate::schema::{CoverageLine, CoverageMetric};
+use crate::store::Transaction;
 use crate::util::{project_relative_path, round2};
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
+const METRICS: [&str; 4] = ["lines", "regions", "functions", "branches"];
+
+pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produced> {
     // cargo-llvm-cov holds Cargo's build lock while tests execute. Starting it
     // recursively from a test would deadlock waiting for that same build.
     if std::env::var_os("CARGO_LLVM_COV").is_some() {
@@ -20,10 +26,11 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
     if let Err(reason) = require_coverage_tool(config) {
         return Ok(unavailable(&reason, "missing_input"));
     }
-
     let temp = tempfile::tempdir()?;
-    let result = collect_coverage(config, context, &temp.path().join("coverage.json"));
-    Ok(result.unwrap_or_else(|reason| unavailable(&reason, "unsupported_pattern")))
+    Ok(
+        collect_coverage(config, context, &temp.path().join("coverage.json"))
+            .unwrap_or_else(|reason| unavailable(&reason, "unsupported_pattern")),
+    )
 }
 
 fn require_coverage_tool(config: &LensConfig) -> std::result::Result<(), String> {
@@ -44,15 +51,50 @@ fn collect_coverage(
     config: &LensConfig,
     context: &RunContext,
     output_path: &std::path::Path,
-) -> std::result::Result<Value, String> {
+) -> std::result::Result<Produced, String> {
     execute_coverage(config, output_path)?;
     let data = read_coverage_data(output_path)?;
-    let files = coverage_files(config, context, &data)?;
+    let mut metrics = Vec::new();
+    let mut lines = Vec::new();
+    let mut file_count = 0;
+    for file in data["files"]
+        .as_array()
+        .ok_or_else(|| "cargo llvm-cov output did not contain file coverage".to_string())?
+    {
+        if coverage_file(
+            config,
+            file,
+            &context.source_facts,
+            &mut metrics,
+            &mut lines,
+        )? {
+            file_count += 1;
+        }
+    }
+    if file_count == 0 && !context.source_facts.is_empty() {
+        return Err("cargo llvm-cov reported no Rust files inside the configured project".into());
+    }
     let totals = data
         .get("totals")
         .ok_or_else(|| "cargo llvm-cov output did not contain aggregate totals".to_string())?;
-    let summary = coverage_summary(totals, files.len())?;
-    Ok(complete_coverage(summary, files))
+    for name in METRICS {
+        metrics.push(metric(&totals[name], name, None)?);
+    }
+    let mut rows = Rows::default();
+    rows.add(metrics).add(lines);
+    Ok(Produced::rows_with_confidence(
+        rows,
+        json!({
+            "complete": true,
+            "partial": false,
+            "confidence_scope": "dynamic_coverage",
+            "required_inputs": ["cargo_llvm_cov", "successful_test_run"],
+            "observed_inputs": {"cargo_llvm_cov": true, "covered_rust_files": file_count},
+            "missing_input": [],
+            "stale_input": [],
+            "unsupported_pattern": [],
+        }),
+    ))
 }
 
 fn execute_coverage(
@@ -94,55 +136,19 @@ fn read_coverage_data(output_path: &std::path::Path) -> std::result::Result<Valu
         .ok_or_else(|| "cargo llvm-cov output did not contain a coverage data set".to_string())
 }
 
-fn coverage_files(
-    config: &LensConfig,
-    context: &RunContext,
-    data: &Value,
-) -> std::result::Result<Vec<Value>, String> {
-    let export_files = data["files"]
-        .as_array()
-        .ok_or_else(|| "cargo llvm-cov output did not contain file coverage".to_string())?;
-    let files = export_files
-        .iter()
-        .map(|file| coverage_file(config, file, &context.source_facts))
-        .collect::<std::result::Result<Vec<_>, _>>()?
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    if files.is_empty() && !context.source_facts.is_empty() {
-        Err("cargo llvm-cov reported no Rust files inside the configured project".to_string())
-    } else {
-        Ok(files)
-    }
-}
-
-fn complete_coverage(summary: Value, files: Vec<Value>) -> Value {
-    json!({
-        "summary": summary,
-        "measurement_confidence": {
-            "complete": true,
-            "partial": false,
-            "confidence_scope": "dynamic_coverage",
-            "required_inputs": ["cargo_llvm_cov", "successful_test_run"],
-            "observed_inputs": {"cargo_llvm_cov": true, "covered_rust_files": files.len()},
-            "missing_input": [],
-            "stale_input": [],
-            "unsupported_pattern": [],
-        },
-        "files": files,
-    })
-}
-
+/// Appends rows for one exported file; false when the file is outside the project.
 fn coverage_file(
     config: &LensConfig,
     file: &Value,
     facts: &[FileFacts],
-) -> std::result::Result<Option<Value>, String> {
+    metrics: &mut Vec<CoverageMetric>,
+    lines: &mut Vec<CoverageLine>,
+) -> std::result::Result<bool, String> {
     let filename = file["filename"]
         .as_str()
         .ok_or_else(|| "cargo llvm-cov emitted a file without a filename".to_string())?;
     if !filename.ends_with(".rs") {
-        return Ok(None);
+        return Ok(false);
     }
     let absolute = if std::path::Path::new(filename).is_absolute() {
         std::path::PathBuf::from(filename)
@@ -150,29 +156,33 @@ fn coverage_file(
         config.project_root.join(filename)
     };
     if !absolute.starts_with(&config.project_root) {
-        return Ok(None);
+        return Ok(false);
     }
     let path = project_relative_path(&config.project_root, filename);
     let identity = facts
         .iter()
         .find(|fact| project_relative_path(&config.project_root, &fact.path) == path);
-    let summary = &file["summary"];
-    let line_hits = line_hits(&file["segments"])?;
-    Ok(Some(json!({
-        "path": path,
-        "module_key": module_for_path(&path),
-        "module_id": identity.map(|fact| fact.module_id.as_str()),
-        "package_name": identity.map(|fact| fact.package_name.as_str()),
-        "target_name": identity.map(|fact| fact.target_name.as_str()),
-        "lines": metric(&summary["lines"], "lines")?,
-        "regions": metric(&summary["regions"], "regions")?,
-        "functions": metric(&summary["functions"], "functions")?,
-        "branches": metric(&summary["branches"], "branches")?,
-        "line_hits": line_hits,
-    })))
+    for name in METRICS {
+        let mut row = metric(&file["summary"][name], name, Some(&path))?;
+        row.module_key = Some(module_for_path(&path));
+        row.module_id = identity.map(|fact| fact.module_id.clone());
+        row.package_name = identity.map(|fact| fact.package_name.clone());
+        row.target_name = identity.map(|fact| fact.target_name.clone());
+        metrics.push(row);
+    }
+    lines.extend(
+        line_hits(&file["segments"])?
+            .into_iter()
+            .map(|(line, covered)| CoverageLine {
+                path: path.clone(),
+                line,
+                covered,
+            }),
+    );
+    Ok(true)
 }
 
-fn line_hits(segments: &Value) -> std::result::Result<Value, String> {
+fn line_hits(segments: &Value) -> std::result::Result<Vec<(u64, bool)>, String> {
     let segments = segments
         .as_array()
         .ok_or_else(|| "cargo llvm-cov omitted file coverage segments".to_string())?;
@@ -195,15 +205,14 @@ fn line_hits(segments: &Value) -> std::result::Result<Value, String> {
                 .or_insert(count > 0);
         }
     }
-    Ok(Value::Array(
-        lines
-            .into_iter()
-            .map(|(line, covered)| json!({"line": line, "covered": covered}))
-            .collect(),
-    ))
+    Ok(lines.into_iter().collect())
 }
 
-fn metric(value: &Value, name: &str) -> std::result::Result<Value, String> {
+fn metric(
+    value: &Value,
+    name: &str,
+    path: Option<&str>,
+) -> std::result::Result<CoverageMetric, String> {
     let count = value["count"]
         .as_u64()
         .ok_or_else(|| format!("cargo llvm-cov omitted the {name} count"))?;
@@ -215,33 +224,28 @@ fn metric(value: &Value, name: &str) -> std::result::Result<Value, String> {
             "cargo llvm-cov reported {covered} covered {name} out of {count}"
         ));
     }
-    let branch_data_available = name != "branches" || count > 0;
-    let percent = if !branch_data_available {
-        Value::Null
-    } else if count == 0 {
-        Value::from(100.0)
-    } else {
-        Value::from(round2(covered as f64 / count as f64 * 100.0))
-    };
-    Ok(json!({
-        "count": count,
-        "covered": covered,
-        "percent": percent,
-        "available": branch_data_available,
-    }))
+    let available = name != "branches" || count > 0;
+    Ok(CoverageMetric {
+        path: path.map(str::to_string),
+        module_key: None,
+        module_id: None,
+        package_name: None,
+        target_name: None,
+        metric: name.into(),
+        count,
+        covered,
+        percent: available.then(|| {
+            if count == 0 {
+                100.0
+            } else {
+                round2(covered as f64 / count as f64 * 100.0)
+            }
+        }),
+        available,
+    })
 }
 
-fn coverage_summary(totals: &Value, file_count: usize) -> std::result::Result<Value, String> {
-    Ok(json!({
-        "file_count": file_count,
-        "lines": metric(&totals["lines"], "lines")?,
-        "regions": metric(&totals["regions"], "regions")?,
-        "functions": metric(&totals["functions"], "functions")?,
-        "branches": metric(&totals["branches"], "branches")?,
-    }))
-}
-
-fn unavailable(reason: &str, field: &str) -> Value {
+fn unavailable(reason: &str, field: &str) -> Produced {
     let mut missing = Vec::new();
     let mut unsupported = Vec::new();
     if field == "missing_input" {
@@ -249,10 +253,9 @@ fn unavailable(reason: &str, field: &str) -> Value {
     } else {
         unsupported.push(reason.to_string());
     }
-    json!({
-        "summary": {"file_count": 0, "status": "unavailable"},
-        "files": [],
-        "measurement_confidence": {
+    Produced::rows_with_confidence(
+        Rows::default(),
+        json!({
             "complete": false,
             "partial": true,
             "confidence_scope": "dynamic_coverage",
@@ -261,24 +264,97 @@ fn unavailable(reason: &str, field: &str) -> Value {
             "missing_input": missing,
             "stale_input": [],
             "unsupported_pattern": unsupported,
+        }),
+    )
+}
+
+/// Coverage published in this run (or earlier), for dependent producers.
+pub(crate) struct Stored {
+    pub(crate) state: InputState,
+    /// Per-file `lines` metrics.
+    pub(crate) files: Vec<CoverageMetric>,
+    pub(crate) lines: Vec<CoverageLine>,
+}
+
+impl Stored {
+    pub(crate) fn load(evidence: &Transaction<'_>, fingerprint: &Value) -> Self {
+        let digest = fingerprint["digest"].as_str().unwrap_or_default();
+        let state = crate::evidence::state_in(evidence, "coverage", digest);
+        let usable = state.status == InputStatus::Available;
+        Self {
+            files: usable
+                .then(|| evidence.rows::<CoverageMetric>("coverage").ok())
+                .flatten()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|row| row.path.is_some() && row.metric == "lines")
+                .collect(),
+            lines: usable
+                .then(|| evidence.rows::<CoverageLine>("coverage").ok())
+                .flatten()
+                .unwrap_or_default(),
+            state,
         }
-    })
+    }
+
+    pub(crate) fn available(&self) -> bool {
+        self.state.status == InputStatus::Available
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{coverage_file, coverage_summary};
+    use super::{coverage_file, metric};
     use crate::config::LensConfig;
     use crate::facts::FileFacts;
     use serde_json::json;
     use std::path::Path;
 
     #[test]
-    fn parses_llvm_coverage_metrics() {
+    fn stale_or_partial_coverage_is_not_attributed() -> anyhow::Result<()> {
+        let (root, config) = crate::test_support::source_project(Some("pub fn value() {}"))?;
+        let snapshot = crate::measurement::InputSnapshot::capture(&config);
+        let mut rows = crate::measurement::Rows::default();
+        rows.add(vec![crate::schema::CoverageLine {
+            path: "src/lib.rs".into(),
+            line: 1,
+            covered: true,
+        }]);
+        let publish = |complete: bool, rows: crate::measurement::Rows| -> anyhow::Result<()> {
+            let confidence = serde_json::json!({"complete": complete, "partial": !complete});
+            crate::store::Store::open(&config.output_dir)?.transaction(|tx| {
+                crate::measurement::publish_in(
+                    tx,
+                    &config,
+                    &snapshot,
+                    &crate::measurement::Publication::rows("coverage".into(), confidence, rows),
+                )
+            })
+        };
+        publish(true, rows)?;
+        let store = crate::store::Store::open(&config.output_dir)?;
+        let read = |fingerprint: &serde_json::Value| {
+            store.scratch(|tx| Ok(super::Stored::load(tx, fingerprint)))
+        };
+        let fresh = read(&snapshot.fingerprint)?;
+        assert!(fresh.available());
+        assert_eq!(fresh.lines.len(), 1);
+        std::fs::write(root.path().join("src/lib.rs"), "pub fn changed() {}")?;
+        let stale = read(&config.input_fingerprint())?;
+        assert!(!stale.available());
+        assert!(stale.lines.is_empty());
+        publish(false, crate::measurement::Rows::default())?;
+        assert!(!read(&snapshot.fingerprint)?.available());
+        Ok(())
+    }
+
+    #[test]
+    fn parses_llvm_coverage_metrics() -> anyhow::Result<()> {
         let config = LensConfig::test_config("demo", Path::new("/project"));
         let mut fact = FileFacts::test_fact("/project/src/domain.rs", "domain");
         fact.module_id = "demo::demo::domain".to_string();
-        let Ok(file) = coverage_file(
+        let (mut metrics, mut lines) = (Vec::new(), Vec::new());
+        let included = coverage_file(
             &config,
             &json!({
                 "filename": "/project/src/domain.rs",
@@ -291,59 +367,27 @@ mod tests {
                 }
             }),
             &[fact],
-        ) else {
-            panic!("coverage row should be valid");
-        };
+            &mut metrics,
+            &mut lines,
+        )
+        .map_err(anyhow::Error::msg)?;
+        assert!(included);
+        let line_metric = &metrics[0];
+        assert_eq!(line_metric.metric, "lines");
+        assert_eq!(line_metric.module_key.as_deref(), Some("domain"));
+        assert_eq!(line_metric.percent, Some(80.0));
+        assert_eq!(line_metric.module_id.as_deref(), Some("demo::demo::domain"));
         assert_eq!(
-            file.as_ref().map(|row| &row["module_key"]),
-            Some(&json!("domain"))
+            lines
+                .iter()
+                .map(|line| (line.line, line.covered))
+                .collect::<Vec<_>>(),
+            vec![(1, true), (2, false)]
         );
-        assert_eq!(
-            file.as_ref().map(|row| &row["lines"]["percent"]),
-            Some(&json!(80.0))
-        );
-        assert_eq!(
-            file.as_ref().map(|row| &row["module_id"]),
-            Some(&json!("demo::demo::domain"))
-        );
-        assert_eq!(
-            file.as_ref().map(|row| &row["line_hits"]),
-            Some(&json!([
-                {"line": 1, "covered": true},
-                {"line": 2, "covered": false}
-            ]))
-        );
-        let Ok(summary) = coverage_summary(
-            &json!({
-                "lines": {"count": 10, "covered": 8},
-                "regions": {"count": 12, "covered": 9},
-                "functions": {"count": 2, "covered": 2},
-                "branches": {"count": 4, "covered": 2}
-            }),
-            1,
-        ) else {
-            panic!("coverage summary should be valid");
-        };
-        assert_eq!(summary["file_count"], 1);
-        let empty_branch_summary = coverage_summary(
-            &json!({
-                "lines": {"count": 10, "covered": 8},
-                "regions": {"count": 12, "covered": 9},
-                "functions": {"count": 2, "covered": 2},
-                "branches": {"count": 0, "covered": 0}
-            }),
-            1,
-        );
-        assert_eq!(
-            empty_branch_summary
-                .ok()
-                .map(|summary| summary["branches"].clone()),
-            Some(json!({
-                "available": false,
-                "count": 0,
-                "covered": 0,
-                "percent": null
-            }))
-        );
+        let branches = metric(&json!({"count": 0, "covered": 0}), "branches", None)
+            .map_err(anyhow::Error::msg)?;
+        assert!(!branches.available);
+        assert_eq!(branches.percent, None);
+        Ok(())
     }
 }

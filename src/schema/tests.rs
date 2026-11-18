@@ -1,0 +1,90 @@
+//! Test inventory and execution tables.
+use crate::store::Table;
+use serde::{Deserialize, Serialize};
+
+/// One discovered test with its attribution and last observed status.
+/// Module lists are comma-separated.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TestCase {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) qualified_name: String,
+    pub(crate) path: String,
+    pub(crate) line: usize,
+    pub(crate) layer: String,
+    pub(crate) module: String,
+    pub(crate) tested_modules: String,
+    pub(crate) tested_module_ids: String,
+    pub(crate) coverage_observed_modules: String,
+    pub(crate) coverage_observed_module_ids: String,
+    pub(crate) defining_package: String,
+    pub(crate) defining_target: String,
+    pub(crate) identity_backend: String,
+    pub(crate) description: String,
+    pub(crate) kind: String,
+    /// `passed`, `failed`, `skipped`, `ignored` or `unknown` (not run).
+    pub(crate) last_status: String,
+    pub(crate) last_duration: Option<f64>,
+    pub(crate) command: String,
+}
+
+impl Table for TestCase {
+    const NAME: &'static str = "test_case";
+}
+
+impl TestCase {
+    pub(crate) fn module_list(&self, field: &str) -> Vec<&str> {
+        let value = match field {
+            "tested_modules" => &self.tested_modules,
+            "tested_module_ids" => &self.tested_module_ids,
+            _ => return Vec::new(),
+        };
+        value
+            .split(',')
+            .filter(|module| !module.is_empty())
+            .collect()
+    }
+}
+
+/// Test counts per architectural layer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TestLayer {
+    pub(crate) name: String,
+    pub(crate) total: u64,
+    pub(crate) passed: u64,
+    pub(crate) failed: u64,
+    pub(crate) skipped: u64,
+    pub(crate) unknown: u64,
+    pub(crate) failed_ratio: f64,
+}
+
+impl Table for TestLayer {
+    const NAME: &'static str = "test_layer";
+}
+
+/// Inventory totals and the test run outcome (null `run_status` when tests
+/// were not executed).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TestRun {
+    pub(crate) test_count: usize,
+    pub(crate) integration_count: usize,
+    pub(crate) inline_count: usize,
+    pub(crate) benchmark_count: usize,
+    pub(crate) example_count: usize,
+    pub(crate) binary_count: usize,
+    pub(crate) layer_count: usize,
+    pub(crate) failed: usize,
+    pub(crate) unknown: usize,
+    pub(crate) run_failed: bool,
+    pub(crate) compile_failed: bool,
+    pub(crate) run_status: Option<String>,
+    pub(crate) run_duration: Option<f64>,
+    pub(crate) stdout_tail: Option<String>,
+    pub(crate) stderr_tail: Option<String>,
+    pub(crate) coverage_module_count: usize,
+    pub(crate) layer_ruleset: String,
+}
+
+impl Table for TestRun {
+    const NAME: &'static str = "test_run";
+}

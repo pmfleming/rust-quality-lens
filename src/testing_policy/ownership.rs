@@ -4,37 +4,42 @@ use super::{
     BehaviorReview, Observation, finding,
     model::{Behavior, TestSelector},
 };
-use crate::{config::LensConfig, contracts::read_current};
+use crate::contracts::InputStatus;
+use crate::schema::{TestCase, TestRun};
+use crate::store::Transaction;
 
 pub(super) struct Execution {
     pub(super) status: String,
-    tests: Vec<Value>,
+    tests: Vec<TestCase>,
 }
 
 impl Execution {
-    pub(super) fn load(config: &LensConfig, fingerprint: &Value) -> Self {
-        let artifact = read_current(
-            &config.output_dir.join("correctness_review.json"),
-            "correctness_review.json",
-            fingerprint,
-        );
-        match artifact {
-            Ok(artifact) if artifact.current && artifact.complete => {
-                let data = &artifact.document["data"];
-                Self {
-                    status: data["summary"]["last_run"]["status"]
-                        .as_str()
-                        .unwrap_or("not_run")
-                        .into(),
-                    tests: data["tests"].as_array().cloned().unwrap_or_default(),
-                }
-            }
-            Ok(artifact) => Self {
-                status: if artifact.current { "partial" } else { "stale" }.into(),
+    /// Executed test statuses from the run's `correctness-run` evidence.
+    pub(super) fn load(evidence: &Transaction<'_>, fingerprint: &Value) -> Self {
+        let digest = fingerprint["digest"].as_str().unwrap_or_default();
+        let state = crate::evidence::state_in(evidence, "correctness-run", digest);
+        match state.status {
+            InputStatus::Available => Self {
+                status: evidence
+                    .rows::<TestRun>("correctness-run")
+                    .ok()
+                    .and_then(|mut rows| rows.pop())
+                    .and_then(|run| run.run_status)
+                    .unwrap_or_else(|| "not_run".into()),
+                tests: evidence
+                    .rows::<TestCase>("correctness-run")
+                    .unwrap_or_default(),
+            },
+            InputStatus::Stale => Self {
+                status: "stale".into(),
                 tests: vec![],
             },
-            Err(_) => Self {
+            InputStatus::Missing => Self {
                 status: "unavailable".into(),
+                tests: vec![],
+            },
+            _ => Self {
+                status: "partial".into(),
                 tests: vec![],
             },
         }
@@ -46,7 +51,7 @@ impl Execution {
         let names = self
             .tests
             .iter()
-            .filter(|test| test["qualified_name"] == selector.name)
+            .filter(|test| test.qualified_name == selector.name)
             .count();
         if names != 1 {
             return "unknown".into();
@@ -54,14 +59,12 @@ impl Execution {
         self.tests
             .iter()
             .find(|test| {
-                test["defining_package"] == selector.package
-                    && test["defining_target"] == selector.target
-                    && test["path"] == selector.path
-                    && test["qualified_name"] == selector.name
+                test.defining_package == selector.package
+                    && test.defining_target == selector.target
+                    && test.path == selector.path
+                    && test.qualified_name == selector.name
             })
-            .and_then(|test| test["last_status"].as_str())
-            .unwrap_or("unknown")
-            .into()
+            .map_or_else(|| "unknown".into(), |test| test.last_status.clone())
     }
 }
 
@@ -94,7 +97,7 @@ pub(super) fn review_behavior(
         findings.push(finding(path, &behavior, "rust.testing.owner-review", match status {
             "unresolved" => "Resolve a primary owner at the highest practical level; missing discovery is not proof that no protection exists.",
             "observed_failure" => "Repair the retained owner; do not add duplicate tests by default.",
-            _ if execution.status == "partial" => "Inspect correctness_review.json measurement limitations before rerunning tests; a passing suite can still have incomplete inventory or attribution. This is not an observed owner failure.",
+            _ if execution.status == "partial" => "Inspect the correctness-run evidence gaps before rerunning tests; a passing suite can still have incomplete inventory or attribution. This is not an observed owner failure.",
             _ => "Run the retained owner in its required scope; execution is unknown, skipped, stale or incomplete.",
         }));
     }

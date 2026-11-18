@@ -85,10 +85,10 @@ pub(crate) fn review(
         review.manifest = Some(settings.manifest.clone());
         match load(config, settings) {
             Ok(manifest) => {
-                let execution = ownership::Execution::load(config, fingerprint);
+                let execution = ownership::Execution::load(evidence, fingerprint);
                 review.execution_evidence = execution.status.clone();
                 review.execution_context = json!({
-                    "artifact": "correctness_review.json",
+                    "artifact": "correctness-run",
                     "configured_command": std::iter::once("cargo".to_string())
                         .chain(config.verification.cargo_test_arguments()).collect::<Vec<_>>(),
                     "verification_scope": config.verification,

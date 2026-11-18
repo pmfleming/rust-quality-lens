@@ -75,13 +75,6 @@ fn publications(
     match produced {
         Produced::Document(payload) => {
             let mut publications = Vec::new();
-            if matches!(tool, MeasureTool::Correctness | MeasureTool::CorrectnessRun) {
-                publications.push(Publication::new(
-                    "test-catalog".into(),
-                    "test_catalog.json",
-                    payload["tests"].clone(),
-                ));
-            }
             let document = artifact_document(tool, config, context, payload)?;
             publications.push(Publication::new(tool.name(), tool.output_file(), document));
             Ok(publications)

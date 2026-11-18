@@ -44,7 +44,7 @@ pub(crate) fn evaluate(
 ) -> Result<Value> {
     let evidence = Evidence::load(config)?;
     let inputs = inputs::Inputs::load(config, &evidence);
-    let mut input_failures = inputs.failures(config, fail_on);
+    let mut input_failures = inputs.failures(config, fail_on, &evidence);
     let stale_artifacts = inputs
         .status
         .iter()
@@ -53,7 +53,7 @@ pub(crate) fn evaluate(
         .collect::<Vec<_>>();
     let documents = &inputs.documents;
     let partial_artifacts = partial_artifacts(&inputs);
-    let test_failures = test_failures(documents);
+    let test_failures = test_failures(&evidence);
     let classify_tool = |tool| -> Result<FindingClassification> {
         Ok(classify_findings(config, evidence.findings(tool)?))
     };
@@ -329,18 +329,19 @@ fn partial_artifacts(inputs: &inputs::Inputs) -> Vec<String> {
         .collect()
 }
 
-fn test_failures(documents: &std::collections::BTreeMap<String, Value>) -> Vec<Value> {
-    let Some(document) = documents.get("correctness_review.json") else {
-        return vec![json!({"reason": "correctness_review.json is missing"})];
+fn test_failures(evidence: &Evidence) -> Vec<Value> {
+    let Some(run) = evidence
+        .rows::<crate::schema::TestRun>("correctness-run")
+        .ok()
+        .and_then(|mut rows| rows.pop())
+    else {
+        return vec![json!({"reason": "correctness-run has not been measured"})];
     };
-    let data = artifact_payload(document);
-    let failed = data["summary"]["failed"].as_u64().unwrap_or(0);
-    let run_failed = data["summary"]["run_failed"].as_bool().unwrap_or(false);
-    if failed > 0 || run_failed || data["summary"]["compile_failed"] == true {
+    if run.failed > 0 || run.run_failed || run.compile_failed {
         vec![json!({
-            "failed_tests": failed,
-            "run_failed": run_failed,
-            "compile_failed": data["summary"]["compile_failed"].as_bool().unwrap_or(false),
+            "failed_tests": run.failed,
+            "run_failed": run.run_failed,
+            "compile_failed": run.compile_failed,
         })]
     } else {
         Vec::new()

@@ -1,6 +1,8 @@
 //! Primary public-workflow owner: real CLI, manifest, Cargo execution and artifacts.
 #[path = "testing_policy/campaign.rs"]
 mod campaign;
+#[path = "support/evidence.rs"]
+mod evidence;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};
@@ -155,11 +157,11 @@ fn partial_inventory_guides_review(root: &Path) -> Result<()> {
     )?;
     run(root, &["measure", "correctness-run"])?;
     run(root, &["measure", "test-quality"])?;
-    let correctness = document(root, "correctness_review.json")?;
-    assert_eq!(
-        correctness["data"]["summary"]["last_run"]["status"],
-        "passed"
-    );
+    let run = evidence::query(
+        &root.join("rqlens.toml"),
+        "SELECT run_status FROM test_run WHERE tool = 'correctness-run'",
+    )?;
+    assert_eq!(run[0]["run_status"], "passed");
     let review = document(root, "test_quality.json")?;
     assert_eq!(
         review["data"]["testing_policy"]["execution_evidence"],
@@ -177,7 +179,7 @@ fn partial_inventory_guides_review(root: &Path) -> Result<()> {
             .any(|finding| finding["rule_id"] == "rust.testing.owner-review"
                 && finding["message"]
                     .as_str()
-                    .is_some_and(|message| message.contains("correctness_review.json")))
+                    .is_some_and(|message| message.contains("correctness-run")))
     );
     fs::write(source, original)?;
     Ok(())
