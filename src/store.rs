@@ -22,6 +22,8 @@ pub(crate) use columns::{ColumnSpec, Kind};
 pub(crate) const FILE_NAME: &str = "lens.db";
 const APPLICATION_ID: i64 = 0x5251_4c4e; // "RQLN"
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a writer waits for another process's measurement to commit.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(3600);
 
 /// A row struct stored as one STRICT table.
 pub(crate) trait Table: Serialize + DeserializeOwned + 'static {
@@ -99,6 +101,9 @@ impl Store {
         std::fs::create_dir_all(output_dir)
             .with_context(|| format!("creating {}", output_dir.display()))?;
         let path = output_dir.join(FILE_NAME);
+        // Serialise checking, recreating and initialising the file across
+        // processes, so one process never deletes a database another is creating.
+        let _guard = crate::util::lock_file(&path)?;
         if path.exists() && !Self::is_current(&path) {
             remove_database(&path)?;
         }
@@ -139,7 +144,7 @@ impl Store {
                     .build()
                     .await?;
                 let connection = database.connect()?;
-                connection.busy_timeout(OPEN_TIMEOUT)?;
+                connection.busy_timeout(WRITE_TIMEOUT)?;
                 anyhow::Ok((database, connection))
             });
             match attempt {

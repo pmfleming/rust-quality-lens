@@ -487,13 +487,7 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
     let output = run(&["artifact-schema"])?;
     let payload: Value = serde_json::from_slice(&output.stdout)?;
     let properties = payload["properties"].as_object().context("fixture value")?;
-    for file in [
-        "api_health.json",
-        "locality_metrics.json",
-        "leverage_metrics.json",
-        "map.json",
-        "rust_practices.json",
-    ] {
+    for file in ["api_health.json", "map.json", "rust_practices.json"] {
         assert!(properties.contains_key(file), "missing schema for {file}");
     }
 
@@ -622,12 +616,11 @@ fn measurement_bundle_preserves_contracts_scores_and_attribution() -> anyhow::Re
     generated_artifacts_match_envelope_conformance_snapshot(&analysis)?;
     normalized_measurements_match_golden_snapshot(&analysis)?;
     map_captures_direct_module_path_dependency(&analysis)?;
-    let leverage = read_document(analysis.join("leverage_metrics.json"))?;
-    let rows = json_array(&leverage["records"])?;
-    let unconsumed = rows
-        .iter()
-        .find(|row| row["module_key"] == "lib")
-        .context("fixture root has no incoming dependencies")?;
+    let unconsumed = query_one(
+        &analysis,
+        "SELECT public_surface, leverage_score FROM leverage WHERE module_key = 'lib'",
+    )
+    .context("fixture root has no incoming dependencies")?;
     assert!(
         unconsumed["public_surface"]
             .as_u64()
@@ -875,14 +868,14 @@ fn entrypoints_are_visible_and_discounted_in_outputs() -> anyhow::Result<()> {
 }
 
 fn validate_entrypoint_topology(analysis: &Path) -> anyhow::Result<()> {
-    let locality = read_json(analysis.join("locality_metrics.json"))?;
-    let main_locality = json_array(&locality)?
-        .iter()
-        .find(|row| row["module_key"] == "main")
-        .context("main entrypoint should have locality row")?;
+    let main_locality = query_one(
+        analysis,
+        "SELECT target_kind, entrypoint_kind, is_entrypoint FROM locality WHERE module_key = 'main'",
+    )
+    .context("main entrypoint should have locality row")?;
     assert_eq!(main_locality["target_kind"], "bin");
     assert_eq!(main_locality["entrypoint_kind"], "bin");
-    assert_eq!(main_locality["is_entrypoint"], true);
+    assert_eq!(main_locality["is_entrypoint"], 1);
 
     let map = read_json(analysis.join("map.json"))?;
     let main = node_data(&map, "main")?;

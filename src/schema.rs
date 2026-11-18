@@ -3,6 +3,7 @@ mod clones;
 mod coverage;
 mod hotspots;
 mod tests;
+mod topology;
 mod types;
 pub(crate) use clones::{
     CloneGroup, CloneInstance, CloneSummary, EscapeCount, EscapeHatch, EscapeLocation,
@@ -10,6 +11,7 @@ pub(crate) use clones::{
 pub(crate) use coverage::{CoverageLine, CoverageMetric, FunctionRisk};
 pub(crate) use hotspots::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
 pub(crate) use tests::{TestCase, TestLayer, TestRun};
+pub(crate) use topology::{Leverage, Locality};
 pub(crate) use types::TypeHealth;
 
 use crate::store::{Table, TableSpec};
@@ -187,6 +189,8 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<TestCase>(),
     TableSpec::of::<TestLayer>(),
     TableSpec::of::<TestRun>(),
+    TableSpec::of::<Locality>(),
+    TableSpec::of::<Leverage>(),
 ];
 
 /// Header rows describing one published artifact.

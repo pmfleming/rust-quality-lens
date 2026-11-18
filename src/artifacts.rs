@@ -1,11 +1,10 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 
 use crate::config::LensConfig;
 use crate::facts::{FileFacts, ModuleGraph, ModuleInfo};
-use crate::measurement::{module_for_path, source_confidence_from_inventory};
+use crate::measurement::source_confidence_from_inventory;
 use crate::risk_model::{
     ArchitectureRiskInputs, ArchitectureRiskScores, ChangeFacts, CorrectnessFacts,
     architecture_risk_scores,
@@ -26,7 +25,6 @@ pub(super) struct ArtifactRead {
     required: bool,
     status: &'static str,
     reason: Option<String>,
-    value: Option<Value>,
 }
 
 pub(crate) struct MapEvidence {
@@ -44,7 +42,7 @@ impl MapEvidence {
         output_dir: &std::path::Path,
         evidence: &crate::store::Transaction<'_>,
     ) -> Self {
-        let mut artifacts = MapArtifacts::load(config, fingerprint, evidence);
+        let mut artifacts = MapArtifacts::load(fingerprint, evidence);
         for read in &mut artifacts.reads {
             read.path = output_dir.join(read.name);
         }
@@ -158,11 +156,7 @@ pub(crate) struct MapArtifacts {
 }
 
 impl MapArtifacts {
-    pub(crate) fn load(
-        config: &LensConfig,
-        fingerprint: &Value,
-        evidence: &crate::store::Transaction<'_>,
-    ) -> Self {
+    pub(crate) fn load(fingerprint: &Value, evidence: &crate::store::Transaction<'_>) -> Self {
         let digest = fingerprint["digest"].as_str().unwrap_or_default();
         let hotspot_read = stored_read(evidence, "hotspots", "hotspots.json", true, digest);
         // Executed correctness evidence wins over a static inventory.
@@ -180,8 +174,10 @@ impl MapArtifacts {
             true,
             digest,
         );
-        let locality_read = read_artifact(config, "locality_metrics.json", true, fingerprint);
-        let leverage_read = read_artifact(config, "leverage_metrics.json", true, fingerprint);
+        let locality_read =
+            stored_read(evidence, "locality", "locality_metrics.json", true, digest);
+        let leverage_read =
+            stored_read(evidence, "leverage", "leverage_metrics.json", true, digest);
         let coverage_read = stored_read(evidence, "coverage", "coverage.json", false, digest);
         let hotspots = (hotspot_read.status != "missing")
             .then(|| {
@@ -202,14 +198,24 @@ impl MapArtifacts {
                     .first(),
             )
         });
-        let locality = locality_read
-            .value
-            .as_ref()
-            .map(|value| indices::metric_index(value, &["locality_risk"]));
-        let leverage = leverage_read
-            .value
-            .as_ref()
-            .map(|value| indices::metric_index(value, &["pressure_score", "leverage_pressure"]));
+        let locality = (locality_read.status != "missing").then(|| {
+            indices::module_index(
+                evidence
+                    .rows::<crate::schema::Locality>("locality")
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|row| (row.module_id, row.module_key, row.locality_risk)),
+            )
+        });
+        let leverage = (leverage_read.status != "missing").then(|| {
+            indices::module_index(
+                evidence
+                    .rows::<crate::schema::Leverage>("leverage")
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|row| (row.module_id, row.module_key, row.pressure_score)),
+            )
+        });
         let coverage = (coverage_read.status == "available").then(|| {
             indices::coverage_index(
                 &crate::producers::coverage::Stored::load(evidence, fingerprint).files,
@@ -252,78 +258,6 @@ impl ArtifactRead {
     }
 }
 
-fn read_artifact(
-    config: &LensConfig,
-    file_name: &'static str,
-    required: bool,
-    fingerprint: &Value,
-) -> ArtifactRead {
-    let path = config.output_dir.join(file_name);
-    if !path.exists() {
-        return artifact_read(
-            file_name,
-            path,
-            required,
-            "missing",
-            "artifact has not been produced",
-        );
-    }
-    match fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    {
-        Some(value) => {
-            if let Err(error) = crate::contracts::validate_artifact(file_name, &value) {
-                return artifact_read(
-                    file_name,
-                    path,
-                    required,
-                    "incompatible",
-                    &error.to_string(),
-                );
-            }
-            match crate::fingerprint::freshness(&value, fingerprint) {
-                crate::fingerprint::Freshness::Stale => {
-                    return artifact_read(
-                        file_name,
-                        path,
-                        required,
-                        "stale",
-                        "artifact inputs do not match current quality inputs",
-                    );
-                }
-                crate::fingerprint::Freshness::Incomplete => {
-                    return artifact_read(
-                        file_name,
-                        path,
-                        required,
-                        "partial",
-                        "input fingerprint is incomplete",
-                    );
-                }
-                crate::fingerprint::Freshness::Current => {}
-            }
-            let partial = value["measurement_confidence"]["partial"] == true;
-            ArtifactRead {
-                name: file_name,
-                path,
-                required,
-                status: if partial { "partial" } else { "available" },
-                reason: partial
-                    .then(|| "artifact reports partial measurement confidence".to_string()),
-                value: Some(value),
-            }
-        }
-        None => artifact_read(
-            file_name,
-            path,
-            required,
-            "unreadable",
-            "artifact is not valid JSON",
-        ),
-    }
-}
-
 pub(super) fn artifact_payload(value: &Value) -> &Value {
     value
         .get("records")
@@ -352,24 +286,6 @@ fn stored_read(
             _ => "partial",
         },
         reason: state.reason,
-        value: None,
-    }
-}
-
-fn artifact_read(
-    name: &'static str,
-    path: PathBuf,
-    required: bool,
-    status: &'static str,
-    reason: &str,
-) -> ArtifactRead {
-    ArtifactRead {
-        name,
-        path,
-        required,
-        status,
-        reason: Some(reason.to_string()),
-        value: None,
     }
 }
 
@@ -449,22 +365,4 @@ fn push_git_missing(
         return false;
     }
     push_artifact_inputs(object, "missing_input", ["git_history"].into_iter())
-}
-
-pub(super) fn module_from_record(row: &Value) -> Option<String> {
-    row["module_id"]
-        .as_str()
-        .or_else(|| row["module_key"].as_str())
-        .or_else(|| row["module"].as_str())
-        .map(str::to_string)
-        .or_else(|| {
-            row["path"]
-                .as_str()
-                .or_else(|| row["name"].as_str())
-                .map(module_for_path)
-        })
-}
-
-pub(super) fn first_f64(row: &Value, keys: &[&str]) -> Option<f64> {
-    keys.iter().find_map(|key| row[*key].as_f64())
 }

@@ -1,7 +1,5 @@
-use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::artifacts::{artifact_payload, first_f64, module_from_record};
 use crate::risk_model::CorrectnessFacts;
 
 pub(super) fn hotspot_index(rows: &[crate::schema::ModuleHotspot]) -> BTreeMap<String, f64> {
@@ -16,16 +14,11 @@ pub(super) fn hotspot_index(rows: &[crate::schema::ModuleHotspot]) -> BTreeMap<S
         .collect()
 }
 
-pub(super) fn metric_index(value: &Value, score_keys: &[&str]) -> BTreeMap<String, f64> {
-    artifact_payload(value)
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let module = module_from_record(row)?;
-            let score = first_f64(row, score_keys)?;
-            Some((module, score))
-        })
+/// Module score lookup by module id and by module key.
+pub(super) fn module_index(
+    rows: impl Iterator<Item = (String, String, f64)>,
+) -> BTreeMap<String, f64> {
+    rows.flat_map(|(id, key, score)| [(id, score), (key, score)])
         .collect()
 }
 

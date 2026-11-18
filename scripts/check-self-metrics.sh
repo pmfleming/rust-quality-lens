@@ -2,7 +2,6 @@
 set -euo pipefail
 
 baseline=quality-baseline.json
-analysis=target/analysis
 
 metric() { jq -r ".$1" "$baseline"; }
 rqlens=${RQLENS:-cargo run --quiet --locked --bin rqlens --}
@@ -12,13 +11,6 @@ require_at_most() {
   local value=$1 maximum=$2 message=$3
   if ! jq -en --argjson v "$value" --argjson m "$maximum" '$v <= $m' >/dev/null; then
     echo "self-metric regression: $message ($value > $maximum)" >&2
-    exit 1
-  fi
-}
-require() {
-  local file=$1 expression=$2 message=$3
-  if ! jq -e "$expression" "$file" >/dev/null; then
-    echo "self-metric regression: $message" >&2
     exit 1
   fi
 }
@@ -40,11 +32,10 @@ require_at_most "$(sql "SELECT count(*) AS v FROM escape_hatch")" 0 "escape hatc
 require_at_most "$(sql "SELECT count(*) AS v FROM clone_group WHERE engine = 'ast'")" "$max_ast_clones" "AST clone groups"
 require_at_most "$(sql "SELECT count(*) AS v FROM clone_group WHERE engine = 'token'")" "$max_clones" "token clone groups"
 require_at_most "$(sql "SELECT duplication_percent AS v FROM clone_summary")" "$max_duplication" "duplicated-line percentage"
-require "$analysis/locality_metrics.json" \
-  "[.records[] | select(.module_key == \"producers::map\") | .locality_score][0] >= $min_locality" \
-  "map locality fell below $min_locality"
-require "$analysis/leverage_metrics.json" \
-  '(.records | length) > 0 and all(.records[]; .leverage_model == "observed-reuse-v2" and .leverage_score == ([100, (.reach * 10)] | min))' \
-  'observed reuse must reflect recorded consumers, not a positive isolation baseline'
+map_locality=$(sql "SELECT locality_score AS v FROM locality WHERE module_key = 'producers::map'")
+require_at_most "$min_locality" "$map_locality" "map locality (minimum)"
+require_at_most 1 "$(sql "SELECT count(*) AS v FROM leverage")" "leverage rows (at least one)"
+# Observed reuse must reflect recorded consumers, not a positive isolation baseline.
+require_at_most "$(sql "SELECT count(*) AS v FROM leverage WHERE leverage_model != 'observed-reuse-v2' OR leverage_score != min(100.0, reach * 10.0)")" 0 "leverage rows outside observed reuse"
 
 echo "Self metrics passed."

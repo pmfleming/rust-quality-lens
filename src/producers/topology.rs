@@ -1,111 +1,162 @@
+//! Module locality and observed-reuse leverage from the dependency graph.
 use crate::facts::{ModuleGraph, ModuleInfo, RunContext};
-use crate::measurement::{MODEL_ID, MODEL_VERSION};
-use crate::util::round2;
-use anyhow::Result;
-use serde_json::{Value, json};
+use crate::measurement::{Produced, Rows};
+use crate::schema::{Leverage, Locality, ScoreComponent};
+use crate::util::{normalize_slashes, round2};
 
-pub(super) fn locality(context: &RunContext) -> Result<Value> {
+pub(super) fn locality(context: &RunContext) -> Produced {
     let graph = context.module_graph();
-    Ok(Value::Array(
-        graph
-            .modules
-            .values()
-            .map(|module| locality_record(graph, module))
-            .collect(),
-    ))
-}
-
-fn locality_record(graph: &ModuleGraph, module: &ModuleInfo) -> Value {
-    let (outbound, inbound) = graph.dependency_counts(&module.key);
-    let outbound_free = if module.is_entrypoint { 8 } else { 5 };
-    let outbound_excess = outbound.saturating_sub(outbound_free);
-    let inbound_excess = inbound.saturating_sub(12);
-    let risk = ((outbound_excess * 3) as f64 + inbound_excess as f64 * 0.75).min(100.0);
-    let signals = if risk > 0.0 {
-        vec!["dependency spread"]
-    } else if module.is_entrypoint {
-        vec!["entrypoint orchestration"]
-    } else {
-        vec!["stable"]
-    };
-    module_record(
-        graph,
-        module,
-        json!({
-            "outbound_dependencies": outbound,
-            "inbound_dependencies": inbound,
-            "locality_risk": round2(risk),
-            "locality_score": round2(100.0 - risk),
-            "signals": signals,
-            "score_components": [
-                {"signal": "outbound_over_allowance", "raw": outbound_excess, "contribution": (outbound_excess * 3) as f64},
-                {"signal": "inbound_over_12", "raw": inbound_excess, "contribution": round2(inbound_excess as f64 * 0.75)},
-            ],
-            "risk_calibration": "locality",
-        }),
-    )
-}
-
-pub(super) fn leverage(context: &RunContext) -> Result<Value> {
-    let graph = context.module_graph();
-    Ok(Value::Array(
-        graph
-            .modules
-            .values()
-            .map(|module| leverage_record(graph, module))
-            .collect(),
-    ))
-}
-
-fn leverage_record(graph: &ModuleGraph, module: &ModuleInfo) -> Value {
-    let (outbound, inbound) = graph.dependency_counts(&module.key);
-    let outbound_weight = if module.is_entrypoint { 1.5 } else { 3.0 };
-    let outbound_pressure = outbound as f64 * outbound_weight;
-    let score = (68.0 + inbound as f64 * 2.5 - outbound_pressure).clamp(0.0, 100.0);
-    module_record(
-        graph,
-        module,
-        json!({
-            "reach": inbound,
-            "outbound_dependencies": outbound,
-            "leverage_score": (inbound as f64 * 10.0).min(100.0),
-            "leverage_model": "observed-reuse-v2",
-            "calibration": "uncalibrated-advisory",
-            "public_surface": module.public_api_count,
-            "implementation_lines": module.source_nonblank_line_count,
-            "pressure_score": round2(100.0 - score),
-            "signals": if inbound == 0 { vec!["no observed consumers"] } else { vec!["observed reuse"] },
-            "score_components_scope": "legacy pressure complement; not observed reuse",
-            "score_components": [
-                {"signal": "base", "raw": 68.0, "contribution": 68.0},
-                {"signal": "inbound_reach", "raw": inbound, "contribution": round2(inbound as f64 * 2.5)},
-                {"signal": "outbound_pressure", "raw": outbound, "contribution": round2(-outbound_pressure)},
-            ],
-            "risk_calibration": "leverage",
-        }),
-    )
-}
-
-fn module_record(graph: &ModuleGraph, module: &ModuleInfo, metrics: Value) -> Value {
-    let mut record = json!({
-        "module_key": module.module_key,
-        "module_id": module.id,
-        "package_name": module.package_name,
-        "target_name": module.target_name,
-        "identity_backend": module.identity_backend,
-        "path": module.path,
-        "target_kind": module.target_kind,
-        "entrypoint_kind": module.entrypoint_kind,
-        "is_entrypoint": module.is_entrypoint,
-        "layer": module.layer(),
-        "dependency_identity_backends": dependency_identity_backends(graph, &module.key),
-        "risk_model_id": MODEL_ID,
-        "risk_model_version": MODEL_VERSION,
-    });
-    if let (Some(record), Value::Object(metrics)) = (record.as_object_mut(), metrics) {
-        record.extend(metrics);
+    let mut rows = Vec::new();
+    let mut components = Vec::new();
+    for module in graph.modules.values() {
+        let (outbound, inbound) = graph.dependency_counts(&module.key);
+        let outbound_free = if module.is_entrypoint { 8 } else { 5 };
+        let outbound_excess = outbound.saturating_sub(outbound_free);
+        let inbound_excess = inbound.saturating_sub(12);
+        let risk = ((outbound_excess * 3) as f64 + inbound_excess as f64 * 0.75).min(100.0);
+        let signals = if risk > 0.0 {
+            "dependency spread"
+        } else if module.is_entrypoint {
+            "entrypoint orchestration"
+        } else {
+            "stable"
+        };
+        let identity = Identity::of(graph, module);
+        components.push(identity.component(
+            "locality",
+            "outbound_over_allowance",
+            outbound_excess as f64,
+            (outbound_excess * 3) as f64,
+        ));
+        components.push(identity.component(
+            "locality",
+            "inbound_over_12",
+            inbound_excess as f64,
+            round2(inbound_excess as f64 * 0.75),
+        ));
+        rows.push(Locality {
+            module_key: identity.module_key,
+            module_id: identity.module_id,
+            package_name: identity.package_name,
+            target_name: identity.target_name,
+            identity_backend: identity.identity_backend,
+            path: identity.path,
+            target_kind: identity.target_kind,
+            entrypoint_kind: identity.entrypoint_kind,
+            is_entrypoint: identity.is_entrypoint,
+            layer: identity.layer,
+            dependency_identity_backends: identity.dependency_identity_backends,
+            outbound_dependencies: outbound,
+            inbound_dependencies: inbound,
+            locality_risk: round2(risk),
+            locality_score: round2(100.0 - risk),
+            signals: signals.into(),
+        });
     }
-    record
+    let mut output = Rows::default();
+    output.add(rows).add(components);
+    Produced::rows(output)
+}
+
+pub(super) fn leverage(context: &RunContext) -> Produced {
+    let graph = context.module_graph();
+    let mut rows = Vec::new();
+    let mut components = Vec::new();
+    for module in graph.modules.values() {
+        let (outbound, inbound) = graph.dependency_counts(&module.key);
+        let outbound_weight = if module.is_entrypoint { 1.5 } else { 3.0 };
+        let outbound_pressure = outbound as f64 * outbound_weight;
+        let score = (68.0 + inbound as f64 * 2.5 - outbound_pressure).clamp(0.0, 100.0);
+        let identity = Identity::of(graph, module);
+        // Components explain the legacy pressure complement, not observed reuse.
+        components.push(identity.component("leverage", "base", 68.0, 68.0));
+        components.push(identity.component(
+            "leverage",
+            "inbound_reach",
+            inbound as f64,
+            round2(inbound as f64 * 2.5),
+        ));
+        components.push(identity.component(
+            "leverage",
+            "outbound_pressure",
+            outbound as f64,
+            round2(-outbound_pressure),
+        ));
+        rows.push(Leverage {
+            module_key: identity.module_key,
+            module_id: identity.module_id,
+            package_name: identity.package_name,
+            target_name: identity.target_name,
+            identity_backend: identity.identity_backend,
+            path: identity.path,
+            target_kind: identity.target_kind,
+            entrypoint_kind: identity.entrypoint_kind,
+            is_entrypoint: identity.is_entrypoint,
+            layer: identity.layer,
+            dependency_identity_backends: identity.dependency_identity_backends,
+            reach: inbound,
+            outbound_dependencies: outbound,
+            leverage_score: (inbound as f64 * 10.0).min(100.0),
+            leverage_model: "observed-reuse-v2".into(),
+            public_surface: module.public_api_count,
+            implementation_lines: module.source_nonblank_line_count,
+            pressure_score: round2(100.0 - score),
+            signals: if inbound == 0 {
+                "no observed consumers"
+            } else {
+                "observed reuse"
+            }
+            .into(),
+        });
+    }
+    let mut output = Rows::default();
+    output.add(rows).add(components);
+    Produced::rows(output)
+}
+
+/// Module identity shared by locality and leverage rows.
+struct Identity {
+    module_key: String,
+    module_id: String,
+    package_name: String,
+    target_name: String,
+    identity_backend: String,
+    path: String,
+    target_kind: String,
+    entrypoint_kind: Option<String>,
+    is_entrypoint: bool,
+    layer: String,
+    dependency_identity_backends: String,
+}
+
+impl Identity {
+    fn of(graph: &ModuleGraph, module: &ModuleInfo) -> Self {
+        Self {
+            module_key: module.module_key.clone(),
+            module_id: module.id.clone(),
+            package_name: module.package_name.clone(),
+            target_name: module.target_name.clone(),
+            identity_backend: module.identity_backend.clone(),
+            path: normalize_slashes(&module.path),
+            target_kind: module.target_kind.clone(),
+            entrypoint_kind: module.entrypoint_kind.clone(),
+            is_entrypoint: module.is_entrypoint,
+            layer: module.layer().into(),
+            dependency_identity_backends: dependency_identity_backends(graph, &module.key)
+                .join(","),
+        }
+    }
+
+    fn component(&self, kind: &str, signal: &str, raw: f64, contribution: f64) -> ScoreComponent {
+        ScoreComponent {
+            kind: kind.into(),
+            path: self.path.clone(),
+            subject: self.module_id.clone(),
+            signal: signal.into(),
+            raw,
+            contribution,
+        }
+    }
 }
 
 fn dependency_identity_backends<'a>(graph: &'a ModuleGraph, source: &str) -> Vec<&'a str> {
