@@ -9,7 +9,7 @@ use crate::schema::Finding;
 
 pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produced> {
     let graph = context.module_graph();
-    let evaluation = config.architecture.evaluate(graph);
+    let evaluation = crate::architecture::evaluate(&config.architecture, graph);
     let mut confidence = context.semantic_confidence(context.source_confidence())?;
     if !config.architecture.rules.is_empty()
         && evaluation.unresolved_references > 0

@@ -255,13 +255,6 @@ pub(crate) struct ArchitectureRule {
 }
 
 impl ArchitectureConfig {
-    pub(crate) fn evaluate(
-        &self,
-        graph: &crate::facts::ModuleGraph,
-    ) -> crate::architecture::ArchitectureEvaluation {
-        crate::architecture::evaluate(self, graph)
-    }
-
     fn validate(&self) -> Result<()> {
         let mut ids = BTreeSet::new();
         for rule in &self.rules {
@@ -1013,68 +1006,6 @@ fn resolve_config_input(path: Option<PathBuf>) -> Result<Option<PathBuf>> {
         return Ok(Some(path));
     }
     Ok(discover_config(std::env::current_dir()?).map(absolutize))
-}
-
-/// `rqlens init`: a config with every applicable capability on, a starter
-/// testing manifest (kept if present) and, with `ci`, a GitHub workflow.
-pub(crate) fn write_default_config(
-    path: Option<PathBuf>,
-    force: bool,
-    ci: bool,
-) -> Result<PathBuf> {
-    let target = absolutize(path.unwrap_or_else(|| CONFIG_FILE_NAME.into()));
-    let project_root = target
-        .parent()
-        .map_or_else(std::env::current_dir, |parent| Ok(parent.to_path_buf()))?;
-    let workflow = project_root.join(".github/workflows/rqlens.yml");
-    refuse_overwrite(&target, force)?;
-    if ci {
-        refuse_overwrite(&workflow, force)?;
-    }
-    let project_name = project_root
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    // Load a minimal config first, so Cargo metadata decides what applies.
-    write_file(
-        &target,
-        &format!(
-            "project_name = \"{project_name}\"\nproject_root = \".\"\noutput_dir = \"target/analysis\"\n"
-        ),
-    )?;
-    let discovered = LensConfig::load(Some(target.clone())).ok();
-    write_file(
-        &target,
-        &crate::adoption::starter::config(&project_name, &project_root, discovered.as_ref()),
-    )?;
-    let manifest = project_root.join("rqlens-testing.toml");
-    if !manifest.exists() {
-        write_file(&manifest, crate::adoption::starter::MANIFEST)?;
-        println!("Wrote testing manifest to {}", manifest.display());
-    }
-    if ci {
-        write_file(&workflow, crate::adoption::starter::WORKFLOW)?;
-        println!("Wrote CI workflow to {}", workflow.display());
-    }
-    Ok(target)
-}
-
-fn refuse_overwrite(path: &Path, force: bool) -> Result<()> {
-    if path.exists() && !force {
-        bail!(
-            "{} already exists; pass --force to overwrite it",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-fn write_file(path: &Path, text: &str) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    Ok(fs::write(path, text)?)
 }
 
 pub(crate) fn config_schema() -> Result<Value> {
