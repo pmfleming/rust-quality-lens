@@ -32,6 +32,7 @@ impl ModuleInfo {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct ModuleGraph {
     pub(crate) unresolved_references: usize,
     pub(crate) modules: BTreeMap<String, ModuleInfo>,
@@ -43,13 +44,26 @@ pub(crate) struct ModuleGraph {
 }
 
 impl ModuleGraph {
+    /// Outbound and inbound dependencies, excluding a module's use of its own
+    /// descendants: a facade that re-exports its children is not coupled to them.
     pub(crate) fn dependency_counts(&self, module: &str) -> (usize, usize) {
+        let within = |ancestor: &str, descendant: &str| {
+            descendant
+                .strip_prefix(ancestor)
+                .is_some_and(|rest| rest.starts_with("::"))
+        };
+        let count = |edges: Option<&HashSet<String>>, internal: &dyn Fn(&str) -> bool| {
+            edges.map_or(0, |edges| {
+                edges.iter().filter(|other| !internal(other)).count()
+            })
+        };
         (
-            self.dependencies.get(module).map(HashSet::len).unwrap_or(0),
-            self.reverse_dependencies
-                .get(module)
-                .map(HashSet::len)
-                .unwrap_or(0),
+            count(self.dependencies.get(module), &|target| {
+                within(module, target)
+            }),
+            count(self.reverse_dependencies.get(module), &|source| {
+                within(source, module)
+            }),
         )
     }
 }
@@ -297,6 +311,30 @@ fn dependency_prefix(raw: &str, modules: &[String], relative_base: Option<&str>)
 mod tests {
     use super::{is_module_path_probe, module_graph, resolve_dependency};
     use crate::facts::FileFacts;
+
+    #[test]
+    fn a_facade_is_not_coupled_to_its_own_children() {
+        let mut graph = super::ModuleGraph::default();
+        let edge = |graph: &mut super::ModuleGraph, from: &str, to: &str| {
+            graph
+                .dependencies
+                .entry(from.into())
+                .or_default()
+                .insert(to.into());
+            graph
+                .reverse_dependencies
+                .entry(to.into())
+                .or_default()
+                .insert(from.into());
+        };
+        edge(&mut graph, "p::t::schema", "p::t::schema::hotspots");
+        edge(&mut graph, "p::t::schema", "p::t::store");
+        edge(&mut graph, "p::t::schema::hotspots", "p::t::schema");
+        edge(&mut graph, "p::t::schemata", "p::t::schema");
+        // The child is internal; the store and a similarly named sibling are not.
+        assert_eq!(graph.dependency_counts("p::t::schema"), (1, 2));
+        assert_eq!(graph.dependency_counts("p::t::schema::hotspots"), (1, 0));
+    }
 
     #[test]
     fn dependency_resolution_handles_prefix_forms() {
