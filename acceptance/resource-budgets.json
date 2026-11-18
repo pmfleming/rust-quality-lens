@@ -1,6 +1,6 @@
 {
   "profile": "linux-x86_64, Rust 1.95; source-only hotspots 10/50/100 files; first/repeat processes with prebuilt CLI/helper",
-  "command": ["python3", "scripts/benchmark-measure.py"],
+  "command": ["bash", "scripts/benchmark-measure.sh"],
   "repetitions": 3,
   "records_per_repetition": 6,
   "max_duration_ms": 5000,

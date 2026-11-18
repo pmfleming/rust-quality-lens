@@ -573,34 +573,6 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
 }
 
 #[test]
-fn verify_writes_structured_practice_evidence() -> anyhow::Result<()> {
-    let config = "tests/fixtures/mini_rust_project/rqlens.toml";
-    run(&["verify", "--config", config])?;
-    let report = read_json(
-        repo_root().join("tests/fixtures/mini_rust_project/target/analysis/rust_practices.json"),
-    )?;
-    let checks = report["checks"]
-        .as_array()
-        .context("checks should be an array")?;
-    assert!(checks.iter().any(|check| {
-        check["rule_id"] == "rust.official.rustfmt"
-            && matches!(check["status"].as_str(), Some("passed" | "failed"))
-    }));
-    assert!(checks.iter().all(|check| check["source"].is_string()));
-    assert!(
-        checks
-            .iter()
-            .any(|check| check["rule_id"] == "rust.project.msrv-compatible")
-    );
-    assert_eq!(
-        report["measurement_confidence"]["confidence_scope"],
-        "verified_practices"
-    );
-
-    Ok(())
-}
-
-#[test]
 fn init_writes_default_config() -> anyhow::Result<()> {
     let root = repo_root()
         .join("target")
@@ -704,6 +676,18 @@ fn measurement_bundle_preserves_contracts_scores_and_attribution() -> anyhow::Re
     generated_artifacts_match_envelope_conformance_snapshot(&analysis)?;
     normalized_measurements_match_golden_snapshot(&analysis)?;
     map_captures_direct_module_path_dependency(&analysis)?;
+    let leverage = read_document(analysis.join("leverage_metrics.json"))?;
+    let rows = json_array(&leverage["records"])?;
+    let unconsumed = rows
+        .iter()
+        .find(|row| row["module_key"] == "lib")
+        .context("fixture root has no incoming dependencies")?;
+    assert!(
+        unconsumed["public_surface"]
+            .as_u64()
+            .is_some_and(|count| count > 0)
+    );
+    assert_eq!(unconsumed["leverage_score"], 0.0);
     correctness_writes_review_and_test_catalog(&analysis)?;
     hotspots_report_syntax_fact_confidence(&analysis)?;
     function_risk_uses_current_coverage(&analysis)?;
@@ -1149,46 +1133,6 @@ fn check_command_enforces_threshold_policy() -> anyhow::Result<()> {
 }
 
 #[test]
-fn validation_command_scores_ranked_outcome_labels() -> anyhow::Result<()> {
-    let analysis = repo_root().join("target/test-fixtures/validation-analysis");
-    fs::create_dir_all(&analysis).context("validation fixture should exist")?;
-    fs::write(
-        analysis.join("map.json"),
-        serde_json::to_string(&serde_json::json!({
-            "risk_model_version": 4,
-            "data": {"graph": {"nodes": [
-                {"data": {"id": "demo::lib::risky", "module_key": "risky", "total_score": 100.0}},
-                {"data": {"id": "demo::lib::stable", "module_key": "stable", "total_score": 1.0}}
-            ]}}
-        }))
-        .context("fixture value")?,
-    )
-    .context("validation map should be written")?;
-    fs::write(
-        analysis.join("repository_outcomes.json"),
-        serde_json::to_string(&serde_json::json!({
-            "data": {"records": [{"evidence_class": "reviewed-label", "modules": ["risky"]}]}
-        }))
-        .context("fixture value")?,
-    )
-    .context("validation outcomes should be written")?;
-    let output_dir = repo_root().join("target/test-fixtures/validation-report");
-    let project = format!("demo={}", analysis.display());
-    run(&[
-        "validate",
-        "--project",
-        &project,
-        "--output-dir",
-        &output_dir.to_string_lossy(),
-    ])?;
-    let report = read_document(output_dir.join("validation_report.json"))?;
-    assert_eq!(report["summary"]["validated_project_count"], 1);
-    assert_eq!(report["projects"][0]["metrics"]["recall_at_10"], 1.0);
-
-    Ok(())
-}
-
-#[test]
 fn telemetry_command_preserves_observed_operational_evidence() -> anyhow::Result<()> {
     let input = repo_root().join("target/test-fixtures/telemetry.json");
     if let Some(parent) = input.parent() {
@@ -1219,27 +1163,6 @@ fn telemetry_command_preserves_observed_operational_evidence() -> anyhow::Result
         document["data"]["records"][0]["evidence_class"],
         "operational-observed"
     );
-
-    Ok(())
-}
-
-#[test]
-fn evidence_commands_preserve_provenance_and_missing_evidence() -> anyhow::Result<()> {
-    run(&["outcomes", "--config", "rqlens.toml"])?;
-    let document = read_document(repo_root().join("target/analysis/repository_outcomes.json"))?;
-    assert_eq!(document["tool"], "repository-outcomes");
-    assert!(document["data"]["records"].is_array());
-    run(&[
-        "performance",
-        "--no-run",
-        "--config",
-        "tests/fixtures/mini_rust_project/rqlens.toml",
-    ])?;
-    let document = read_document(
-        repo_root().join("tests/fixtures/mini_rust_project/target/analysis/performance.json"),
-    )?;
-    assert_eq!(document["tool"], "performance");
-    assert_eq!(document["measurement_confidence"]["partial"], true);
 
     Ok(())
 }

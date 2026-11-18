@@ -241,41 +241,8 @@ fn decode_escape(bytes: &mut impl Iterator<Item = u8>) -> Result<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_path, header_path, parse};
+    use super::parse;
     use anyhow::Result;
-
-    #[test]
-    fn quoted_octal_bytes_preserve_utf8_validation() -> Result<()> {
-        for byte in 0..=u8::MAX {
-            let quoted = format!("\"a\\{byte:03o}\"");
-            assert_eq!(
-                decode_path(&quoted).ok(),
-                String::from_utf8(vec![b'a', byte]).ok()
-            );
-        }
-        for invalid in [
-            "\"\\400\"",
-            "\"\\777\"",
-            "\"\\08a\"",
-            "\"\\12",
-            "\"\\",
-            "\"\\q\"",
-        ] {
-            assert!(decode_path(invalid).is_err(), "{invalid}");
-        }
-        let ignored = parse("---\n+++\nrename to\ncopy to\ndiff --git\n")?;
-        assert!(ignored.paths.is_empty());
-        let scope = parse(
-            "--- \"a/src/caf\\303\\251 file\\t.rs\"\n+++ \"b/src/caf\\303\\251 file\\t.rs\"\n@@ -1 +1 @@\n-old\n+new\n",
-        )?;
-        assert!(scope.paths.contains("src/café file\t.rs"));
-        assert_eq!(scope.additions["src/café file\t.rs"], [[1, 1]]);
-        assert_eq!(
-            header_path("b/src/a file.rs\t2026-01-01", "b/")?,
-            Some("src/a file.rs".into())
-        );
-        Ok(())
-    }
 
     #[test]
     fn additions_deletions_renames_and_multiple_hunks_stay_scoped() -> Result<()> {

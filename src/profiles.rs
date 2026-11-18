@@ -145,21 +145,3 @@ pub(crate) fn schema() -> Value {
             "data": {"type": "object", "required": ["compatibility", "resources"], "properties": {
                 "compatibility": {"type": "array", "items": row}, "resources": {"type": "array", "items": row}}}}})
 }
-
-#[cfg(test)]
-mod tests {
-    use super::compatibility_summary;
-    use serde_json::json;
-    #[test]
-    fn skipped_profiles_remain_in_the_declared_denominator() {
-        let rows = vec![
-            json!({"status": "passed", "executed": true, "compilation_confirmed": true, "profile": {"operation": "check"}}),
-            json!({"status": "skipped", "executed": false, "profile": {"operation": "test"}}),
-        ];
-        let summary = compatibility_summary(&rows);
-        assert_eq!(summary["declared_profiles_pass_percent"], 50.0);
-        assert_eq!(summary["declared_test_profiles_pass_percent"], 0.0);
-        assert_eq!(summary["test_profiles_passed"], 0);
-        assert!(compatibility_summary(&[])["declared_profiles_pass_percent"].is_null());
-    }
-}

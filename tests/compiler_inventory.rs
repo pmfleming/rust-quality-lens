@@ -54,25 +54,6 @@ fn unavailable_compiler_inventory_is_not_a_complete_empty_inventory() -> Result<
     Ok(())
 }
 
-#[cfg(unix)]
-#[test]
-fn unrequested_compiler_inventory_never_executes_the_adapter() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let root = fixture(None)?;
-    let marker = root.path().join("executed");
-    let adapter = root.path().join("adapter");
-    fs::write(
-        &adapter,
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
-    )?;
-    fs::set_permissions(&adapter, fs::Permissions::from_mode(0o755))?;
-    configure(root.path(), Some(&adapter), false)?;
-    let document = measure(root.path(), "hotspots", "hotspots.json")?;
-    assert_eq!(document["measurement_confidence"]["complete"], true);
-    assert!(!marker.exists());
-    Ok(())
-}
-
 fn normalize(value: &mut Value) {
     match value {
         Value::Object(object) => {

@@ -4,10 +4,6 @@ use crate::util::round2;
 use anyhow::Result;
 use serde_json::{Value, json};
 
-#[cfg(test)]
-#[path = "topology_tests.rs"]
-mod tests;
-
 pub(super) fn locality(context: &RunContext) -> Result<Value> {
     let graph = context.module_graph();
     Ok(Value::Array(

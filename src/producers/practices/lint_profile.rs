@@ -189,38 +189,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tested_release_ignores_build_metadata_but_not_prerelease_identity() {
-        let tested = json!({"clippy_version": "clippy 0.1.95", "rustc_release": "1.95.0"});
-        for (rustc, matches) in [
-            ("rustc 1.95.0 (build-hash)", true),
-            ("rustc 1.95.0-nightly (build-hash)", false),
-            ("rustc 1.96.0 (build-hash)", false),
-        ] {
-            let backend = Backend {
-                inventory: CommandOutcome::default(),
-                defaults: BTreeMap::new(),
-                versions: BTreeMap::from([
-                    (
-                        "clippy_driver".into(),
-                        CommandOutcome {
-                            stdout: "clippy 0.1.95 (build-hash)".into(),
-                            ..Default::default()
-                        },
-                    ),
-                    (
-                        "rustc".into(),
-                        CommandOutcome {
-                            stdout: rustc.into(),
-                            ..Default::default()
-                        },
-                    ),
-                ]),
-            };
-            assert_eq!(backend.matches_tested_release(&tested), matches, "{rustc}");
-        }
-    }
-
-    #[test]
     fn lint_inventory_does_not_confuse_groups_or_unknown_names_with_lints() {
         let inventory = parse_inventory(
             "clippy::must-use-candidate allow description\nclippy::all clippy::first, clippy::second\nmissing-debug-implementations allow description\n",

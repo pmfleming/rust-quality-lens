@@ -626,36 +626,3 @@ fn artifact_payload(value: &Value) -> &Value {
         .or_else(|| value.get("records"))
         .unwrap_or(value)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::evaluate_policy_rules;
-    use crate::config::{PolicyConfig, PolicyRule, PolicyRuleLevel};
-    use serde_json::json;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn configured_rules_enforce_limits_after_exclusions() {
-        let policy = PolicyConfig {
-            rules: BTreeMap::from([(
-                "rust.reliability.expect".to_string(),
-                PolicyRule {
-                    level: PolicyRuleLevel::Error,
-                    max: 1,
-                    exclude_paths: vec!["src/generated/**".to_string()],
-                    exclude_packages: Vec::new(),
-                },
-            )]),
-            waivers: Vec::new(),
-        };
-        let findings = [
-            json!({"rule_id": "rust.reliability.expect", "path": "src/lib.rs", "package_name": "app"}),
-            json!({"rule_id": "rust.reliability.expect", "path": "src/main.rs", "package_name": "app"}),
-            json!({"rule_id": "rust.reliability.expect", "path": "src/generated/model.rs", "package_name": "app"}),
-        ];
-        let evaluations = evaluate_policy_rules(&policy, findings.iter(), |_| None);
-        assert_eq!(evaluations[0]["observed"], 2);
-        assert_eq!(evaluations[0]["excluded"], 1);
-        assert_eq!(evaluations[0]["status"], "exceeded");
-    }
-}

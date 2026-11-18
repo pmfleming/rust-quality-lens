@@ -25,7 +25,6 @@
             packages = with pkgs; [
               cargo
               git
-              python3
               rustc
               rustfmt
               clippy
@@ -34,6 +33,7 @@
               cargo-llvm-cov
               llvmPackages.llvm
               jq
+              time
               cargo-watch
               cargo-audit
               cargo-deny

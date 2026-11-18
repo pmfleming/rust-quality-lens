@@ -14,8 +14,6 @@ use crate::util::normalize_slashes;
 
 mod history;
 mod indices;
-#[cfg(test)]
-mod tests;
 mod topology;
 
 use history::{GitHistoryIndex, git_history_facts};

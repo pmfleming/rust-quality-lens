@@ -549,48 +549,8 @@ fn path_key(path: impl AsRef<Path>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        helper_binary, helper_json_for_files, helper_target_dir, mark_test_module_findings,
-    };
-    use crate::facts::{FileFacts, ModuleFileFact, QualityFindingFact};
-
-    #[test]
-    fn large_crate_root_lists_preserve_custom_root_module_resolution() -> anyhow::Result<()> {
-        let (root, config) = crate::test_support::source_project(Some(""))?;
-        let entry = root.path().join("src/custom entry é.rs");
-        let module = root.path().join("src/ordinary.rs");
-        std::fs::write(&entry, "mod child;")?;
-        std::fs::write(&module, "mod child;")?;
-        std::fs::write(root.path().join("src/child.rs"), "")?;
-        std::fs::create_dir(root.path().join("src/ordinary"))?;
-        std::fs::write(root.path().join("src/ordinary/child.rs"), "")?;
-        let mut roots = (0..4096)
-            .map(|index| {
-                root.path()
-                    .join(format!("dependencies/long-package-name-{index}/src/lib.rs"))
-            })
-            .collect::<Vec<_>>();
-        // Exercise canonical matching as well as a path with spaces and Unicode.
-        roots.push(root.path().join("src/./custom entry é.rs"));
-        assert!(std::env::join_paths(&roots)?.len() > 256 * 1024);
-        let facts: Vec<FileFacts> = helper_json_for_files(
-            &config,
-            &[entry, module],
-            "rust_facts",
-            "large crate roots regression",
-            &roots,
-        )?;
-        assert_eq!(facts.len(), 2);
-        for (fact, expected) in facts.iter().zip(["src/child.rs", "src/ordinary/child.rs"]) {
-            assert_eq!(fact.parse_status, "ok");
-            assert_eq!(fact.graph.module_files.len(), 1);
-            assert_eq!(
-                fact.graph.module_files[0].path,
-                crate::util::normalize_slashes(root.path().join(expected))
-            );
-        }
-        Ok(())
-    }
+    use super::{helper_binary, helper_target_dir};
+    use crate::facts::FileFacts;
 
     #[test]
     fn crate_root_file_errors_are_reported_and_legacy_input_still_works() -> anyhow::Result<()> {
@@ -699,33 +659,5 @@ mod tests {
             std::fs::remove_dir_all(cache)?;
         }
         Ok(())
-    }
-
-    #[test]
-    fn external_cfg_test_modules_mark_nested_findings_as_test_code() {
-        let mut parent = FileFacts::test_fact("src/lib.rs", "lib");
-        parent.package_name = "demo".to_string();
-        parent.graph.module_files.push(ModuleFileFact {
-            module_key: "test_support".to_string(),
-            path: "src/test_support.rs".to_string(),
-            test_code: true,
-            documentation_hidden: false,
-            documentation_test_scope: false,
-            documentation_scope_unknown: false,
-        });
-        let mut child = FileFacts::test_fact("src/test_support/nested.rs", "test_support::nested");
-        child.package_name = "demo".to_string();
-        child.items.quality_findings.push(QualityFindingFact {
-            rule_id: "rust.reliability.expect".to_string(),
-            kind: "panic-path".to_string(),
-            line: 1,
-            message: "expect may panic".to_string(),
-            test_code: false,
-        });
-
-        let mut facts = vec![parent, child];
-        mark_test_module_findings(&mut facts);
-
-        assert!(facts[1].items.quality_findings[0].test_code);
     }
 }

@@ -4,10 +4,13 @@ This is acceptance research toward T4, **not a shipped measurement backend** and
 not a way to make partial artifacts pass policy. It supplies actual compiler cfg
 observations for designing target-aware ownership and fact integration.
 
+The experiment and its Python harness are archived at revision `824f7b7`.
+Use that revision to reproduce the recorded capture.
+
 ```sh
 nix develop --offline --no-write-lock-file --command \
   python3 acceptance/self_compiler_profile.py --output target/self-cfg-new
-python3 -m unittest discover -s acceptance -p 'test_*.py'
+python3 -m unittest discover -s acceptance -p 'test_self_compiler_profile.py'
 ```
 
 The script is deliberately restricted to this checkout, a new directory under

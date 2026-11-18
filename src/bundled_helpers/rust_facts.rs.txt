@@ -2051,46 +2051,6 @@ mod tests {
     use super::FactVisitor;
     use syn::visit::Visit;
 
-    #[test]
-    fn halstead_scopes_include_nested_code_without_double_counting_the_file() {
-        let extracted =
-            facts("fn outer() { let closure = |x| x + 1; fn inner() { 42; } closure(1); }");
-        let outer = extracted
-            .functions
-            .iter()
-            .find(|function| function.name == "outer");
-        let inner = extracted
-            .functions
-            .iter()
-            .find(|function| function.name == "inner");
-        let (Some(file), Some(outer), Some(inner)) = (
-            extracted.halstead.as_ref(),
-            outer.and_then(|function| function.halstead.as_ref()),
-            inner.and_then(|function| function.halstead.as_ref()),
-        ) else {
-            panic!("Halstead scopes should be measured")
-        };
-        assert_eq!(file.total_operators, outer.total_operators);
-        assert_eq!(file.total_operands, outer.total_operands);
-        assert!(inner.total_operators.get() > 0);
-        assert!(inner.total_operands < outer.total_operands);
-
-        let extracted = facts("struct S; impl S { pub fn method(&self) -> bool { true } }");
-        let Some(method) = extracted
-            .functions
-            .iter()
-            .find(|function| function.name == "method")
-        else {
-            panic!("method should be inventoried")
-        };
-        let Some(metrics) = method.halstead.as_ref() else {
-            panic!("method should be measured")
-        };
-        // fn, (), &, ->, {}; method, self, bool, true. Visibility is excluded.
-        assert_eq!(metrics.total_operators.get(), 5);
-        assert_eq!(metrics.total_operands.get(), 4);
-    }
-
     fn facts(source: &str) -> super::FileFacts {
         let Ok(file) = syn::parse_file(source) else {
             panic!("test source should parse");
@@ -2148,20 +2108,6 @@ fn local() {
     }
 
     #[test]
-    fn attributes_are_counted_once_at_every_ast_level() {
-        let result = facts(
-            r#"
-#![allow(clippy::unwrap_used)]
-#[allow(dead_code)] struct S { #[allow(unused)] field: u8 }
-impl S { #[expect(unused)] fn method(&self) {} }
-#[allow(unused)] mod nested { #![allow(unused)] }
-"#,
-        );
-        assert_eq!(result.escape_counts.get("clippy_suppression"), Some(&1));
-        assert_eq!(result.escape_counts.get("lint_suppression"), Some(&5));
-    }
-
-    #[test]
     fn glob_navigation_points_to_the_module_but_escape_evidence_points_to_the_star() {
         let source = "use self::__interfaces::*;\nuse crate::protocol::{\n    *, nested::{*}\n};\n";
         let facts = facts(source);
@@ -2191,15 +2137,6 @@ impl S { #[expect(unused)] fn method(&self) {} }
     }
 
     #[test]
-    fn documentation_members_do_not_recalibrate_structural_public_surface() {
-        let observed = facts(
-            "pub struct Record { pub value: u8 }\nimpl Record { pub fn value(&self) -> u8 { self.value } }\n#[doc(hidden)] pub fn hidden() {}\n",
-        );
-        assert_eq!(observed.public_api_count, 2);
-        assert_eq!(observed.documentation_public_api_count, 3);
-    }
-
-    #[test]
     fn public_reexports_contribute_to_api_surface() {
         let undocumented = facts("pub use crate::service::run;");
         assert_eq!(undocumented.public_api_count, 1);
@@ -2207,153 +2144,6 @@ impl S { #[expect(unused)] fn method(&self) {} }
 
         let documented = facts("/// Runs the service.\npub use crate::service::run;");
         assert_eq!(documented.documented_public_api_count, 1);
-    }
-
-    #[test]
-    fn safety_and_panic_findings_keep_source_evidence() {
-        let documented = facts(
-            r#"
-/// # Safety
-/// The pointer must be valid.
-pub unsafe fn raw(pointer: *const i32) -> i32 {
-    // SAFETY: the caller guarantees pointer validity.
-    unsafe { *pointer }
-}
-"#,
-        );
-        assert!(documented.quality_findings.is_empty());
-        let raw = facts(
-            r#"
-fn inspect(pointer: *const i32, value: std::mem::MaybeUninit<i32>) {
-    let _ = unsafe { pointer.as_ref_unchecked() };
-    let _ = unsafe { value.assume_init_ref() };
-    let _ = std::ptr::without_provenance::<i32>(1);
-}
-"#,
-        );
-        assert_eq!(raw.escape_counts.get("unsafe_api"), Some(&3));
-        assert_eq!(
-            raw.quality_findings
-                .iter()
-                .filter(|finding| finding.rule_id == "rust.memory.raw-api")
-                .count(),
-            3
-        );
-        let facts = facts(
-            r#"
-pub unsafe fn raw(pointer: *const i32) -> i32 {
-    unsafe { *pointer }
-}
-
-fn load(value: Option<i32>) -> i32 {
-    value.unwrap()
-}
-"#,
-        );
-        assert!(facts.quality_findings.iter().any(|finding| {
-            finding.rule_id == "rust.safety.missing-safety-docs" && finding.line == 2
-        }));
-        assert!(facts.quality_findings.iter().any(|finding| {
-            finding.rule_id == "rust.safety.undocumented-unsafe" && finding.line == 3
-        }));
-        assert!(
-            facts
-                .quality_findings
-                .iter()
-                .any(|finding| finding.rule_id == "rust.reliability.unwrap")
-        );
-    }
-
-    #[test]
-    fn reliability_findings_identify_test_scopes() {
-        let facts = facts(
-            r#"
-#[cfg(test)]
-mod checks {
-    fn helper(value: Option<i32>) -> i32 { value.unwrap() }
-}
-
-#[test]
-fn direct_test() { panic!("expected test panic"); }
-"#,
-        );
-        let test_scoped = facts
-            .quality_findings
-            .iter()
-            .filter(|finding| finding.test_code)
-            .count();
-        assert_eq!(test_scoped, 2);
-        assert_eq!(test_scoped, facts.quality_findings.len());
-        let facts = self::facts(
-            r#"
-#[test]
-#[ignore]
-fn checks_value() {
-    let value = crate::calculate();
-    assert_eq!(value, 42);
-    assert!(crate::is_valid());
-    test_support::assert_kind(value);
-}
-"#,
-        );
-        let Some(test) = facts.tests.first() else {
-            panic!("test fact should exist");
-        };
-        assert_eq!(test.assertion_count, 3);
-        assert_eq!(test.sut_call_count, 3);
-        assert!(test.ignored);
-        let facts = self::facts(
-            r#"
-#[cfg(test)]
-#[path = "test_support.rs"]
-mod test_support;
-"#,
-        );
-        assert_eq!(facts.module_files.len(), 1);
-        assert!(facts.module_files[0].test_code);
-    }
-
-    #[test]
-    fn syntax_failures_preserve_text_source_metrics() {
-        let source = "//! Partial file\nfn broken( {\n    // retained comment\n";
-        let facts = FactVisitor::new("src/broken.rs", source)
-            .into_facts_with_status("parse_error: expected pattern".to_string());
-
-        assert!(facts.source_metrics_available);
-        assert_eq!(facts.syntax_backend, "text");
-        assert!(facts.parse_status.starts_with("parse_error:"));
-        assert_eq!(facts.source_line_count, 3);
-        assert_eq!(facts.source_nonblank_line_count, 1);
-        assert_eq!(facts.source_comment_line_count, 2);
-        assert!(!facts.has_crate_docs);
-        assert!(facts.crate_documentation_unknown);
-        assert!(!facts.documentation_limitations.is_empty());
-        assert!(facts.functions.is_empty());
-    }
-
-    #[test]
-    fn tree_sitter_recovers_functions_from_a_partially_invalid_file() {
-        let source = r#"
-fn recovered(left: bool, right: bool) -> bool {
-    if left && right { true } else { false }
-}
-
-fn broken( {
-"#;
-        let facts = super::tree_sitter_fallback("src/lib.rs", source, "expected pattern");
-
-        assert_eq!(facts.syntax_backend, "tree-sitter-rust");
-        assert!(facts.syntax_error_count > 0);
-        assert!(facts.parse_status.contains("tree_sitter_recovered=true"));
-        let Some(function) = facts
-            .functions
-            .iter()
-            .find(|function| function.name == "recovered")
-        else {
-            panic!("valid function should be recovered");
-        };
-        assert_eq!(function.cyclomatic_complexity, 3);
-        assert_eq!(function.cognitive_complexity, 3);
     }
 
     #[test]

@@ -13,8 +13,6 @@ mod test_runner;
 mod type_identity;
 pub(crate) use type_identity::TypeImplIndex;
 #[cfg(test)]
-pub(crate) use type_identity::impl_identity;
-#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

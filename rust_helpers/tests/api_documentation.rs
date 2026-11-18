@@ -18,12 +18,6 @@ fn test_only_items_and_unknown_test_macros_do_not_pollute_production_obligations
 }
 
 #[test]
-fn public_scope_records_support_compiler_checked_debug() {
-    fn requires_debug<T: std::fmt::Debug>() {}
-    requires_debug::<rust_quality_lens_helpers::lexical::ScopeRecord>();
-}
-
-#[test]
 fn cfg_test_classification_does_not_exclude_possible_production_branches()
 -> Result<(), Box<dyn std::error::Error>> {
     for (attribute, expected) in [

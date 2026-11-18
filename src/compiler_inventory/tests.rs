@@ -1,4 +1,4 @@
-use super::{Inventory, Profile, capture::validate_coverage, validate_report};
+use super::{Profile, capture::validate_coverage};
 use anyhow::Result;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -19,50 +19,6 @@ fn profile() -> Result<Profile> {
             "method_ids":["method"], "origin": origin}],
         "functions": [{"id":"method", "qualified_name":"fixture::<impl>::method", "origin": origin}],
     }))?)
-}
-
-#[test]
-fn compiler_ids_join_generated_impls_without_name_or_span_guessing() -> Result<()> {
-    let profile = profile()?;
-    profile.validate()?;
-    let expected_contexts = BTreeSet::from([(
-        profile.manifest_dir.clone(),
-        profile.source_root.clone(),
-        false,
-    )]);
-    let inventory = Inventory {
-        profiles: vec![profile],
-        expected_contexts,
-        ..Inventory::default()
-    };
-    let rows = inventory.type_rows(true);
-    assert_eq!(rows[0]["method_count"], 1);
-    assert_eq!(rows[0]["impl_block_count"], 1);
-    assert_eq!(rows[0]["origin"]["location_kind"], "invocation_anchor");
-    assert_eq!(
-        rows[0]["structural_score_status"],
-        "not_calibrated_for_compiler_inventory"
-    );
-    assert!(rows[0]["structural_risk"].is_null());
-    let partial = inventory.type_rows(false);
-    assert!(partial[0]["method_count"].is_null());
-    assert_eq!(partial[0]["observed_method_count"], 1);
-    validate_report(&inventory.report(true))?;
-    let mut forged_graph = inventory.report(true);
-    forged_graph["architecture_graphs"][0]["missing_evidence"] = json!([]);
-    assert!(validate_report(&forged_graph).is_err());
-    super::validate_type_projection(&rows[0])?;
-    let mut forged = rows[0].clone();
-    forged["observed_method_count"] = json!(2);
-    assert!(super::validate_type_projection(&forged).is_err());
-    let mut forged = rows[0].clone();
-    forged["compiler_context"]["test"] = json!(true);
-    assert!(super::validate_type_projection(&forged).is_err());
-    let mut forged = inventory.report(true);
-    forged["profiles"] = json!([]);
-    forged["summary"]["context_count"] = json!(0);
-    assert!(validate_report(&forged).is_err());
-    Ok(())
 }
 
 #[test]
@@ -94,30 +50,5 @@ fn duplicate_unknown_and_contradictory_compiler_evidence_is_rejected() -> Result
     validate_coverage(std::slice::from_ref(&original), &expected)?;
     assert!(validate_coverage(&[], &expected).is_err());
     assert!(validate_coverage(&[original.clone(), original], &expected).is_err());
-    Ok(())
-}
-
-#[test]
-fn test_and_feature_profiles_are_not_collapsed_into_one_type_total() -> Result<()> {
-    let normal = profile()?;
-    let mut tests = normal.clone();
-    tests.test = true;
-    tests.cfg = vec!["test".into(), "unix".into()];
-    tests.validate()?;
-    let mut feature = normal.clone();
-    feature.cfg.insert(0, "feature=\"extra\"".into());
-    assert_ne!(normal.context_id(), feature.context_id());
-    let inventory = Inventory {
-        profiles: vec![normal, tests],
-        ..Inventory::default()
-    };
-    let rows = inventory.type_rows(true);
-    assert_eq!(rows.as_array().map(Vec::len), Some(2));
-    assert_ne!(
-        rows[0]["compiler_context_id"],
-        rows[1]["compiler_context_id"]
-    );
-    assert_eq!(rows[0]["method_count"], 1);
-    assert_eq!(rows[1]["method_count"], 1);
     Ok(())
 }

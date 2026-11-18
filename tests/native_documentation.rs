@@ -81,29 +81,6 @@ impl Service for Empty { fn undocumented_method() {} }
 }
 
 #[test]
-fn hidden_parent_propagates_through_out_of_line_and_inline_modules() -> Result<()> {
-    let root = fixture(&[
-        (
-            "src/lib.rs",
-            "//! Visible crate.\n#[doc(hidden)] pub mod hidden;\n#[doc(hidden)] pub mod inline { pub mod nested; }\n/// Visible function.\npub fn visible() {}\n",
-        ),
-        ("src/hidden.rs", "pub struct Hidden; pub mod deeper;"),
-        ("src/hidden/deeper.rs", "pub fn hidden() {}"),
-        (
-            "src/inline/nested.rs",
-            "pub fn hidden_inline_descendant() {}",
-        ),
-    ])?;
-    let report = measure(root.path(), "api-health", "api_health.json")?;
-    let rows = report["records"].as_array().context("API rows")?;
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0]["path"], "src/lib.rs");
-    assert_eq!(rows[0]["public_item_count"], 1);
-    assert_eq!(rows[0]["documented_public_item_count"], 1);
-    Ok(())
-}
-
-#[test]
 fn generated_documentation_is_partial_with_null_totals_not_a_clean_zero() -> Result<()> {
     let root = fixture(&[(
         "src/lib.rs",

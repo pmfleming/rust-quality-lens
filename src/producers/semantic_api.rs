@@ -76,18 +76,3 @@ fn parse_items(stdout: &str) -> Vec<Value> {
         .map(|signature| json!({"signature": signature, "backend": "cargo-public-api"}))
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::parse_items;
-
-    #[test]
-    fn public_api_text_is_normalized_into_signatures() {
-        let items = parse_items("Public API of demo\npub struct Demo\npub fn run()\n");
-        let signatures = items
-            .iter()
-            .filter_map(|item| item["signature"].as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(signatures, ["pub struct Demo", "pub fn run()"]);
-    }
-}

@@ -2,27 +2,6 @@ use super::{CommandRequest, CommandStatus, run};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-#[test]
-fn command_availability_and_success_are_explicit() {
-    let args = vec!["--version".to_string()];
-    let outcome = run(CommandRequest::new("cargo", &args, Path::new(".")));
-    assert_eq!(outcome.status, CommandStatus::Passed);
-    assert_eq!(outcome.exit_code, Some(0));
-    assert!(outcome.stdout.starts_with("cargo "));
-    assert!(!outcome.stdout_truncated);
-    assert!(outcome.completed());
-    let outcome = run(CommandRequest::new(
-        "rqlens-command-that-does-not-exist",
-        &[],
-        Path::new("."),
-    ));
-    assert_eq!(outcome.status, CommandStatus::Unavailable);
-    assert!(outcome.reason.is_some());
-    assert!(!outcome.completed());
-    assert!(super::cargo_artifacts("not JSON").is_err());
-    assert!(super::cargo_artifacts(r#"{"reason":"compiler-artifact","package_id":3}"#).is_err());
-}
-
 #[cfg(unix)]
 fn shell(script: &str, timeout: Duration, limit: u64) -> super::CommandOutcome {
     let args = vec!["-c".to_string(), script.to_string()];
@@ -30,21 +9,6 @@ fn shell(script: &str, timeout: Duration, limit: u64) -> super::CommandOutcome {
     request.timeout = timeout;
     request.max_output_bytes = limit;
     run(request)
-}
-
-#[cfg(unix)]
-#[test]
-fn descendants_cannot_hang_capture_after_timeout_or_parent_exit() {
-    for (script, status, stdout) in [
-        ("sleep 30 & wait", CommandStatus::TimedOut, ""),
-        ("sleep 30 & printf done", CommandStatus::Passed, "done"),
-    ] {
-        let started = Instant::now();
-        let outcome = shell(script, Duration::from_millis(100), 1024);
-        assert_eq!(outcome.status, status, "{script}");
-        assert_eq!(outcome.stdout, stdout, "{script}");
-        assert!(started.elapsed() < Duration::from_secs(3), "{script}");
-    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
@@ -94,30 +58,6 @@ fn noisy_commands_fail_with_bounded_output() {
     assert_eq!(outcome.stderr, "abcd");
     assert_eq!(outcome.stdout_tail, "7890");
     assert_eq!(outcome.stderr_tail, "ghij");
-}
-
-#[cfg(unix)]
-#[test]
-fn captures_both_streams_environment_working_directory_and_exit_status() -> anyhow::Result<()> {
-    let root = tempfile::tempdir()?;
-    let args = vec![
-        "-c".to_string(),
-        "printf '%s' \"$RQLENS_RUNNER_TEST\"; pwd >&2; exit 7".to_string(),
-    ];
-    let mut request = CommandRequest::new("sh", &args, root.path());
-    request
-        .environment
-        .insert("RQLENS_RUNNER_TEST".to_string(), "value".to_string());
-    let outcome = run(request);
-    assert_eq!(outcome.status, CommandStatus::Failed);
-    assert_eq!(outcome.exit_code, Some(7));
-    assert_eq!(outcome.stdout, "value");
-    assert_eq!(outcome.stderr.trim(), root.path().to_string_lossy());
-    // The checked consumer must not turn failed output into usable JSON.
-    let mut command = std::process::Command::new("sh");
-    command.args(["-c", "printf '{'; exit 1"]);
-    assert!(super::checked_output(&mut command, Duration::from_secs(1)).is_err());
-    Ok(())
 }
 
 #[test]

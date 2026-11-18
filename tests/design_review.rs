@@ -248,31 +248,6 @@ fn additions_removals_and_requirement_changes_invalidate_binding() -> Result<()>
     Ok(())
 }
 #[test]
-fn optional_disabled_and_explicit_debt_limits_do_not_claim_approval() -> Result<()> {
-    let root = fixture()?;
-    configure(root.path(), "src", false, false, 0, "")?;
-    invoke(root.path(), &["check"], true)?;
-    assert_eq!(
-        report(root.path(), "policy_report.json")?["design_review_findings"],
-        json!([])
-    );
-    configure(root.path(), "src", true, true, 1, "")?;
-    invoke(root.path(), &["check"], true)?;
-    let debt = report(root.path(), "policy_report.json")?;
-    assert_eq!(evaluation(&debt)?["observed"], 1);
-    assert_eq!(debt["design_review"]["accepted_required"], 0);
-    fs::write(
-        root.path().join("rqlens.toml"),
-        "source_roots=['src']\noutput_dir='analysis'\n",
-    )?;
-    invoke(root.path(), &["check"], true)?;
-    assert_eq!(
-        report(root.path(), "policy_report.json")?["design_review"]["status"],
-        "disabled"
-    );
-    Ok(())
-}
-#[test]
 fn unsupported_empty_self_referential_and_outside_scopes_cannot_approve() -> Result<()> {
     let root = fixture()?;
     write_manifest(root.path(), &synthetic_human(root.path())?)?;
@@ -354,26 +329,6 @@ fn non_regular_and_oversized_review_inputs_are_bounded() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn readonly_preparation_works_without_tools_or_manifest_writes() -> Result<()> {
-    let root = fixture()?;
-    for action in ["schema", "rubric", "fingerprint", "prepare", "inspect"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-            .current_dir(root.path())
-            .args(["design-review", action])
-            .env("PATH", "")
-            .output()?;
-        assert!(
-            output.status.success(),
-            "{action}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice::<Value>(&output.stdout)?;
-    }
-    assert!(!root.path().join("Cargo.lock").exists());
-    assert!(!root.path().join("reviews.json").exists());
-    Ok(())
-}
 #[test]
 fn waivers_and_rule_exclusions_cannot_turn_missing_reviews_into_coverage() -> Result<()> {
     let root = fixture()?;

@@ -21,7 +21,7 @@ Rust commands: formatting, bundled-helper parity, workspace/all-target check, st
 
 ## Repeated resource evidence
 
-Run `python3 acceptance/profile.py` after building/prewarming the native tools. Ceilings in `resource-budgets.json` were fixed before this campaign. Raw repeated observations are in `resource-results.json`.
+Run `bash acceptance/profile.sh` after building and prewarming the native tools. Ceilings in `resource-budgets.json` were fixed before this campaign. Raw repeated observations are in `resource-results.json`.
 
 | Lens / scoped fixture | Samples | Maximum sampled ms | Peak RSS KiB | Ceiling ms / KiB |
 |---|---:|---:|---:|---:|

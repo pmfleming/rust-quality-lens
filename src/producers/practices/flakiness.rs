@@ -258,10 +258,9 @@ impl Counts {
 
 #[cfg(test)]
 mod tests {
-    use super::{Counts, check, executables, parse_inventory, parse_results, record_run};
+    use super::{Counts, check, parse_inventory, parse_results, record_run};
     use crate::config::LensConfig;
     use anyhow::Result;
-    use serde_json::json;
     #[test]
     fn repeated_results_preserve_missing_and_ignored_observations() -> Result<()> {
         let names = parse_inventory("same: test\nignored: test\n\n2 tests, 0 benchmarks\n")?;
@@ -296,15 +295,6 @@ mod tests {
         assert!(parse_inventory("custom harness output").is_err());
         assert!(parse_inventory("x: test\nx: test\n2 tests, 0 benchmarks").is_err());
         assert!(parse_inventory("0 tests, 1 benchmark").is_err());
-        Ok(())
-    }
-    #[test]
-    fn package_and_target_identity_prevent_name_collisions() -> Result<()> {
-        let rows = ["a", "b"].map(|package| json!({"reason": "compiler-artifact", "package_id": package,
-            "target": {"name": "same", "kind": ["test"]}, "profile": {"test": true}, "executable": "/tmp/test", "manifest_path": "/tmp/Cargo.toml"}).to_string());
-        let targets = executables(&rows.join("\n"))?;
-        assert_eq!(targets.len(), 2);
-        assert_ne!(targets[0].id, targets[1].id);
         Ok(())
     }
     #[test]

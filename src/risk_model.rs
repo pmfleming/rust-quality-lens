@@ -391,39 +391,4 @@ mod tests {
             .sum::<f64>();
         assert_eq!(total, round2(explained_total));
     }
-
-    #[test]
-    fn entrypoints_get_orchestration_allowance() {
-        let normal = architecture_risk_scores(ArchitectureRiskInputs {
-            is_entrypoint: false,
-            sloc: 20,
-            public_api_count: 0,
-            outbound_dependencies: 10,
-            inbound_dependencies: 0,
-            complexity_score: Some(4.0),
-            change: None,
-            correctness: None,
-            locality_risk: None,
-            leverage_pressure: None,
-            layer_violations: 3,
-            in_cycle: false,
-        });
-        let entrypoint = architecture_risk_scores(ArchitectureRiskInputs {
-            is_entrypoint: true,
-            sloc: 20,
-            public_api_count: 0,
-            outbound_dependencies: 10,
-            inbound_dependencies: 0,
-            complexity_score: Some(4.0),
-            change: None,
-            correctness: None,
-            locality_risk: None,
-            leverage_pressure: None,
-            layer_violations: 3,
-            in_cycle: false,
-        });
-
-        assert!(entrypoint.architectural_risk < normal.architectural_risk);
-        assert!(entrypoint.maintainability_risk < normal.maintainability_risk);
-    }
 }

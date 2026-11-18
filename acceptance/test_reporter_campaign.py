@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from reporter_campaign import checks, reconstruct, scenarios
+from reporter_campaign import reconstruct
 from probe_reporter_gaps import projection_agrees
 
 
@@ -31,16 +31,6 @@ class ReporterCampaignTests(unittest.TestCase):
         self.assertFalse(projection_agrees([{"id": "a"}], [None]))
         self.assertTrue(projection_agrees([], []))
         self.assertTrue(projection_agrees([{"id": "a"}], [{"id": "a"}]))
-
-    def test_each_mutation_has_independent_inputs(self):
-        rows = scenarios()
-        self.assertEqual(len(rows), len({row[0] for row in rows}))
-        data = checks()
-        data[0]["diagnostics"][0]["severity"] = "warning"
-        self.assertEqual(data[1]["diagnostics"][0]["severity"], "error")
-        self.assertEqual(checks()[0]["diagnostics"][0]["severity"], "error")
-        self.assertIn("no-inventory", [row[0] for row in rows])
-        self.assertIn("empty-observations", [row[0] for row in rows])
 
 
 if __name__ == "__main__":

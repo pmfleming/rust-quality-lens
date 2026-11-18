@@ -45,20 +45,17 @@ fn invoke(
     root: &Path,
     arguments: &[&str],
     success: bool,
-    path: Option<&std::ffi::OsStr>,
+    environment: &[(&str, &std::ffi::OsStr)],
 ) -> Result<Output> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
-    command
+    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .envs(environment.iter().copied())
         .args(arguments)
         .arg("--config")
         .arg(root.join("rqlens.toml"))
         .current_dir(root)
         .env("CARGO_TARGET_DIR", root.join("target"))
-        .env("CARGO_NET_OFFLINE", "true");
-    if let Some(path) = path {
-        command.env("PATH", path);
-    }
-    let output = command.output()?;
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()?;
     assert_eq!(
         output.status.success(),
         success,
@@ -85,32 +82,6 @@ fn selected(report: &Value) -> Result<&Value> {
     check(report, "rust.official.clippy-profile")
 }
 
-#[test]
-fn absent_profile_preserves_baseline_commands_and_does_not_enable_api_lints() -> Result<()> {
-    let root = fixture(
-        "pub struct Widget; impl Widget { pub fn read(&self) -> u8 { 42 } }",
-        None,
-    )?;
-    invoke(root.path(), &["enforce", "--practices-only"], true, None)?;
-    let report = practices(root.path())?;
-    assert!(report["lint_profile"].is_null());
-    assert!(selected(&report).is_err());
-    assert_eq!(
-        check(&report, "rust.official.clippy")?["evidence"]["command"],
-        serde_json::json!([
-            "cargo",
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--message-format=json",
-            "--",
-            "-D",
-            "warnings"
-        ])
-    );
-    Ok(())
-}
-
 fn library_fixture() -> Result<tempfile::TempDir> {
     let root = fixture(
         "pub struct Widget; impl Widget { pub fn read(&self) -> u8 { 42 } pub fn reset(&self) -> Self { Self } pub fn try_read(&self) -> Result<u8, std::io::Error> { Ok(42) } }",
@@ -128,7 +99,7 @@ fn library_fixture() -> Result<tempfile::TempDir> {
 #[test]
 fn library_profile_executes_public_debug_and_result_use_checks_on_libraries_only() -> Result<()> {
     let root = library_fixture()?;
-    invoke(root.path(), &["enforce", "--practices-only"], false, None)?;
+    invoke(root.path(), &["enforce", "--practices-only"], false, &[])?;
     let failed = practices(root.path())?;
     assert_eq!(check(&failed, "rust.official.clippy")?["status"], "passed");
     let profile = selected(&failed)?;
@@ -174,7 +145,7 @@ fn repaired_library_passes_while_application_alternatives_omit_api_obligations()
     let root = library_fixture()?;
     // Application alternatives deliberately do not impose exported-library obligations.
     config(root.path(), Some("application-v1"))?;
-    invoke(root.path(), &["enforce", "--practices-only"], true, None)?;
+    invoke(root.path(), &["enforce", "--practices-only"], true, &[])?;
     assert_eq!(selected(&practices(root.path())?)?["status"], "passed");
 
     fs::write(
@@ -183,7 +154,7 @@ fn repaired_library_passes_while_application_alternatives_omit_api_obligations()
     )?;
     format(root.path())?;
     config(root.path(), Some("library-v1"))?;
-    invoke(root.path(), &["enforce", "--practices-only"], true, None)?;
+    invoke(root.path(), &["enforce", "--practices-only"], true, &[])?;
     let passed = practices(root.path())?;
     assert_eq!(selected(&passed)?["status"], "passed");
     let lints = selected(&passed)?["lint_profile"]["selected_lints"]
@@ -209,14 +180,14 @@ fn application_profile_blocks_dbg_but_records_justified_local_allow_and_expect()
         "pub fn diagnostic(value: u8) -> u8 { dbg!(value) }",
         Some("application-v1"),
     )?;
-    invoke(root.path(), &["enforce", "--practices-only"], false, None)?;
+    invoke(root.path(), &["enforce", "--practices-only"], false, &[])?;
     assert_eq!(selected(&practices(root.path())?)?["status"], "failed");
     fs::write(
         root.path().join("src/lib.rs"),
         "#[allow(clippy::dbg_macro, reason = \"interactive diagnostic API\")] pub fn diagnostic(value: u8) -> u8 { dbg!(value) } #[expect(clippy::dbg_macro, reason = \"intentional probe\")] pub fn probe(value: u8) -> u8 { dbg!(value) } #[cfg_attr(any(), allow(clippy::todo, reason = \"inactive observation\"))] pub fn no_placeholder() {}",
     )?;
     format(root.path())?;
-    invoke(root.path(), &["enforce", "--practices-only"], true, None)?;
+    invoke(root.path(), &["enforce", "--practices-only"], true, &[])?;
     let report = practices(root.path())?;
     let profile = selected(&report)?;
     assert_eq!(profile["status"], "passed");
@@ -248,7 +219,7 @@ fn google_profile_uses_finite_import_checks_with_test_super_glob_exception() -> 
         "pub mod values { pub const VALUE: u8 = 1; } use values::*; #[must_use] pub fn read() -> u8 { VALUE } #[cfg(test)] mod tests { use super::*; #[test] fn read_works() { assert_eq!(read(), 1); } }",
         Some("google-v1"),
     )?;
-    invoke(root.path(), &["enforce", "--practices-only"], false, None)?;
+    invoke(root.path(), &["enforce", "--practices-only"], false, &[])?;
     let failed = practices(root.path())?;
     assert!(
         selected(&failed)?["diagnostics"]
@@ -261,54 +232,8 @@ fn google_profile_uses_finite_import_checks_with_test_super_glob_exception() -> 
         .replace("use values::*;", "use values::VALUE;");
     fs::write(root.path().join("src/lib.rs"), source)?;
     format(root.path())?;
-    invoke(root.path(), &["enforce", "--practices-only"], true, None)?;
+    invoke(root.path(), &["enforce", "--practices-only"], true, &[])?;
     assert_eq!(selected(&practices(root.path())?)?["status"], "passed");
-    Ok(())
-}
-
-#[test]
-fn effective_scope_distinguishes_ignored_options_from_configured_options() -> Result<()> {
-    let root = fixture("pub fn clean() {}", Some("application-v1"))?;
-    let path = root.path().join("rqlens.toml");
-    let mut contents = fs::read_to_string(&path)?;
-    contents.push_str("workspace=false\nall_features=true\nno_default_features=true\nfeatures=['not-a-feature']\nexclude=['not-a-package']\n");
-    fs::write(path, contents)?;
-    invoke(root.path(), &["enforce", "--practices-only"], true, None)?;
-    let report = practices(root.path())?;
-    let selection = &selected(&report)?["lint_profile"];
-    let scope = &selection["scope"];
-    assert_eq!(scope["features"], serde_json::json!([]));
-    assert_eq!(scope["excluded_packages"], serde_json::json!([]));
-    assert_eq!(scope["no_default_features"], false);
-    assert_eq!(
-        scope["configured_feature_and_exclude_options"]["features"],
-        serde_json::json!(["not-a-feature"])
-    );
-    let command = selection["planned_command"].as_array().context("command")?;
-    assert!(command.contains(&Value::from("--all-features")));
-    for ignored in [
-        "--features",
-        "--no-default-features",
-        "--exclude",
-        "--workspace",
-    ] {
-        assert!(!command.contains(&Value::from(ignored)), "{ignored}");
-    }
-    Ok(())
-}
-
-#[test]
-fn application_only_package_cannot_silently_pass_library_target_selection() -> Result<()> {
-    let root = fixture("pub fn unused_library() {}", Some("library-v1"))?;
-    fs::remove_file(root.path().join("src/lib.rs"))?;
-    fs::write(root.path().join("src/main.rs"), "fn main() {}\n")?;
-    invoke(root.path(), &["enforce", "--practices-only"], false, None)?;
-    let report = practices(root.path())?;
-    assert_eq!(selected(&report)?["status"], "failed");
-    assert_eq!(
-        selected(&report)?["lint_profile"]["execution_attempted"],
-        true
-    );
     Ok(())
 }
 
@@ -335,7 +260,7 @@ fn registry_inspection_and_config_schema_are_consistent_and_unknown_ids_fail() -
         Value::from(ids)
     );
     let root = fixture("pub fn clean() {}", Some("imaginary-v1"))?;
-    let output = invoke(root.path(), &["verify"], false, None)?;
+    let output = invoke(root.path(), &["verify"], false, &[])?;
     assert!(String::from_utf8_lossy(&output.stderr).contains("unknown verification.lint_profile"));
     assert!(!root.path().join("analysis/rust_practices.json").exists());
     Ok(())
@@ -383,7 +308,7 @@ fn unavailable_or_unsupported_backend_inventory_cannot_be_a_profile_pass() -> Re
             root.path(),
             &["enforce", "--practices-only"],
             false,
-            Some(&path),
+            &[("PATH", &path)],
         )?;
         let report = practices(root.path())?;
         let profile = selected(&report)?;
@@ -397,5 +322,37 @@ fn unavailable_or_unsupported_backend_inventory_cannot_be_a_profile_pass() -> Re
                 .contains("no selected profile command executed")
         );
     }
+    Ok(())
+}
+
+#[test]
+fn changed_cargo_home_configuration_invalidates_selected_profile_evidence() -> Result<()> {
+    let root = fixture(
+        "//! Profile fixture.\n/// A public token.\n#[derive(Debug)]\npub struct Token;\n",
+        Some("library-v1"),
+    )?;
+    let home = tempfile::tempdir()?;
+    invoke(
+        root.path(),
+        &["verify"],
+        true,
+        &[("CARGO_HOME", home.path().as_os_str())],
+    )?;
+    invoke(
+        root.path(),
+        &["check", "--fail-on", "practice-failure"],
+        true,
+        &[("CARGO_HOME", home.path().as_os_str())],
+    )?;
+    fs::write(
+        home.path().join("config.toml"),
+        "[build]\nrustflags = ['--cfg', 'changed_profile_context']\n",
+    )?;
+    invoke(
+        root.path(),
+        &["check", "--fail-on", "practice-failure"],
+        false,
+        &[("CARGO_HOME", home.path().as_os_str())],
+    )?;
     Ok(())
 }

@@ -2,7 +2,7 @@
 
 `criteria.json` maps the original review exit criteria (phases 0–4) and their necessary cross-cutting obligations. Closure commits use steps 1–5; they are not acceptance certificates.
 
-Run `python3 acceptance/check.py` to audit the ledger and `python3 acceptance/check.py --release` for the final fail-closed gate. A release requires **every** criterion passed, followed by complete clean-checkout and packaged validation. Never turn a blocked criterion into passed by changing its wording or documenting its limitation. Any scope reduction requires an explicit decision, not silent removal.
+Run `bash acceptance/check.sh` to audit the ledger and `bash acceptance/check.sh --release` for the final fail-closed gate. A release requires **every** criterion passed, followed by complete clean-checkout and packaged validation. Never turn a blocked criterion into passed by changing its wording or documenting its limitation. Any scope reduction requires an explicit decision, not silent removal.
 
 Each passed row must cite commands, actual results, source revision, bounded scope and existing regression files. Native evidence locations and reproduction commands are in `validation.md`. A successful broad suite alone does not prove all criteria; end-to-end reporter parity, fault injection and independent label review need their own evidence. Machine checking catches missing evidence, not false claims.
 
@@ -18,14 +18,21 @@ The subsequent self-review uses the frozen `13889de` evaluator: source/complexit
 
 The following test consolidation reaches 155 registrations from 231, including both live fixtures. All retained suites and native evidence-contract campaigns pass; the unchanged-source coverage comparison loses no previously covered function spans or code regions. See `test-reduction-results.json` and `../docs/test-reduction.md` for counting scope, consolidation/removal rationale, coverage limitations and reproduction. This is not a permanent cap on new tests or a criterion closure.
 
-Additional checks:
+The pinned development shell provides Bash, jq and GNU time for the ledger, calibration and resource checks.
+
+```sh
+bash acceptance/test-ledger.sh
+bash acceptance/test-calibration.sh
+bash acceptance/calibration.sh
+bash acceptance/calibration.sh --release  # blocked pending independent study
+bash acceptance/profile.sh                # after native build and helper prewarming
+```
+
+The optional cross-project campaigns and their harness tests require Python 3.11 or later on PATH.
 
 ```sh
 python3 -m unittest discover -s acceptance -p 'test_*.py'
 python3 -m unittest discover -s scripts -p 'test_*.py'
-python3 acceptance/calibration.py
-python3 acceptance/calibration.py --release  # intentionally blocked pending independent study
-python3 acceptance/profile.py               # after native build/helper prewarming
 python3 acceptance/trust_campaign.py --output target/trust-new  # fresh directory; built rqlens required
 python3 acceptance/check_trust_t3.py target/trust-new            # current incomplete syntax profiles
 python3 acceptance/evidence_contract_campaign.py --output target/evidence-new  # fresh native policy fixtures
@@ -35,6 +42,6 @@ python3 acceptance/source_reporter_campaign.py --output target/source-reporters-
 python3 acceptance/trust_campaign.py --output target/expansion-new --tools source-expansion  # experimental, opt-in
 ```
 
-`resource-budgets.json` fixes the sampled workload ceilings; `resource-results.json` retains all three repetitions and source-snapshot identifiers. These synthetic observations are not a cross-language benchmark or a universal memory guarantee. The structural gate also rejects deleted criteria and remains active under `python -O`.
+`resource-budgets.json` fixes the sampled workload ceilings. `resource-results.json` records the original three repetitions and source-snapshot identifiers. The structural gate rejects deleted criteria.
 
 Known up-front external dependencies: independently reviewed held-out labels and behavior-pair intent review. GitHub authentication is delivery-only and cannot satisfy any acceptance criterion. Do not push until `--release` and the final native profiles pass.

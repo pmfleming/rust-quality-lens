@@ -308,22 +308,3 @@ pub(crate) fn inspect(id: Option<&str>) -> Result<Value> {
         "selected_profile": profile}),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn registry_is_finite_and_versioned_and_schema_uses_its_ids() -> Result<()> {
-        let registry = registry()?;
-        assert_eq!(
-            selection_schema()?["enum"].as_array().map(Vec::len),
-            Some(registry.profiles.len())
-        );
-        assert!(registry.select("library-v1").is_ok());
-        assert!(registry.select("not-a-profile").is_err());
-        assert!(validate_lint_name("clippy::restriction").is_err());
-        assert!(validate_lint_name("clippy::pedantic").is_err());
-        Ok(())
-    }
-}

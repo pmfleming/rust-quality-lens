@@ -1037,10 +1037,10 @@ mod macro_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        IdentityResolutionSummary, definition_location, file_uri, is_semantic_candidate,
-        percent_decode, percent_encode, resolve, uri_path, utf16_column_to_byte,
+        definition_location, file_uri, percent_decode, percent_encode, resolve, uri_path,
+        utf16_column_to_byte,
     };
-    use crate::config::{LensConfig, SemanticIdentityMode};
+    use crate::config::LensConfig;
     use crate::facts::{DependencyReferenceFact, FileFacts};
     use anyhow::Context;
     use serde_json::json;
@@ -1172,177 +1172,6 @@ mod tests {
     }
 
     #[test]
-    fn generated_navigation_prefers_local_origin_over_external_generator() -> anyhow::Result<()> {
-        let root = tempfile::tempdir()?;
-        let path = root.path().join("lib.rs");
-        fs::write(&path, "scanner::generate_code!();\n")?;
-        let mut index = super::DefinitionIndex::default();
-        index.modules.insert(
-            super::canonical_key(&path),
-            ("fixture::lib::protocol".into(), "protocol".into()),
-        );
-        let reference = DependencyReferenceFact {
-            raw_path: "crate::protocol::generated::Message".into(),
-            line: 2,
-            column: 0,
-        };
-        for local_first in [false, true] {
-            let mut uris = [
-                "file:///registry/generator.rs",
-                "rust-analyzer://macro/generated.rs",
-            ];
-            if local_first {
-                uris.reverse();
-            }
-            let virtual_locations = uris
-                .into_iter()
-                .map(|uri| super::DefinitionLocation {
-                    uri: uri.into(),
-                    line: 0,
-                    character: 0,
-                })
-                .collect();
-            let unresolved =
-                super::resolved_definitions(&reference, virtual_locations, &Default::default());
-            assert_eq!(unresolved.status, "unmapped_generated_definition");
-            let mut locations = vec![
-                super::DefinitionLocation {
-                    uri: "file:///registry/scanner/src/lib.rs".into(),
-                    line: 10,
-                    character: 7,
-                },
-                super::DefinitionLocation {
-                    uri: file_uri(&path),
-                    line: 0,
-                    character: 0,
-                },
-            ];
-            if local_first {
-                locations.reverse();
-            }
-            let resolved = super::resolved_definitions(&reference, locations, &index);
-            assert_eq!(resolved.status, "resolved_local");
-            assert_eq!(
-                resolved.target_module_id.as_deref(),
-                Some("fixture::lib::protocol")
-            );
-            assert_eq!(
-                resolved.symbol_identity.as_deref(),
-                Some("fixture::lib::protocol::Message")
-            );
-        }
-        let virtual_location = super::DefinitionLocation {
-            uri: "rust-analyzer://macro-expansion/generated.rs".into(),
-            line: 0,
-            character: 0,
-        };
-        let unresolved = super::resolved_definitions(&reference, vec![virtual_location], &index);
-        assert_eq!(unresolved.status, "unmapped_generated_definition");
-        assert!(unresolved.target_module_id.is_none());
-        let external = super::resolved_definitions(
-            &reference,
-            vec![super::DefinitionLocation {
-                uri: "file:///registry/external/lib.rs".into(),
-                line: 0,
-                character: 0,
-            }],
-            &index,
-        );
-        assert_eq!(external.status, "resolved_external");
-        assert_eq!(
-            super::reference_symbol("crate::protocol::generated::self"),
-            "generated"
-        );
-        assert_eq!(
-            super::reference_symbol("crate::protocol::generated::*"),
-            "generated"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn disabled_semantics_abstain_but_empty_scope_is_complete() {
-        for mode in [
-            SemanticIdentityMode::Auto,
-            SemanticIdentityMode::Disabled,
-            SemanticIdentityMode::Required,
-        ] {
-            assert!(IdentityResolutionSummary::disabled(mode, 0).complete);
-            let summary = IdentityResolutionSummary::disabled(mode, 1);
-            assert!(!summary.complete);
-            assert!(summary.reason.is_some());
-            assert_eq!(summary.unresolved_count, 1);
-        }
-        // Execution/cache telemetry must not change the semantic claim.
-        let mut summary = IdentityResolutionSummary::disabled(SemanticIdentityMode::Auto, 3);
-        let before = summary.to_json();
-        summary.cache_hit = true;
-        summary.duration_ms = 1234;
-        assert_eq!(before, summary.to_json());
-        assert!(before.get("duration_ms").is_none());
-        assert!(before.get("cache_hit").is_none());
-        assert_eq!(before["unresolved_by_status"]["resolution_not_run"], 3);
-        assert_eq!(
-            before["resolution_scope"],
-            "collected_dependency_references_only_not_inventory_completeness"
-        );
-        summary.unresolved_count = 2;
-        assert_ne!(
-            before,
-            summary.to_json(),
-            "semantic changes must stay visible"
-        );
-    }
-
-    #[test]
-    fn reference_resolution_never_promotes_partial_inventory() -> anyhow::Result<()> {
-        let mut fact = FileFacts::test_fact("src/lib.rs", "lib");
-        fact.identity_backend = "cargo_metadata".into();
-        fact.graph
-            .unsupported_patterns
-            .push("unexpanded item macro model!".into());
-        let source = crate::measurement::source_confidence_from_inventory(
-            &[std::path::PathBuf::from("src/lib.rs")],
-            &[fact],
-        );
-        assert_eq!(
-            source["inventory_scope"],
-            "authored_syntax_before_cfg_and_macro_expansion"
-        );
-        let mut confidence = serde_json::from_value(source)?;
-        let mut summary = IdentityResolutionSummary::disabled(SemanticIdentityMode::Auto, 0);
-        summary.apply_confidence(&mut confidence);
-        let wire = serde_json::to_value(&confidence)?;
-        assert_eq!(wire["complete"], false);
-        assert_eq!(wire["semantic_identity"]["complete"], true);
-        assert_eq!(
-            wire["unsupported_pattern"][0],
-            "unexpanded item macro model!"
-        );
-
-        summary.complete = false;
-        summary.reference_count = 1;
-        summary.unresolved_count = 1;
-        summary
-            .unresolved_by_status
-            .insert("unmapped_generated_definition".into(), 1);
-        summary.reason = Some("1 dependency references were not resolved".into());
-        summary.apply_confidence(&mut confidence);
-        let wire = serde_json::to_value(&confidence)?;
-        assert_eq!(wire["partial"], true);
-        assert_eq!(
-            wire["semantic_identity"]["unresolved_by_status"]["unmapped_generated_definition"],
-            1
-        );
-        assert!(
-            wire["missing_input"]
-                .as_array()
-                .is_some_and(|reasons| !reasons.is_empty())
-        );
-        Ok(())
-    }
-
-    #[test]
     fn source_locations_and_file_uris_preserve_coordinates() -> anyhow::Result<()> {
         let path = "/tmp/a project/src/über.rs";
         assert_eq!(percent_decode(&percent_encode(path)).as_deref(), Some(path));
@@ -1363,23 +1192,6 @@ mod tests {
         assert_eq!(location.line, 4);
         assert_eq!(location.character, 7);
         Ok(())
-    }
-
-    #[test]
-    fn bare_relative_roots_are_not_semantic_dependencies() {
-        let source = FileFacts::test_fact("/project/src/lib.rs", "lib");
-        let facts = [source.clone()];
-        for raw_path in ["crate", "self", "super", "crate::*"] {
-            assert!(!is_semantic_candidate(raw_path, &source, &facts));
-        }
-        assert!(is_semantic_candidate("crate::domain", &source, &facts));
-        let source = FileFacts::test_fact("/project/src/service.rs", "service");
-        let child = FileFacts::test_fact("/project/src/service/worker.rs", "service::worker");
-        assert!(is_semantic_candidate(
-            "worker::run",
-            &source,
-            &[source.clone(), child]
-        ));
     }
 
     fn required_config(root: &std::path::Path, name: &str) -> anyhow::Result<LensConfig> {

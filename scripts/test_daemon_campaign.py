@@ -28,16 +28,6 @@ class CampaignTests(unittest.TestCase):
         self.assertTrue(config["verification"]["locked"])
         self.assertNotIn("locked", config["rust"])
 
-    def test_default_build_uses_cargos_reported_executable(self):
-        message = campaign.json.dumps({"reason": "compiler-artifact", "target": {"name": "rqlens"},
-                                      "executable": "/custom-target/debug/rqlens"})
-        with patch.object(campaign.subprocess, "check_output", return_value=message) as build:
-            self.assertEqual(campaign.build_binary(), Path("/custom-target/debug/rqlens"))
-            arguments = build.call_args.args[0]
-            self.assertIn("--locked", arguments)
-            self.assertEqual(arguments[arguments.index("--target-dir") + 1],
-                             str(campaign.LENS / "target/campaign-tool-build"))
-
     def test_capture_freezes_binary_before_commands_can_replace_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

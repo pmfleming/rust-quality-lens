@@ -439,45 +439,6 @@ mod tests {
     }
 
     #[test]
-    fn hand_counted_repeated_operands_and_operators() -> TestResult {
-        // Operators: fn, (), :, ->, {}, +, +; operands: f, x, i32, i32, x, x, 1.
-        let metrics = file("fn f(x: i32) -> i32 { x + x + 1 }")?;
-        assert_counts(&metrics, [6, 7, 4, 7]);
-        assert_eq!(metrics.difficulty.map(super::Difficulty::get), Some(5.25));
-        assert_eq!(
-            metrics.effort.map(super::Effort::get),
-            Some(5.25 * 14.0 * 10_f64.log2())
-        );
-        assert_eq!(
-            serde_json::to_value(&metrics)?,
-            serde_json::json!({
-                "distinct_operators": 6, "total_operators": 7,
-                "distinct_operands": 4, "total_operands": 7,
-                "vocabulary": 10, "length": 14,
-                "volume": 14.0 * 10_f64.log2(),
-                "difficulty": 5.25, "effort": 5.25 * 14.0 * 10_f64.log2()
-            })
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn ignores_layout_comments_and_attributes_not_literal_contents() -> TestResult {
-        let plain = file("fn f() { let x = 1; x + x; }")?;
-        let decorated = file(
-            "#![allow(unused)]\n/// doc operators + -\n#[inline]\nfn f ( ) { /* x */ let x=1; // hello\nx + x; }",
-        )?;
-        assert_eq!(
-            serde_json::to_value(plain)?,
-            serde_json::to_value(decorated)?
-        );
-        let literals =
-            file(r##"fn f() { ("+ // fn", r#"+ // fn"#, b"+ // fn", 'x', b'x', 1u8, 1); }"##)?;
-        assert_counts(&literals, [5, 11, 8, 8]);
-        Ok(())
-    }
-
-    #[test]
     fn handles_compound_operators_generics_lifetimes_and_raw_identifiers() -> TestResult {
         let syntax: syn::Expr = syn::parse_str("a >>= 1")?;
         assert_counts(&measure(&syntax), [1, 1, 2, 2]);
@@ -513,25 +474,6 @@ mod tests {
             assert_counts(&measure(&syntax), expected);
         }
         assert_counts(&file("const X: i32 = 1;")?, [4, 4, 3, 3]);
-        Ok(())
-    }
-
-    #[test]
-    fn zero_and_undefined_cases_are_explicit_and_json_safe() -> TestResult {
-        let empty = file("// no program")?;
-        assert_counts(&empty, [0, 0, 0, 0]);
-        assert_eq!(empty.effort.map(super::Effort::get), Some(0.0));
-        let operators = measure(&syn::parse_str::<syn::Expr>("{}")?);
-        assert_counts(&operators, [1, 1, 0, 0]);
-        assert_eq!(operators.volume.get(), 0.0);
-        assert_eq!(operators.difficulty, None);
-        assert_eq!(operators.effort, None);
-        assert_eq!(
-            serde_json::to_value(operators)?["effort"],
-            serde_json::Value::Null
-        );
-        let operand = measure(&syn::parse_str::<syn::Expr>("42")?);
-        assert_eq!(operand.effort.map(super::Effort::get), Some(0.0));
         Ok(())
     }
 

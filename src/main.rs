@@ -31,8 +31,6 @@ mod performance;
 mod policy;
 mod producers;
 mod profiles;
-#[cfg(test)]
-mod refactor_behavior_tests;
 mod review;
 mod risk_model;
 mod sarif;

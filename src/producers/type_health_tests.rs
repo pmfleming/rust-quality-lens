@@ -1,5 +1,4 @@
-use crate::facts::{FileFacts, ImplFact, TypeFact, TypeImplIndex, impl_identity};
-use std::collections::BTreeSet;
+use crate::facts::{FileFacts, ImplFact, TypeFact, TypeImplIndex};
 
 #[test]
 fn missing_type_constraints_do_not_mean_no_constraints() {
@@ -67,17 +66,4 @@ fn type_implementations_are_package_and_target_local() -> anyhow::Result<()> {
         );
     }
     Ok(())
-}
-
-#[test]
-fn ambiguous_implementation_names_are_not_joined() {
-    let definitions = BTreeSet::from(["a::Widget".into(), "b::Widget".into()]);
-    let imp = ImplFact {
-        type_name: "Widget".into(),
-        qualified_type_name: "Widget".into(),
-        module_key: "elsewhere".into(),
-        path: "elsewhere.rs".into(),
-        method_count: 1,
-    };
-    assert!(impl_identity(&imp, &definitions).is_none());
 }

@@ -356,44 +356,10 @@ fn finding(value: &Value) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        map_node, operational, practice, reliability, type_health_rows, validate_artifact,
-    };
+    use super::{map_node, type_health_rows, validate_artifact};
     use crate::measurement::MODEL_VERSION;
     use anyhow::Result;
     use serde_json::{Value, json};
-
-    #[test]
-    fn finding_status_domains_remain_distinct() {
-        type Validator = fn(&Value) -> Result<()>;
-        for (validate, field, allowed) in [
-            (
-                practice as Validator,
-                "status",
-                &["passed", "failed", "unavailable", "timed-out", "skipped"][..],
-            ),
-            (
-                reliability as Validator,
-                "scope",
-                &["production", "test"][..],
-            ),
-            (
-                operational as Validator,
-                "status",
-                &["healthy", "breached", "unknown"][..],
-            ),
-        ] {
-            let mut row = json!({"rule_id": "test", "severity": "warning"});
-            for value in allowed {
-                row[field] = json!(value);
-                assert!(validate(&row).is_ok(), "{value}");
-            }
-            for value in [Value::Null, json!(1), json!("unrecognized")] {
-                row[field] = value;
-                assert!(validate(&row).is_err());
-            }
-        }
-    }
 
     #[test]
     fn type_health_does_not_validate_unknown_counts_as_zero() -> Result<()> {

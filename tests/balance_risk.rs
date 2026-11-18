@@ -118,26 +118,3 @@ fn unknowns_missing_inputs_and_bad_selections_never_look_balanced() -> Result<()
     run(root.path(), &["measure", "balance-risk"], false)?;
     Ok(())
 }
-
-#[test]
-fn opt_in_disabled_and_artifact_schema_are_explicit() -> Result<()> {
-    let root = fixture("fn unrelated() {}")?;
-    fs::write(
-        root.path().join("rqlens.toml"),
-        "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n",
-    )?;
-    let row = measure(root.path())?;
-    assert_eq!(row["data"]["status"], "disabled");
-    assert_eq!(row["data"]["summary"]["pair_count"], 0);
-    assert!(row["data"]["summary"]["manual_sites"].is_null());
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(["artifact-schema", "balance-risk"])
-        .output()?;
-    assert!(output.status.success());
-    let schema: Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(
-        schema["properties"]["data"]["properties"]["model_version"]["const"],
-        1
-    );
-    Ok(())
-}

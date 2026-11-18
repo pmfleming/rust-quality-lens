@@ -294,43 +294,6 @@ fn native_unknown_missing_stale_and_disabled_evidence_never_becomes_zero() -> Re
 }
 
 #[test]
-fn excluded_unknown_parent_cannot_certify_an_included_child_scope() -> Result<()> {
-    let root = fixture("", None, &[DOCS])?;
-    fs::write(
-        root.path().join("src/lib.rs"),
-        "#[cfg_attr(any(), doc(hidden))] pub mod child;",
-    )?;
-    fs::write(
-        root.path().join("src/child.rs"),
-        "/// Documented child.\npub fn value() -> u8 { 3 }",
-    )?;
-    configure(
-        root.path(),
-        None,
-        &[DOCS],
-        "error",
-        "exclude_paths=['src/lib.rs']\n",
-    )?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    assert_eq!(
-        evaluation(&read(root.path(), "policy_report.json")?, DOCS)?["status"],
-        "incomplete"
-    );
-    fs::write(
-        root.path().join("src/lib.rs"),
-        "/// Child module.\npub mod child;",
-    )?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], true)?;
-    assert_eq!(
-        evaluation(&read(root.path(), "policy_report.json")?, DOCS)?["observed"],
-        0
-    );
-    Ok(())
-}
-
-#[test]
 fn native_waivers_and_path_exclusions_are_preserved_in_sarif_and_policy() -> Result<()> {
     let root = fixture("pub struct Missing;", None, &[DOCS])?;
     configure(
@@ -498,51 +461,6 @@ fn unavailable_profile_backend_never_establishes_a_stable_api_zero() -> Result<(
     Ok(())
 }
 
-#[test]
-fn package_exclusion_retains_observations_but_cannot_repair_failed_compilation_scope() -> Result<()>
-{
-    let root = fixture(REPAIRED, Some("library-v1"), &[DEBUG])?;
-    let manifest = root.path().join("Cargo.toml");
-    fs::write(
-        &manifest,
-        fs::read_to_string(&manifest)?.replace("[workspace]", "[workspace]\nmembers=['bad']"),
-    )?;
-    fs::create_dir_all(root.path().join("bad/src"))?;
-    fs::write(
-        root.path().join("bad/Cargo.toml"),
-        "[package]\nname='bad'\nversion='0.0.0'\nedition='2024'\n",
-    )?;
-    fs::write(
-        root.path().join("bad/src/lib.rs"),
-        "//! Bad package.\n/// Missing Debug.\npub struct Missing;\n",
-    )?;
-    configure(
-        root.path(),
-        Some("library-v1"),
-        &[DEBUG],
-        "error",
-        "exclude_packages=['bad']\n",
-    )?;
-    format(root.path())?;
-    invoke(root.path(), &["verify"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    let policy = read(root.path(), "policy_report.json")?;
-    let evaluation = evaluation(&policy, DEBUG)?;
-    assert_eq!(evaluation["status"], "incomplete");
-    assert_eq!(evaluation["observed_findings"], 0);
-    assert_eq!(evaluation["excluded"], 1);
-    let finding = policy["api_findings"]
-        .as_array()
-        .context("findings")?
-        .iter()
-        .find(|finding| finding["rule_id"] == DEBUG)
-        .context("Debug finding")?;
-    assert_eq!(finding["package_name"], "bad");
-    assert_eq!(finding["policy_scope"]["included"], false);
-    assert_projection(root.path(), &policy, DEBUG)?;
-    Ok(())
-}
-
 fn unsupported_profile(mut practices: Value, mutation: &str) -> Result<Value> {
     let check = practices["data"]["checks"]
         .as_array_mut()
@@ -601,5 +519,72 @@ fn missing_capability_and_arbitrary_compiler_ids_do_not_gain_negative_coverage()
             "incomplete"
         );
     }
+    Ok(())
+}
+
+fn custom_api_fixture(source: &str) -> Result<tempfile::TempDir> {
+    let root = tempfile::tempdir()?;
+    fs::create_dir(root.path().join("api"))?;
+    fs::write(root.path().join("api/entry.rs"), source)?;
+    fs::write(
+        root.path().join("Cargo.toml"),
+        "[package]\nname='api-policy-contract'\nversion='0.0.0'\nedition='2024'\n[lib]\npath='api/entry.rs'\n[workspace]\n",
+    )?;
+    fs::write(
+        root.path().join("rqlens.toml"),
+        format!(
+            "source_roots=['api']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n[policy.rules.\"{DOCS}\"]\nlevel='error'\nmax=0\n"
+        ),
+    )?;
+    Ok(root)
+}
+
+#[test]
+fn shared_source_cannot_be_excluded_by_only_one_hidden_or_test_mount() -> Result<()> {
+    for excluded_mount in ["#[doc(hidden)]", "#[cfg(test)]"] {
+        let root = custom_api_fixture(&format!(
+            "//! Public crate.\n{excluded_mount}\n#[path=\"shared.rs\"]\nmod excluded;\n/// Visible production API.\n#[path=\"shared.rs\"]\npub mod exposed;\n"
+        ))?;
+        fs::write(
+            root.path().join("api/shared.rs"),
+            "pub fn undocumented() {}\n",
+        )?;
+        invoke(root.path(), &["measure", "api-health"], true)?;
+        invoke(root.path(), &["check"], false)?;
+        let report = read(root.path(), "policy_report.json")?;
+        let evaluated = evaluation(&report, DOCS)?;
+        assert!(
+            matches!(
+                evaluated["status"].as_str(),
+                Some("incomplete" | "exceeded")
+            ),
+            "one excluded mount cannot hide the same file's production obligation: {evaluated}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn incomplete_manifest_target_fallback_cannot_certify_a_custom_crate_root() -> Result<()> {
+    let root = custom_api_fixture(
+        "/// A documented item, but the actual crate root has no docs.\npub fn known() {}\n",
+    )?;
+    fs::create_dir(root.path().join("src"))?;
+    fs::write(root.path().join("src/main.rs"), "fn main() {}\n")?;
+    let manifest = root.path().join("Cargo.toml");
+    let original = fs::read_to_string(&manifest)?;
+    fs::write(
+        manifest,
+        format!("{original}\n[dependencies]\nunavailable={{path='absent-dependency'}}\n"),
+    )?;
+    invoke(root.path(), &["measure", "api-health"], true)?;
+    invoke(root.path(), &["check"], false)?;
+    let report = read(root.path(), "policy_report.json")?;
+    let evaluated = evaluation(&report, DOCS)?;
+    assert_eq!(
+        evaluated["status"], "incomplete",
+        "partial manifest target discovery must not misclassify the custom root as an ordinary documented module"
+    );
+    assert_eq!(evaluated["observed"], Value::Null);
     Ok(())
 }

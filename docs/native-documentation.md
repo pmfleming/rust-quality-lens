@@ -39,8 +39,8 @@ to a later unsafe operation.
 
 ## Regression evidence
 
-`tests/style_doc_contract.rs` checks the published API/reliability artifacts through
-the installed CLI interface. Helper tests cover lexical/documentation edge cases.
+`tests/native_documentation.rs` checks the published API and reliability artifacts
+through the CLI. Helper tests cover lexical and documentation edge cases.
 The two-project campaign additionally exercises Scratchpad's Windows
 `WaitForMultipleObjects` rationale; this is syntax validation on Linux, not Windows
 execution or a soundness proof. See `style-step-2-lens.md` and Scratchpad's

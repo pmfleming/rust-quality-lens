@@ -96,36 +96,6 @@ fn unknown_paths_do_not_manufacture_balanced_or_leaking_continuations() -> Resul
 }
 
 #[test]
-fn sites_are_receiver_specific_and_function_local_with_baseline_warnings() -> Result<()> {
-    let row = analyze(
-        &pair(),
-        "fn a(s: &mut S) { s.enter(); } fn b(s: &mut S) { s.leave(); } fn c() { other.enter(); other.leave(); }",
-    )?;
-    assert_eq!(row["observed_manual_sites"], 1);
-    assert_eq!(potential(&row), 2);
-    let row = report("s.enter(); s.leave(); fn nested(s: &mut S) { s.enter(); s.leave(); }")?;
-    assert_eq!(row["observed_manual_sites"], 2);
-    assert_eq!(row["functions"].as_array().map(Vec::len), Some(2));
-    assert_eq!(row["manual_sites_increase"], 1);
-    assert_eq!(
-        row["findings"][0]["rule_id"],
-        "rust.balance.manual-sites-increase"
-    );
-    assert_eq!(potential(&row), 0);
-    let row = report("return; s.enter();")?;
-    assert_eq!(
-        row["observed_manual_sites"], 1,
-        "authored sites include unreachable code"
-    );
-    assert_eq!(
-        potential(&row),
-        0,
-        "unreachable entry is not a potential leaking path"
-    );
-    Ok(())
-}
-
-#[test]
 fn unsupported_scope_and_missing_matches_abstain() -> Result<()> {
     for source in [
         "#[cfg(test)] fn f(s: &mut S) { s.enter(); s.leave(); }",

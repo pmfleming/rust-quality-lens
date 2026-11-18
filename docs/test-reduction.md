@@ -118,8 +118,9 @@ Strict self policy still exits 1 on `configured-rules`, `partial`,
 test/practice failure lists. Release audit remains blocked. No E2/E3/E4/E6, T4 or
 platform criterion is closed; no daemon project was touched.
 
-Raw evidence, starting test-source snapshots, commands' logs and LLVM exports are
-retained in `target/test-reduction/`. Recheck the recorded count/coverage comparison:
+Raw evidence, starting test-source snapshots, command logs and LLVM exports were
+retained in `target/test-reduction/`. Use revision `824f7b7` for the archived
+historical auditor and the matching acceptance suite.
 
 ```sh
 python3 acceptance/audit_test_reduction.py \

@@ -114,14 +114,3 @@ fn entropy_contribution(share: f64) -> f64 {
         -share * share.log2()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::entropy_contribution;
-
-    #[test]
-    fn entropy_contribution_is_zero_for_absent_change() {
-        assert_eq!(entropy_contribution(0.0), 0.0);
-        assert_eq!(entropy_contribution(0.5), 0.5);
-    }
-}

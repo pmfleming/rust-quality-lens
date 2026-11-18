@@ -181,7 +181,7 @@ fn pinned_channel(project_root: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_version, pinned_channel};
+    use super::parse_version;
 
     #[test]
     fn versions_accept_release_and_channel_forms() {
@@ -214,16 +214,5 @@ mod tests {
             assert_eq!(checks[0]["status"], expected, "{release:?}");
             assert_eq!(checks[1]["status"], "passed");
         }
-    }
-
-    #[test]
-    fn reads_toml_toolchain_with_an_if_let_guard() -> anyhow::Result<()> {
-        let root = tempfile::tempdir()?;
-        std::fs::write(
-            root.path().join("rust-toolchain.toml"),
-            "[toolchain]\nchannel = \"1.95.0\"\n",
-        )?;
-        assert_eq!(pinned_channel(root.path()).as_deref(), Some("1.95.0"));
-        Ok(())
     }
 }

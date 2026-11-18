@@ -208,20 +208,6 @@ fn failed_compilation_does_not_parse_prior_successful_output() -> Result<()> {
     );
     Ok(())
 }
-#[test]
-fn external_exports_globs_and_cycles_remain_explicit_partial_graphs() -> Result<()> {
-    let root = fixture(
-        "//! Crate.\npub use std::collections::HashMap;\npub mod exports { pub use crate::exports as again; }\nmod definitions { pub struct Local; }\npub use definitions::*;\n",
-    )?;
-    let report = measure(root.path(), true, &[])?;
-    assert_eq!(report["summary"]["status"], "partial");
-    assert!(report["summary"]["item_count"].is_null());
-    let limits = report["contexts"][0]["inventory"]["limitations"].to_string();
-    assert!(limits.contains("cyclic"), "{limits}");
-    assert!(limits.contains("glob"), "{limits}");
-    assert!(limits.contains("external/stripped"), "{limits}");
-    Ok(())
-}
 fn dependency(root: &Path, package: &str, library: &str, source: &str) -> Result<()> {
     let manifest = root.join("Cargo.toml");
     let text =
@@ -390,23 +376,20 @@ fn standard_profile_environment_change_rejects_reuse_of_executed_lint_evidence()
         .args(["fmt", "--all"])
         .output()?;
     assert!(format.status.success());
+    let inactive = &[("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "false")];
+    let active = &[("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "true")];
     assert!(
-        run(
-            root.path(),
-            &["verify"],
-            false,
-            &[("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "true")]
-        )?
-        .status
-        .success()
+        run(root.path(), &["verify"], false, inactive)?
+            .status
+            .success()
     );
     let original = read(root.path(), "rust_practices.json")?;
-    let changed = run(
-        root.path(),
-        &["check"],
-        false,
-        &[("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "false")],
-    )?;
+    assert!(
+        run(root.path(), &["check"], false, inactive)?
+            .status
+            .success()
+    );
+    let changed = run(root.path(), &["check"], false, active)?;
     assert!(!changed.status.success());
     let policy = read(root.path(), "policy_report.json")?;
     assert!(
@@ -425,5 +408,23 @@ fn standard_profile_environment_change_rejects_reuse_of_executed_lint_evidence()
         read(root.path(), "rust_practices.json")?["input_fingerprint"],
         original["input_fingerprint"]
     );
+    assert!(
+        run(root.path(), &["verify"], false, active)?
+            .status
+            .success()
+    );
+    assert!(
+        !run(root.path(), &["check"], false, active)?
+            .status
+            .success()
+    );
+    let repaired = read(root.path(), "policy_report.json")?;
+    let evaluation = repaired["policy_rule_evaluations"]
+        .as_array()
+        .context("rule evaluations after verification")?
+        .iter()
+        .find(|row| row["rule_id"] == "rust.api.public-debug")
+        .context("Debug rule after verification")?;
+    assert_eq!(evaluation["observed_findings"], 1);
     Ok(())
 }

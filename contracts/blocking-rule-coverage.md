@@ -115,9 +115,9 @@ practice check. This scoped addition does not close the broader E2/E3/E4/E6 gaps
   independent and unchanged. Exclusions and waivers retain standard selection
   metadata; they cannot manufacture missing execution evidence.
 
-`tests/api_policy.rs`, `tests/style_api_contract.rs` and
-`rust_helpers/tests/api_documentation.rs` exercise real producer/policy/SARIF
-positive, repaired-negative, missing/unsupported/failed and applicability cases.
+`tests/api_policy.rs` exercises the real producer, policy and SARIF for positive,
+repaired, missing, unsupported and failed evidence. The helper contract in
+`rust_helpers/tests/api_documentation.rs` covers classification of test-only scope.
 Clippy super/test, enum, prelude and public-reexport behavior is tested; all Google
 C++/reviewer exceptions are not claimed. See `docs/style-step-4-lens.md` for actual
 statuses and limits. The native API envelope now adds explicit rule coverage and

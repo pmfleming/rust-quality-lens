@@ -112,7 +112,8 @@ These are historical counts for this refactor. The subsequent
 - The previous 28 policy-ingestion cases, 19 practice cases, ten malformed-diagnostic
   cases, six source/import agreement cases and 30 rejection cases still pass.
 
-Reproduce after workspace tests have created the existing CLI fixtures:
+Use revision `824f7b7` for the archived comparison harness. Reproduce after
+workspace tests have created the existing CLI fixtures.
 
 ```sh
 nix develop --offline --no-write-lock-file --command python3 \

@@ -157,14 +157,3 @@ fn crap_score(complexity: usize, coverage_percent: f64) -> f64 {
     let uncovered = 1.0 - (coverage_percent / 100.0).clamp(0.0, 1.0);
     round2(complexity.powi(2) * uncovered.powi(3) + complexity)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::crap_score;
-
-    #[test]
-    fn crap_collapses_to_complexity_at_full_coverage() {
-        assert_eq!(crap_score(12, 100.0), 12.0);
-        assert_eq!(crap_score(12, 0.0), 156.0);
-    }
-}

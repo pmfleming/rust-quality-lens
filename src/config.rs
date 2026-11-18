@@ -1277,40 +1277,8 @@ pub(crate) fn config_schema() -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        LensConfig, PolicyConfig, PolicyRule, PolicyRuleLevel, PolicyWaiver, RawConfig,
-        VerificationConfig, metadata_source_roots,
-    };
-    use serde_json::json;
+    use super::{PolicyConfig, PolicyRule, PolicyRuleLevel, PolicyWaiver, RawConfig};
     use std::collections::BTreeMap;
-
-    #[test]
-    fn verification_defaults_and_explicit_overrides_share_one_definition() -> anyhow::Result<()> {
-        let empty: VerificationConfig = toml::from_str("")?;
-        assert_eq!(
-            serde_json::to_value(empty.normalized())?,
-            serde_json::to_value(VerificationConfig::default())?
-        );
-        let supplied: VerificationConfig = toml::from_str(
-            "timeout_seconds = 0\nworkspace = false\nall_targets = false\nlocked = true\nflaky_test_runs = 0\nfuzz_seconds = 0\nfeatures = ['dbus']\n",
-        )?;
-        let expected = VerificationConfig {
-            timeout_seconds: 1,
-            workspace: false,
-            all_targets: false,
-            locked: true,
-            flaky_test_runs: 1,
-            fuzz_seconds: 1,
-            features: vec!["dbus".into()],
-            ..VerificationConfig::default()
-        };
-        assert_eq!(
-            serde_json::to_value(supplied.normalized())?,
-            serde_json::to_value(expected)?
-        );
-        cargo_arguments_preserve_reproducible_workspace_scope();
-        Ok(())
-    }
 
     #[test]
     fn policy_waivers_are_scoped_and_time_bounded() {
@@ -1375,105 +1343,6 @@ verification = {
         };
         assert!(verification.workspace);
         assert!(!verification.all_targets);
-        Ok(())
-    }
-
-    #[test]
-    fn project_root_is_canonicalized_for_stable_path_identity() -> anyhow::Result<()> {
-        let root = tempfile::tempdir()?;
-        let project = root.path().join("project");
-        let config_dir = root.path().join("config");
-        std::fs::create_dir_all(project.join("src"))?;
-        std::fs::create_dir_all(&config_dir)?;
-        std::fs::write(project.join("src/lib.rs"), "")?;
-        std::fs::write(
-            config_dir.join("rqlens.toml"),
-            "project_root = \"../project/../project\"\n",
-        )?;
-        let config = LensConfig::load(Some(config_dir.join("rqlens.toml")))?;
-        assert_eq!(config.project_root, std::fs::canonicalize(project)?);
-        cargo_metadata_discovers_local_package_source_roots(&config.project_root)
-    }
-
-    #[test]
-    fn ignored_test_selection_is_explicit_and_does_not_change_discovery_or_doctests() {
-        let default = VerificationConfig::default();
-        assert_eq!(
-            default.cargo_test_arguments(),
-            default.cargo_arguments("test", true, false)
-        );
-        let opted_in = VerificationConfig {
-            include_ignored: true,
-            ..default.clone()
-        };
-        assert_eq!(opted_in.test_harness_arguments(), ["--include-ignored"]);
-        let mut expected = default.cargo_test_arguments();
-        expected.extend(["--".into(), "--include-ignored".into()]);
-        assert_eq!(opted_in.cargo_test_arguments(), expected);
-        for (command, targets, docs) in [
-            ("test", true, false),
-            ("test", false, true),
-            ("check", true, false),
-        ] {
-            assert_eq!(
-                opted_in.cargo_arguments(command, targets, docs),
-                default.cargo_arguments(command, targets, docs)
-            );
-        }
-    }
-
-    fn cargo_arguments_preserve_reproducible_workspace_scope() {
-        let verification = VerificationConfig {
-            locked: true,
-            features: vec!["serde".to_string(), "cli".to_string()],
-            exclude: vec!["generated".to_string()],
-            ..VerificationConfig::default()
-        };
-        assert_eq!(
-            verification.cargo_arguments("test", true, false),
-            [
-                "test",
-                "--workspace",
-                "--all-targets",
-                "--features",
-                "serde,cli",
-                "--locked",
-                "--exclude",
-                "generated",
-            ]
-        );
-    }
-
-    fn cargo_metadata_discovers_local_package_source_roots(
-        application: &std::path::Path,
-    ) -> anyhow::Result<()> {
-        let helper = application.join("crates/helper");
-        std::fs::create_dir_all(application.join("src"))?;
-        std::fs::create_dir_all(helper.join("src"))?;
-        let metadata = json!({
-            "packages": [
-                {
-                    "manifest_path": application.join("Cargo.toml"),
-                    "targets": [
-                        {"src_path": application.join("src/lib.rs")},
-                        {"src_path": application.join("tools/custom.rs")}
-                    ]
-                },
-                {
-                    "manifest_path": helper.join("Cargo.toml"),
-                    "targets": [{"src_path": helper.join("src/lib.rs")}]
-                },
-                {
-                    "manifest_path": "/outside/registry/dependency/Cargo.toml",
-                    "targets": [{"src_path": "/outside/registry/dependency/src/lib.rs"}]
-                }
-            ]
-        });
-        let roots = metadata_source_roots(application, &metadata);
-        assert!(roots.contains(&application.join("src")));
-        assert!(roots.contains(&application.join("tools")));
-        assert!(roots.contains(&helper.join("src")));
-        assert_eq!(roots.len(), 3);
         Ok(())
     }
 }

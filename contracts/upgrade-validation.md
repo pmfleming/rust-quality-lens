@@ -16,7 +16,7 @@ The five implementation iterations correspond to review phases 0–4. They are n
 | QML two 8000-line clone candidates, no context cache | 61 ms | 68 ms | 130528 KiB |
 | Rust 100 generated files, source-only hotspots, separate CLI processes | 499 ms | 505 ms | 54176 KiB (children) |
 
-These are different workloads, **not a language/lens speed ranking**. Binaries/helpers were prebuilt; OS/JIT caches may be warm. RSS peaks are cumulative and cannot attribute all memory to the last sample. Reproduce with TS `npm run bench`, QML `npm run benchmark:clones`, and Rust `python3 scripts/benchmark-measure.py` after building. QML reported complete clone coverage and zero omitted groups/windows in these samples. Existing bounded-work regression tests remain authoritative.
+These are different workloads, **not a language/lens speed ranking**. Binaries/helpers were prebuilt; OS/JIT caches may be warm. RSS peaks are cumulative and cannot attribute all memory to the last sample. Reproduce with TS `npm run bench`, QML `npm run benchmark:clones`, and Rust `bash scripts/benchmark-measure.sh` after building. QML reported complete clone coverage and zero omitted groups/windows in these samples. Existing bounded-work regression tests remain authoritative.
 
 ## Known unmet checks
 - Live Qt oracle/CMake integration could not start: required Nix Qt/CMake dependency builds were unavailable offline. The clean Node-only QML package campaign passed.

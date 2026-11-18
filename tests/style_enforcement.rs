@@ -62,37 +62,6 @@ fn practice_status(document: &Value, rule: &str) -> Result<Value> {
 }
 
 #[test]
-fn practices_only_publishes_fresh_passing_evidence_and_policy() -> Result<()> {
-    let root = fixture(CLEAN, "")?;
-    // Invalid previous reports must be replaced, not reused as enforcement input.
-    fs::create_dir(root.path().join("analysis"))?;
-    for file in ["rust_practices.json", "policy_report.json"] {
-        fs::write(root.path().join("analysis").join(file), "stale sentinel")?;
-    }
-    invoke(root.path(), &["enforce", "--practices-only"], true)?;
-    let practices = report(root.path(), "rust_practices.json")?;
-    for rule in [
-        "rust.official.rustfmt",
-        "rust.official.cargo-check",
-        "rust.official.clippy",
-        "rust.official.tests",
-        "rust.official.doctests",
-        "rust.official.rustdoc",
-    ] {
-        assert_eq!(practice_status(&practices, rule)?, "passed", "{rule}");
-    }
-    let policy = report(root.path(), "policy_report.json")?;
-    assert_eq!(policy["passed"], true);
-    assert_eq!(
-        policy["enabled_policies"],
-        serde_json::json!(["practice-failure"])
-    );
-    assert_eq!(policy["failed_policies"], serde_json::json!([]));
-    assert!(!root.path().join("analysis/hotspots.json").exists());
-    Ok(())
-}
-
-#[test]
 fn verify_is_report_only_but_enforce_blocks_and_recovers_after_format_fix() -> Result<()> {
     let root = fixture("pub fn answer()->u8{42}\n", "")?;
     let verified = invoke(root.path(), &["verify"], true)?;
@@ -203,28 +172,24 @@ fn full_enforcement_also_refreshes_practices() -> Result<()> {
 }
 
 #[test]
-fn enabled_clippy_lints_block_the_combined_workflow() -> Result<()> {
-    let root = fixture(
-        "pub fn length(input: &Vec<u8>) -> usize {\n    input.len()\n}\n",
-        "",
-    )?;
-    invoke(root.path(), &["enforce", "--practices-only"], false)?;
-    assert_eq!(
-        practice_status(
-            &report(root.path(), "rust_practices.json")?,
-            "rust.official.clippy"
-        )?,
-        "failed"
-    );
-    assert_eq!(report(root.path(), "policy_report.json")?["passed"], false);
-    Ok(())
-}
-
-#[test]
 fn practices_only_preserves_configured_source_rules_and_requires_their_evidence() -> Result<()> {
+    const TEST_MODULE: &str = "#[cfg(test)]\nmod fixture_checks;\n";
     let root = fixture(
-        "pub fn read(input: Option<u8>) -> u8 {\n    input.unwrap()\n}\n",
+        &format!("pub fn read(input: Option<u8>) -> u8 {{\n    input.unwrap()\n}}\n{TEST_MODULE}"),
         "[policy.rules.\"rust.reliability.unwrap\"]\nlevel = 'error'\nmax = 0\n",
+    )?;
+    fs::write(
+        root.path().join("src/fixture_checks.rs"),
+        r#"#[test]
+fn reads_fixture() -> Result<(), &'static str> {
+    let fixture = std::hint::black_box(Some(42));
+    if fixture.unwrap() == 42 {
+        Ok(())
+    } else {
+        Err("unexpected fixture value")
+    }
+}
+"#,
     )?;
     invoke(root.path(), &["enforce", "--practices-only"], false)?;
     let missing = report(root.path(), "policy_report.json")?;
@@ -251,7 +216,11 @@ fn practices_only_preserves_configured_source_rules_and_requires_their_evidence(
         measured["policy_rule_evaluations"][0]["rule_id"],
         "rust.reliability.unwrap"
     );
-    assert_eq!(measured["policy_rule_evaluations"][0]["status"], "exceeded");
+    assert_eq!(
+        measured["policy_rule_evaluations"][0]["status"], "exceeded",
+        "{}",
+        measured["policy_rule_evaluations"]
+    );
     assert_eq!(
         measured["failed_policies"],
         serde_json::json!(["configured-rules"])
@@ -264,7 +233,10 @@ fn practices_only_preserves_configured_source_rules_and_requires_their_evidence(
     );
 
     // Practices refresh alone must not turn stale source evidence into a pass.
-    fs::write(root.path().join("src/lib.rs"), CLEAN)?;
+    fs::write(
+        root.path().join("src/lib.rs"),
+        format!("{CLEAN}{TEST_MODULE}"),
+    )?;
     invoke(root.path(), &["enforce", "--practices-only"], false)?;
     let stale = report(root.path(), "policy_report.json")?;
     assert_eq!(stale["policy_rule_evaluations"][0]["status"], "incomplete");
@@ -273,6 +245,15 @@ fn practices_only_preserves_configured_source_rules_and_requires_their_evidence(
     invoke(root.path(), &["enforce", "--practices-only"], true)?;
     let repaired = report(root.path(), "policy_report.json")?;
     assert_eq!(repaired["policy_rule_evaluations"][0]["status"], "passed");
+    assert_eq!(repaired["policy_rule_evaluations"][0]["observed"], 0);
+    assert!(
+        repaired["reliability_out_of_scope"]
+            .as_array()
+            .context("out-of-scope reliability findings")?
+            .iter()
+            .any(|finding| finding["rule_id"] == "rust.reliability.unwrap"
+                && finding["path"] == "src/fixture_checks.rs")
+    );
     assert_eq!(repaired["passed"], true);
     Ok(())
 }

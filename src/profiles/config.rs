@@ -204,33 +204,3 @@ pub(crate) fn schema() -> Value {
                 "budgets": {"type": "object", "propertyNames": {"enum": METRICS}, "additionalProperties": {"type": "integer", "minimum": 0}, "default": {}}}}}
     }})
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ProfileConfig;
-    use anyhow::Result;
-    #[test]
-    fn profiles_reject_ambiguous_scope_and_impossible_budgets() -> Result<()> {
-        let valid = "[[compatibility]]\nid='minimal'\nno_default_features=true\n[[resources]]\nid='build'\nkind='build'\nrelease=true\n";
-        let config: ProfileConfig = toml::from_str(valid)?;
-        config.validate()?;
-        for source in [
-            valid.replace("id='build'", "id='minimal'"),
-            valid.replace(
-                "no_default_features=true",
-                "no_default_features=true\nall_features=true",
-            ),
-            valid.replace("release=true", "budgets={peak_rss_bytes=10}"),
-            valid.replace("release=true", "runs=2"),
-            valid.replace("release=true", "instrumented_metrics=['invented']"),
-        ] {
-            assert!(
-                toml::from_str::<ProfileConfig>(&source)?
-                    .validate()
-                    .is_err()
-            );
-        }
-        assert!(toml::from_str::<ProfileConfig>("[[compatibility]]\nid='x'\ntyop=true").is_err());
-        Ok(())
-    }
-}

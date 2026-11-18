@@ -1,10 +1,10 @@
-"""Inventory integrity and campaign-oracle regressions; not E2 rule certification."""
+"""Check the blocking-rule inventory and its regression evidence references."""
 import json
 from pathlib import Path
 import re
 import unittest
 
-from evidence_contract_campaign import FILES, cases, expected, mutate
+from evidence_contract_campaign import FILES
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -25,8 +25,21 @@ class EvidenceContracts(unittest.TestCase):
                     for ref in refs:
                         path, anchor = ref.split("#")
                         self.assertIn(anchor, (ROOT / path).read_text())
-        for family in self.contracts["rules"].values():
-            self.assertIn(self.contracts["families"][family]["artifact"], FILES)
+        live_suites = {
+            "live-design-review": "tests/design_review.rs",
+            "api_health.json": "tests/api_policy.rs",
+        }
+        for family in set(self.contracts["rules"].values()):
+            contract = self.contracts["families"][family]
+            artifact = contract["artifact"]
+            if artifact in FILES:
+                continue
+            self.assertIn(artifact, live_suites)
+            for evidence in contract["cases"].values():
+                self.assertTrue(
+                    any(ref.startswith(f"{live_suites[artifact]}#") for ref in evidence),
+                    (family, evidence),
+                )
 
         paths = ["rust_helpers/src/bin/rust_facts.rs", "src/producers/practices.rs",
                  "src/producers/test_quality.rs", "src/toolchain.rs"]
@@ -45,18 +58,6 @@ class EvidenceContracts(unittest.TestCase):
         names = re.findall(r'Self::\w+ => "([a-z-]+)"', source)
         self.assertEqual(set(names), set(self.contracts["gates"]))
         self.assertEqual(len(names), 7)
-
-    def test_campaign_distinguishes_unavailable_disabled_and_clean(self):
-        self.assertEqual(expected("error", "skipped"), ("incomplete", False))
-        self.assertEqual(expected("off", "missing"), ("disabled", True))
-        self.assertEqual(expected("warning", "skipped"), ("incomplete", True))
-        self.assertEqual(expected("error", "clean"), ("passed", True))
-        self.assertEqual(expected("error", "violation"), ("exceeded", False))
-        self.assertEqual(len(cases()), len(set(cases())))
-        docs = {"rust_practices.json": {"data": {"checks": []}}}
-        mutate(docs, "rust.security.rustsec", "rust_practices.json", "mixed-skipped")
-        self.assertEqual([row["status"] for row in docs["rust_practices.json"]["data"]["checks"]],
-                         ["passed", "skipped"])
 
 
 if __name__ == "__main__":

@@ -83,30 +83,6 @@ fn compile_fixture(root: &Path) -> anyhow::Result<()> {
 }
 
 #[test]
-fn aliased_impls_abstain_in_rows_envelopes_and_policy() -> anyhow::Result<()> {
-    let root = fixture(
-        "pub mod a { pub struct Widget; }\npub mod b { pub struct Widget; }\npub mod implementation { use crate::a::Widget as LocalWidget; impl LocalWidget { pub fn answer(&self) -> u8 { 42 } } }\n#[test] fn behavior() { assert_eq!(a::Widget.answer(), 42); }\n",
-    )?;
-    compile_fixture(root.path())?;
-    let document = measure(root.path(), "type-health", "type_health.json")?;
-    assert_eq!(document["measurement_confidence"]["complete"], false);
-    assert_eq!(
-        document["measurement_confidence"]["type_identity"]["unresolved_impl_blocks"],
-        1
-    );
-    assert_eq!(document["capabilities"][0]["status"], "partial");
-    for row in document["records"].as_array().context("fixture value")? {
-        assert!(row["method_count"].is_null());
-        assert!(row["structural_risk"].is_null());
-        assert_eq!(row["observed_method_count"], 0);
-        assert_eq!(row["measurement_confidence"]["complete"], false);
-    }
-    assert_eq!(type_policy_status(root.path())?, "partial");
-
-    Ok(())
-}
-
-#[test]
 fn omitted_macro_types_and_impl_only_inputs_are_not_complete_empty_results() -> anyhow::Result<()> {
     for source in [
         "macro_rules! types { () => { pub struct Generated; } } types!();\n",
@@ -170,75 +146,6 @@ fn compiling_attribute_generated_types_are_explicitly_unexpanded() -> anyhow::Re
     assert!(document["records"][0]["method_count"].is_null());
     assert_eq!(type_policy_status(root.path())?, "partial");
 
-    Ok(())
-}
-
-#[test]
-fn statement_macros_cannot_hide_non_local_impls() -> anyhow::Result<()> {
-    let root = fixture(
-        "pub struct Widget; macro_rules! make_impl { () => { impl Widget { pub fn answer(&self) -> u8 { 42 } } } } fn install() { make_impl!(); } #[test] fn generated_works() { assert_eq!(Widget.answer(), 42); }\n",
-    )?;
-    compile_fixture(root.path())?;
-    let document = measure(root.path(), "type-health", "type_health.json")?;
-    assert_eq!(document["measurement_confidence"]["complete"], false);
-    assert!(
-        document["measurement_confidence"]["unsupported_pattern"]
-            .as_array()
-            .context("fixture value")?
-            .iter()
-            .any(|reason| reason
-                .as_str()
-                .unwrap_or_default()
-                .contains("unexpanded macro make_impl!"))
-    );
-    assert_eq!(document["records"][0]["observed_method_count"], 0);
-    assert!(document["records"][0]["method_count"].is_null());
-
-    Ok(())
-}
-
-#[test]
-fn known_zero_and_explicit_owners_remain_complete() -> anyhow::Result<()> {
-    let root = fixture(
-        "pub struct Plain; pub struct Root; impl crate::Root { pub fn root(&self) {} }\npub mod other { pub struct Widget; impl self::Widget { pub fn one(&self) {} } pub mod child { impl super::Widget { pub fn two(&self) {} } } }\n",
-    )?;
-    let document = measure(root.path(), "type-health", "type_health.json")?;
-    assert_eq!(document["measurement_confidence"]["complete"], true);
-    for (name, expected) in [("Plain", 0), ("Root", 1), ("Widget", 2)] {
-        let row = document["records"]
-            .as_array()
-            .context("fixture value")?
-            .iter()
-            .find(|row| row["type_name"] == name)
-            .context("fixture value")?;
-        assert_eq!(row["method_count"], expected);
-        assert!(row["structural_risk"].is_number());
-    }
-    assert_eq!(type_policy_status(root.path())?, "available");
-
-    Ok(())
-}
-
-#[test]
-fn suffix_collisions_conditional_duplicates_and_reference_impls_abstain() -> anyhow::Result<()> {
-    for source in [
-        "pub mod local { pub struct Widget; } mod elsewhere { use std::collections::HashMap as Widget; trait Marker { fn one(&self); } impl Marker for Widget<u8, u8> { fn one(&self) {} } }\n",
-        "#[cfg(unix)] pub struct Widget; #[cfg(not(unix))] pub struct Widget; impl Widget { pub fn one(&self) {} }\n",
-        "#[cfg(unix)] pub struct Widget;\n",
-        "#[derive(Debug)] pub struct Widget;\n",
-        "pub struct Widget; trait Marker {} impl Marker for &Widget {}\n",
-        "pub struct Widget; macro_rules! method { () => { pub fn generated(&self) {} } } impl Widget { method!(); }\n",
-        "pub struct Widget; trait Marker {} fn local() { use std::collections::HashMap as Widget; impl Marker for Widget<u8,u8> {} }\n",
-    ] {
-        let root = fixture(source)?;
-        let document = measure(root.path(), "type-health", "type_health.json")?;
-        assert_eq!(document["measurement_confidence"]["complete"], false);
-        for row in document["records"].as_array().context("fixture value")? {
-            assert!(row["method_count"].is_null());
-            assert!(row["structural_risk"].is_null());
-            assert_eq!(row["observed_method_count"], 0);
-        }
-    }
     Ok(())
 }
 

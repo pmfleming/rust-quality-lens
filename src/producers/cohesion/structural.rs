@@ -390,27 +390,6 @@ mod tests {
         Ok(analyze(&syn::parse_file(source)?).0)
     }
     #[test]
-    fn shared_fields_delegation_and_disjoint_state_have_distinct_metrics() -> anyhow::Result<()> {
-        let records = rows(
-            "struct S { a: i32, b: i32 } impl S {
-            fn new() -> Self { loop {} }
-            fn a(&self) -> i32 { self.a }
-            fn a2(&mut self) { self.a = 2; }
-            fn delegate(&self) -> i32 { self.a() }
-            fn b(&self) -> i32 { self.b }
-        } impl Clone for S { fn clone(&self) -> Self { loop {} } }",
-        )?;
-        let row = &records[0];
-        assert_eq!(row["receiver_method_count"], 4);
-        assert_eq!(row["possible_method_pairs"], 6);
-        assert_eq!(row["field_sharing_percent"], 16.67);
-        assert_eq!(row["connected_pair_percent"], 50.0);
-        assert_eq!(row["component_count"], 2);
-        assert_eq!(row["excluded_static_method_count"], 1);
-        assert_eq!(row["excluded_trait_method_count"], 1);
-        Ok(())
-    }
-    #[test]
     fn incomplete_and_stateless_cohorts_abstain_from_ratios() -> anyhow::Result<()> {
         let (records, limitations) = analyze(&syn::parse_file("struct S; impl S { methods!(); }")?);
         assert!(records.is_empty());

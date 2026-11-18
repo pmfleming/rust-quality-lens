@@ -6,7 +6,7 @@ Added executable behavior-pair candidates, not independently reviewed labels:
 - QML: the same signed-zero counterexample and behavior-preserving candidate execute in the live Qt Test runtime, not just Node or a parser surrogate. The installed CMake package campaign also runs the new fixture.
 - Rust: rustc builds and executes clamp pairs, demonstrating that max/min loses NaN behavior. An owned-result pair preserves the caller's input; removing necessary ownership fails compilation with the expected type mismatch rather than an unavailable-tool result.
 
-All existing labeled idiom/movement/rename/anti-gaming tests remain. SHA-256 manifests freeze both those regression corpora and new candidates. `python3 acceptance/calibration.py` verifies the freeze; `--release` deliberately remains nonzero. Changing a JSON approval flag cannot unlock it. Independent labels and a reviewed native held-out result adapter are still needed.
+All existing labeled idiom/movement/rename/anti-gaming tests remain. SHA-256 manifests freeze both those regression corpora and new candidates. `bash acceptance/calibration.sh` verifies the freeze; `--release` deliberately remains nonzero. Changing a JSON approval flag cannot unlock it. Independent labels and a reviewed native held-out result adapter are still needed.
 
 ## Predeclared study floor (before any ranking tuning)
 

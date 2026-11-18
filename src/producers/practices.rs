@@ -710,10 +710,7 @@ fn count(checks: &[Value], status: &str, severity: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        cargo_tool_is_unavailable, compiler_diagnostics, effective_package_value,
-        format_rust_version, parse_rust_version,
-    };
+    use super::{effective_package_value, format_rust_version, parse_rust_version};
 
     #[test]
     fn workspace_inherited_package_values_are_resolved() -> anyhow::Result<()> {
@@ -747,29 +744,5 @@ repository = "https://example.invalid/demo"
             Some("https://example.invalid/demo")
         );
         Ok(())
-    }
-
-    #[test]
-    fn compiler_json_diagnostics_keep_rule_and_location() {
-        let output = r#"{"reason":"compiler-message","message":{"code":{"code":"dangling_pointers_from_locals"},"level":"warning","message":"a dangling pointer is produced","rendered":"warning","spans":[{"file_name":"src/lib.rs","line_start":7,"column_start":9,"is_primary":true}]}}"#;
-        let diagnostics = compiler_diagnostics(output);
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(
-            diagnostics[0]["rule_id"],
-            "rust.compiler.dangling-pointers-from-locals"
-        );
-        assert_eq!(diagnostics[0]["path"], "src/lib.rs");
-        assert_eq!(diagnostics[0]["line"], 7);
-    }
-
-    #[test]
-    fn missing_cargo_components_are_not_reported_as_code_failures() {
-        assert!(cargo_tool_is_unavailable("error: no such command: `audit`"));
-        assert!(cargo_tool_is_unavailable(
-            "error: component 'rustfmt' is unavailable for download"
-        ));
-        assert!(!cargo_tool_is_unavailable(
-            "error: could not compile `demo` due to 1 previous error"
-        ));
     }
 }

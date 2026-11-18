@@ -167,29 +167,3 @@ fn invoke(
     }
     run(request)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{arguments, selected_toolchain};
-    use crate::{config::LensConfig, profiles::config::CompatibilityProfile};
-    use anyhow::Result;
-    #[test]
-    fn explicit_features_override_global_scope_and_msrv_is_resolved() -> Result<()> {
-        let mut config = LensConfig::test_config("profile", std::path::Path::new("/project"));
-        config.verification.all_features = true;
-        config.verification.locked = true;
-        let profile: CompatibilityProfile = toml::from_str(
-            "id='minimal'\ntoolchain='msrv'\nno_default_features=true\ntarget='wasm32-unknown-unknown'\n",
-        )?;
-        let args = arguments(&config, &profile);
-        assert!(args.contains(&"--no-default-features".into()));
-        assert!(!args.contains(&"--all-features".into()));
-        assert!(args.contains(&"--locked".into()));
-        let mut snapshot = crate::toolchain::snapshot(std::path::Path::new("."));
-        snapshot.declared_rust_version = Some("1.95".into());
-        assert_eq!(selected_toolchain(&profile, &snapshot)?, "1.95.0");
-        snapshot.declared_rust_version = None;
-        assert!(selected_toolchain(&profile, &snapshot).is_err());
-        Ok(())
-    }
-}

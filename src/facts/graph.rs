@@ -344,21 +344,6 @@ mod tests {
     }
 
     #[test]
-    fn partial_source_metrics_keep_syntax_failed_modules_visible() {
-        let mut fact = FileFacts::test_fact("/workspace/src/broken.rs", "broken");
-        fact.module_id = "test::shared::broken".to_string();
-        fact.parse_status = "parse_error: expected expression".to_string();
-        fact.source.source_nonblank_line_count = 12;
-
-        let graph = module_graph(&[fact]);
-        let Some(module) = graph.modules.get("test::shared::broken") else {
-            panic!("partially measured module should remain in the graph");
-        };
-        assert_eq!(module.source_nonblank_line_count, 12);
-        assert!(graph.dependencies["test::shared::broken"].is_empty());
-    }
-
-    #[test]
     fn containment_stays_in_its_cargo_target() {
         let mut parent = FileFacts::test_fact("/src/lib.rs", "lib");
         parent.graph.child_modules.push("child".into());
@@ -371,22 +356,5 @@ mod tests {
             graph.containment_dependencies[&parent.module_id],
             std::collections::HashSet::from([child.module_id])
         );
-    }
-
-    #[test]
-    fn cargo_qualified_ids_prevent_workspace_module_collisions() {
-        let mut first = FileFacts::test_fact("/workspace/a/src/lib.rs", "lib");
-        first.package_name = "a".to_string();
-        first.target_name = "a".to_string();
-        first.module_id = "a::a::lib".to_string();
-        let mut second = FileFacts::test_fact("/workspace/b/src/lib.rs", "lib");
-        second.package_name = "b".to_string();
-        second.target_name = "b".to_string();
-        second.module_id = "b::b::lib".to_string();
-
-        let graph = module_graph(&[first, second]);
-        assert_eq!(graph.modules.len(), 2);
-        assert!(graph.modules.contains_key("a::a::lib"));
-        assert!(graph.modules.contains_key("b::b::lib"));
     }
 }
