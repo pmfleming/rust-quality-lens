@@ -334,20 +334,7 @@ impl<'ast> Visit<'ast> for Method {
 fn group_report(name: &str, group: &Methods) -> Group {
     let n = group.methods.len();
     let possible = n * n.saturating_sub(1) / 2;
-    let mut shared_pairs = 0usize;
-    let mut adjacency = vec![BTreeSet::new(); n];
-    for a in 0..n {
-        for b in a + 1..n {
-            let left = &group.methods[a];
-            let right = &group.methods[b];
-            let shared = !left.fields.is_disjoint(&right.fields);
-            shared_pairs += usize::from(shared);
-            if shared || left.calls.contains(&right.name) || right.calls.contains(&left.name) {
-                adjacency[a].insert(b);
-                adjacency[b].insert(a);
-            }
-        }
-    }
+    let (shared_pairs, adjacency) = method_graph(group);
     let components = components(&adjacency);
     let connected_pairs: usize = components
         .iter()
@@ -356,26 +343,7 @@ fn group_report(name: &str, group: &Methods) -> Group {
     let has_state = group.methods.iter().any(|method| !method.fields.is_empty());
     let applicable = possible > 0 && has_state;
     let complete = group.reasons.is_empty();
-    let join = |items: &BTreeSet<String>, separator: &str| {
-        items.iter().cloned().collect::<Vec<_>>().join(separator)
-    };
-    let mut methods = Vec::new();
-    for (component, indices) in components.iter().enumerate() {
-        for index in indices {
-            let method = &group.methods[*index];
-            methods.push(TypeCohesionMethod {
-                path: String::new(),
-                qualified_type_name: name.into(),
-                name: method.name.clone(),
-                line: method.line,
-                component,
-                accessed_fields: join(&method.fields, ","),
-                receiver_calls: join(&method.calls, ","),
-                limitations: join(&method.reasons, "; "),
-            });
-        }
-    }
-    methods.sort_by_key(|method| method.line);
+    let methods = method_rows(name, group, &components);
     let ratio = |pairs: usize| {
         (complete && applicable).then(|| round2(100.0 * pairs as f64 / possible as f64))
     };
@@ -406,6 +374,55 @@ fn group_report(name: &str, group: &Methods) -> Group {
         limitations: join(&group.reasons, "; "),
     };
     (row, methods)
+}
+
+fn join(items: &BTreeSet<String>, separator: &str) -> String {
+    items.iter().cloned().collect::<Vec<_>>().join(separator)
+}
+
+/// Pairs sharing a field, and the method graph: methods linked by a shared
+/// field or a direct receiver call.
+fn method_graph(group: &Methods) -> (usize, Vec<BTreeSet<usize>>) {
+    let n = group.methods.len();
+    let mut shared_pairs = 0usize;
+    let mut adjacency = vec![BTreeSet::new(); n];
+    for a in 0..n {
+        for b in a + 1..n {
+            let (left, right) = (&group.methods[a], &group.methods[b]);
+            let shared = !left.fields.is_disjoint(&right.fields);
+            shared_pairs += usize::from(shared);
+            if shared || left.calls.contains(&right.name) || right.calls.contains(&left.name) {
+                adjacency[a].insert(b);
+                adjacency[b].insert(a);
+            }
+        }
+    }
+    (shared_pairs, adjacency)
+}
+
+/// One row per method, labelled with its connected component, in line order.
+fn method_rows(name: &str, group: &Methods, components: &[Vec<usize>]) -> Vec<TypeCohesionMethod> {
+    let mut methods = components
+        .iter()
+        .enumerate()
+        .flat_map(|(component, indices)| {
+            indices.iter().map(move |index| {
+                let method = &group.methods[*index];
+                TypeCohesionMethod {
+                    path: String::new(),
+                    qualified_type_name: name.into(),
+                    name: method.name.clone(),
+                    line: method.line,
+                    component,
+                    accessed_fields: join(&method.fields, ","),
+                    receiver_calls: join(&method.calls, ","),
+                    limitations: join(&method.reasons, "; "),
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    methods.sort_by_key(|method| method.line);
+    methods
 }
 
 fn components(adjacency: &[BTreeSet<usize>]) -> Vec<Vec<usize>> {
