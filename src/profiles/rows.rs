@@ -37,14 +37,31 @@ pub(super) fn add(compatibility: &[Value], resources: &[Value], rows: &mut Rows)
             })
             .collect::<Vec<_>>(),
     );
-    let mut results = Vec::new();
-    let mut observations = Vec::new();
-    let mut metrics = Vec::new();
-    let mut budgets = Vec::new();
-    let mut artifacts = Vec::new();
+    let mut tables = Resources::default();
     for row in resources {
+        tables.profile(row);
+    }
+    rows.add(tables.results)
+        .add(tables.observations)
+        .add(tables.metrics)
+        .add(tables.budgets)
+        .add(tables.artifacts);
+}
+
+/// Resource-profile tables, filled one profile and observation at a time.
+#[derive(Default)]
+struct Resources {
+    results: Vec<ResourceResult>,
+    observations: Vec<ResourceObservation>,
+    metrics: Vec<ResourceMetric>,
+    budgets: Vec<ResourceBudget>,
+    artifacts: Vec<ResourceArtifact>,
+}
+
+impl Resources {
+    fn profile(&mut self, row: &Value) {
         let id = text(&row["id"]);
-        results.push(ResourceResult {
+        self.results.push(ResourceResult {
             profile_id: id.clone(),
             kind: text(&row["profile"]["kind"]),
             status: text(&row["status"]),
@@ -53,50 +70,47 @@ pub(super) fn add(compatibility: &[Value], resources: &[Value], rows: &mut Rows)
             limitations: limitations(row),
         });
         for observation in each(&row["observations"]) {
-            let iteration = observation["iteration"].as_u64().unwrap_or_default();
-            observations.push(ResourceObservation {
-                profile_id: id.clone(),
-                phase: text(&observation["phase"]),
-                iteration,
-                command_status: optional(&observation["command"]["status"]),
-                duration_ms: observation["command"]["duration_ms"].as_u64(),
-            });
-            for (metric, value) in observation["metrics"].as_object().into_iter().flatten() {
-                if let Some(value) = value.as_f64() {
-                    metrics.push(ResourceMetric {
-                        profile_id: id.clone(),
-                        iteration,
-                        metric: metric.clone(),
-                        value,
-                    });
-                }
-            }
-            for budget in each(&observation["budgets"]) {
-                budgets.push(ResourceBudget {
-                    profile_id: id.clone(),
-                    iteration,
-                    metric: text(&budget["metric"]),
-                    maximum: budget["maximum"].as_f64().unwrap_or_default(),
-                    observed: budget["observed"].as_f64(),
-                    status: text(&budget["status"]),
-                });
-            }
-            for artifact in each(&observation["artifacts"]) {
-                artifacts.push(ResourceArtifact {
-                    profile_id: id.clone(),
-                    iteration,
-                    package_id: text(&artifact["package_id"]),
-                    target: text(&artifact["target"]),
-                    kind: optional(&artifact["kind"]).unwrap_or_default(),
-                    path: text(&artifact["path"]),
-                    bytes: artifact["bytes"].as_u64().unwrap_or_default(),
-                });
-            }
+            self.observation(&id, observation);
         }
     }
-    rows.add(results)
-        .add(observations)
-        .add(metrics)
-        .add(budgets)
-        .add(artifacts);
+
+    fn observation(&mut self, id: &str, observation: &Value) {
+        let iteration = observation["iteration"].as_u64().unwrap_or_default();
+        self.observations.push(ResourceObservation {
+            profile_id: id.into(),
+            phase: text(&observation["phase"]),
+            iteration,
+            command_status: optional(&observation["command"]["status"]),
+            duration_ms: observation["command"]["duration_ms"].as_u64(),
+        });
+        let metrics = observation["metrics"].as_object().into_iter().flatten();
+        self.metrics.extend(metrics.filter_map(|(metric, value)| {
+            Some(ResourceMetric {
+                profile_id: id.into(),
+                iteration,
+                metric: metric.clone(),
+                value: value.as_f64()?,
+            })
+        }));
+        self.budgets
+            .extend(each(&observation["budgets"]).map(|budget| ResourceBudget {
+                profile_id: id.into(),
+                iteration,
+                metric: text(&budget["metric"]),
+                maximum: budget["maximum"].as_f64().unwrap_or_default(),
+                observed: budget["observed"].as_f64(),
+                status: text(&budget["status"]),
+            }));
+        self.artifacts.extend(
+            each(&observation["artifacts"]).map(|artifact| ResourceArtifact {
+                profile_id: id.into(),
+                iteration,
+                package_id: text(&artifact["package_id"]),
+                target: text(&artifact["target"]),
+                kind: optional(&artifact["kind"]).unwrap_or_default(),
+                path: text(&artifact["path"]),
+                bytes: artifact["bytes"].as_u64().unwrap_or_default(),
+            }),
+        );
+    }
 }

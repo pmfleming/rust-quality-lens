@@ -33,28 +33,29 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
     policy::run_check(&config, &gates, 600.0)
 }
 
+/// Practices (and with `slow` the slow tier), then adoption warnings.
+/// Child check failures are evidence, not a verify failure.
+fn verify(config: &LensConfig, slow: bool) -> Result<()> {
+    use crate::tool::MeasureTool;
+    measure::run(MeasureTool::Practices, config.clone())?;
+    if slow {
+        measure::run(MeasureTool::SlowPractices, config.clone())?;
+    }
+    let adoption = crate::adoption::evaluate(config, &crate::evidence::Evidence::load(config)?);
+    for warning in crate::adoption::warnings(&adoption) {
+        eprintln!("{warning}");
+    }
+    crate::adoption::publish(config, adoption)?;
+    eprintln!(
+        "Evidence only: child check failures do not fail verify. Use rqlens enforce to produce and enforce evidence."
+    );
+    Ok(())
+}
+
 pub(super) fn run(command: Commands) -> Result<()> {
     match command {
         Commands::Measure(args) => measure::run(args.tool, LensConfig::load(args.config)?),
-        Commands::Verify(args) => {
-            let config = LensConfig::load(args.config)?;
-            let mut result = measure::run(crate::tool::MeasureTool::Practices, config.clone());
-            if result.is_ok() && args.slow {
-                result = measure::run(crate::tool::MeasureTool::SlowPractices, config.clone());
-            }
-            if result.is_ok() {
-                let adoption =
-                    crate::adoption::evaluate(&config, &crate::evidence::Evidence::load(&config)?);
-                for warning in crate::adoption::warnings(&adoption) {
-                    eprintln!("{warning}");
-                }
-                crate::adoption::publish(&config, adoption)?;
-                eprintln!(
-                    "Evidence only: child check failures do not fail verify. Use rqlens enforce to produce and enforce evidence."
-                );
-            }
-            result
-        }
+        Commands::Verify(args) => verify(&LensConfig::load(args.config)?, args.slow),
         Commands::Enforce(args) => enforce(args),
         Commands::Adoption(args) => crate::adoption::run(&LensConfig::load(args.config)?),
         Commands::Sarif(args) => write_report(
