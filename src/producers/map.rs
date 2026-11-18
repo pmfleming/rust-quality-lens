@@ -1,177 +1,122 @@
+//! Architecture map: per-module risk scores over the dependency graph.
 use anyhow::Result;
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::artifacts::{MapEvidence, module_metric};
 use crate::config::LensConfig;
 use crate::facts::{ModuleGraph, ModuleInfo, RunContext};
-use crate::measurement::{map_layer_color, map_model_metadata, option_json};
+use crate::measurement::{Produced, Rows, map_layer_color};
+use crate::schema::{MapEdge, MapNode, ScoreComponent};
+use crate::store::Transaction;
 use crate::util::normalize_slashes;
 
 pub(super) fn produce(
     config: &LensConfig,
     context: &RunContext,
-    evidence: &crate::store::Transaction<'_>,
-) -> Result<Value> {
+    evidence: &Transaction<'_>,
+) -> Result<Produced> {
     let graph = context.module_graph();
-    let evidence = MapEvidence::load(
-        config,
-        graph,
-        &context.snapshot.fingerprint,
-        &context.snapshot.output_dir,
-        evidence,
-    );
-    let architecture_evaluation = config.architecture.evaluate(graph);
+    let map = MapEvidence::load(config, graph, &context.snapshot.fingerprint, evidence);
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
-    let mut unknown_metric_counts = BTreeMap::new();
-    let mut unknown_module_count = 0usize;
-
+    let mut components = Vec::new();
     for module in graph.modules.values() {
-        let node = MapNodeInputs {
-            graph,
-            module,
-            evidence: &evidence,
-        }
-        .build(&mut unknown_metric_counts, &mut unknown_module_count);
-        nodes.push(node);
-        edges.extend(module_edges(graph, module, &evidence));
+        nodes.push(node(graph, module, &map, &mut components));
+        edges.extend(module_edges(graph, module, &map));
     }
-
-    let summary = json!({
-        "module_count": graph.modules.len(),
-        "edge_count": edges.len(),
-        "unknown_module_count": unknown_module_count,
-        "unknown_metrics": unknown_metric_counts,
-        "artifact_status": evidence.status_json(),
-        "architecture_rules": {
-            "configured": config.architecture.rules.len(),
-            "violations": architecture_evaluation.violations.len(),
-            "unresolved_references": architecture_evaluation.unresolved_references,
-        },
-    });
-    let measurement_confidence = context.semantic_confidence(
-        evidence.measurement_confidence(&context.source_files, &context.source_facts),
+    let confidence = context.semantic_confidence(
+        map.measurement_confidence(&context.source_files, &context.source_facts),
     )?;
-    Ok(json!({
-        "meta": map_metadata(config, context, summary),
-        "graph": {
-            "nodes": nodes,
-            "edges": edges,
-        },
-        "modules": graph.modules.values().map(|module| json!({"module_id": module.id, "module_key": module.module_key})).collect::<Vec<_>>(),
-        "measurement_confidence": measurement_confidence,
-    }))
+    let mut rows = Rows::default();
+    rows.add(nodes).add(edges).add(components).add(map.inputs());
+    Ok(Produced::rows_with_confidence(rows, confidence))
 }
 
-fn map_metadata(config: &LensConfig, context: &RunContext, summary: Value) -> Value {
-    let mut metadata = map_model_metadata();
-    if let Some(object) = metadata.as_object_mut() {
-        object.insert("project_name".to_string(), json!(config.project_name));
-        object.insert("source_roots".to_string(), json!(config.source_roots));
-        object.insert("summary".to_string(), summary);
-        object.insert(
-            "identity_resolution".to_string(),
-            context.identity_resolution.to_json(),
-        );
+fn node(
+    graph: &ModuleGraph,
+    module: &ModuleInfo,
+    map: &MapEvidence,
+    components: &mut Vec<ScoreComponent>,
+) -> MapNode {
+    let (outbound, inbound) = graph.dependency_counts(&module.key);
+    let scores = map.risk_scores(graph, module);
+    let path = normalize_slashes(&module.path);
+    for (category, items) in scores.score_components.as_object().into_iter().flatten() {
+        for item in items.as_array().into_iter().flatten() {
+            components.push(ScoreComponent {
+                kind: format!("map:{category}"),
+                path: path.clone(),
+                subject: module.key.clone(),
+                signal: item["signal"].as_str().unwrap_or_default().into(),
+                raw: item["raw"]
+                    .as_f64()
+                    .or_else(|| item["raw"].as_bool().map(f64::from))
+                    .unwrap_or_default(),
+                contribution: item["contribution"].as_f64().unwrap_or_default(),
+            });
+        }
     }
-    metadata
-}
-
-struct MapNodeInputs<'a> {
-    graph: &'a ModuleGraph,
-    module: &'a ModuleInfo,
-    evidence: &'a MapEvidence,
-}
-
-impl MapNodeInputs<'_> {
-    fn build(
-        &self,
-        unknown_metric_counts: &mut BTreeMap<String, usize>,
-        unknown_module_count: &mut usize,
-    ) -> Value {
-        let (outbound, inbound) = self.graph.dependency_counts(&self.module.key);
-        let scores = self.evidence.risk_scores(self.graph, self.module);
-        record_unknown_metrics(
-            &scores.unknown_metrics,
-            unknown_metric_counts,
-            unknown_module_count,
-        );
-        let layer = self.module.layer();
-        json!({
-            "data": {
-                "id": self.module.key,
-                "module_id": self.module.id,
-                "label": self.module.module_key,
-                "module_key": self.module.module_key,
-                "package_name": self.module.package_name,
-                "target_name": self.module.target_name,
-                "identity_backend": self.module.identity_backend,
-                "path": normalize_slashes(&self.module.path),
-                "target_kind": self.module.target_kind,
-                "entrypoint_kind": self.module.entrypoint_kind,
-                "is_entrypoint": self.module.is_entrypoint,
-                "layer": layer,
-                "layer_color": map_layer_color(layer),
-                "sloc": self.module.source_nonblank_line_count,
-                "public_api_count": self.module.public_api_count,
-                "outbound_dependencies": outbound,
-                "inbound_dependencies": inbound,
-                "layer_violation_count": self.evidence.violation_count(&self.module.key),
-                "cycle_member": self.evidence.in_cycle(&self.module.key),
-                "maintainability_risk": option_json(scores.maintainability_risk),
-                "change_risk": option_json(scores.change_risk),
-                "correctness_risk": option_json(scores.correctness_risk),
-                "quality_risk": option_json(scores.quality_risk),
-                "architectural_risk": scores.architectural_risk,
-                "total_score": option_json(scores.total_score),
-                "unknown_metrics": scores.unknown_metrics,
-                "score_components": scores.score_components,
-                "raw_facts": self.raw_facts(),
-            }
-        })
-    }
-
-    fn raw_facts(&self) -> Value {
-        json!({
-            "complexity_score": self.evidence.artifacts.hotspots.as_ref().and_then(|hotspots| module_metric(hotspots, self.module)).map(Value::from).unwrap_or(Value::Null),
-            "correctness": self.evidence.artifacts.correctness.as_ref().map(|correctness| {
-                let mut facts = correctness.for_module_identity(&self.module.id, &self.module.module_key);
-                facts.line_coverage_percent = self.evidence.artifacts.coverage.as_ref().and_then(|coverage| module_metric(coverage, self.module));
-                facts.to_json()
-            }).unwrap_or(Value::Null),
-            "coverage": self.evidence.artifacts.coverage.as_ref().and_then(|coverage| module_metric(coverage, self.module)).map(|line_percent| json!({"line_percent": line_percent})).unwrap_or(Value::Null),
-            "locality": self.evidence.artifacts.locality.as_ref().and_then(|locality| module_metric(locality, self.module)).map(|locality_risk| json!({"locality_risk": locality_risk})).unwrap_or(Value::Null),
-            "leverage": self.evidence.artifacts.leverage.as_ref().and_then(|leverage| module_metric(leverage, self.module)).map(|pressure_score| json!({"pressure_score": pressure_score})).unwrap_or(Value::Null),
-            "git_history": self.evidence.history_for(&self.module.key),
-                "target": {
-                "module_id": self.module.id,
-                "package_name": self.module.package_name,
-                "target_name": self.module.target_name,
-                "identity_backend": self.module.identity_backend,
-                "target_kind": self.module.target_kind,
-                "entrypoint_kind": self.module.entrypoint_kind,
-                "is_entrypoint": self.module.is_entrypoint,
-            },
-        })
+    let artifacts = &map.artifacts;
+    let metric = |index: &Option<std::collections::BTreeMap<String, f64>>| {
+        index
+            .as_ref()
+            .and_then(|index| module_metric(index, module))
+    };
+    let correctness = artifacts
+        .correctness
+        .as_ref()
+        .map(|index| index.for_module_identity(&module.id, &module.module_key));
+    let git = map.history_for(&module.key);
+    let layer = module.layer();
+    MapNode {
+        id: module.key.clone(),
+        module_id: module.id.clone(),
+        label: module.module_key.clone(),
+        module_key: module.module_key.clone(),
+        package_name: module.package_name.clone(),
+        target_name: module.target_name.clone(),
+        identity_backend: module.identity_backend.clone(),
+        path,
+        target_kind: module.target_kind.clone(),
+        entrypoint_kind: module.entrypoint_kind.clone(),
+        is_entrypoint: module.is_entrypoint,
+        layer: layer.into(),
+        layer_color: map_layer_color(layer).into(),
+        sloc: module.source_nonblank_line_count,
+        public_api_count: module.public_api_count,
+        outbound_dependencies: outbound,
+        inbound_dependencies: inbound,
+        layer_violation_count: map.violation_count(&module.key),
+        cycle_member: map.in_cycle(&module.key),
+        maintainability_risk: scores.maintainability_risk,
+        change_risk: scores.change_risk,
+        correctness_risk: scores.correctness_risk,
+        quality_risk: scores.quality_risk,
+        architectural_risk: scores.architectural_risk,
+        total_score: scores.total_score,
+        unknown_metrics: scores.unknown_metrics.join(","),
+        complexity_score: metric(&artifacts.hotspots),
+        test_count: correctness.as_ref().map(|facts| facts.test_count),
+        failed_test_count: correctness.as_ref().map(|facts| facts.failed_count),
+        unknown_test_count: correctness.as_ref().map(|facts| facts.unknown_count),
+        skipped_test_count: correctness.as_ref().map(|facts| facts.skipped_count),
+        line_coverage_percent: metric(&artifacts.coverage),
+        locality_risk: metric(&artifacts.locality),
+        leverage_pressure: metric(&artifacts.leverage),
+        churn: git.churn,
+        commit_count: git.commits,
+        contributor_count: git.contributors,
+        defect_commit_count: git.defects,
+        cochange_count: git.cochanges,
     }
 }
 
-fn record_unknown_metrics(
-    unknown_metrics: &[String],
-    unknown_metric_counts: &mut BTreeMap<String, usize>,
-    unknown_module_count: &mut usize,
-) {
-    if unknown_metrics.is_empty() {
-        return;
-    }
-    *unknown_module_count += 1;
-    for metric in unknown_metrics {
-        *unknown_metric_counts.entry(metric.clone()).or_default() += 1;
-    }
-}
-
-fn module_edges(graph: &ModuleGraph, module: &ModuleInfo, evidence: &MapEvidence) -> Vec<Value> {
+fn module_edges(graph: &ModuleGraph, module: &ModuleInfo, map: &MapEvidence) -> Vec<MapEdge> {
+    let join = |items: Option<&BTreeSet<String>>| {
+        items
+            .map(|items| items.iter().cloned().collect::<Vec<_>>().join(","))
+            .unwrap_or_default()
+    };
     let dependency_edges = graph
         .dependencies
         .get(&module.key)
@@ -181,14 +126,14 @@ fn module_edges(graph: &ModuleGraph, module: &ModuleInfo, evidence: &MapEvidence
         .into_iter()
         .map(|target| {
             let edge = (module.key.clone(), target.clone());
-            json!({"data": {
-                "source": module.key,
-                "target": target,
-                "kind": "dependency",
-                "layer_violation": evidence.is_layer_violation(&module.key, target),
-                "identity_backends": graph.dependency_provenance.get(&edge).cloned().unwrap_or_default(),
-                "symbol_identities": graph.dependency_symbols.get(&edge).cloned().unwrap_or_default(),
-            }})
+            MapEdge {
+                source: module.key.clone(),
+                target: target.clone(),
+                kind: "dependency".into(),
+                layer_violation: map.is_layer_violation(&module.key, target),
+                identity_backends: join(graph.dependency_provenance.get(&edge)),
+                symbol_identities: join(graph.dependency_symbols.get(&edge)),
+            }
         });
     let containment_edges = graph
         .containment_dependencies
@@ -197,13 +142,13 @@ fn module_edges(graph: &ModuleGraph, module: &ModuleInfo, evidence: &MapEvidence
         .flatten()
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .map(|target| {
-            json!({"data": {
-                "source": module.key,
-                "target": target,
-                "kind": "containment",
-                "layer_violation": false,
-            }})
+        .map(|target| MapEdge {
+            source: module.key.clone(),
+            target: target.clone(),
+            kind: "containment".into(),
+            layer_violation: false,
+            identity_backends: String::new(),
+            symbol_identities: String::new(),
         });
     dependency_edges.chain(containment_edges).collect()
 }

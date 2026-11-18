@@ -324,12 +324,12 @@ fn report(value: i32) {
     Ok(root)
 }
 
-fn node_data<'a>(payload: &'a Value, id: &str) -> anyhow::Result<&'a Value> {
-    json_array(&payload["graph"]["nodes"])?
-        .iter()
-        .map(|node| &node["data"])
-        .find(|data| data["id"] == id || data["module_key"] == id)
-        .context("node should exist")
+fn map_node(analysis: &Path, id: &str) -> anyhow::Result<Value> {
+    query_one(
+        analysis,
+        &format!("SELECT * FROM map_node WHERE id = '{id}' OR module_key = '{id}'"),
+    )
+    .context("node should exist")
 }
 
 #[test]
@@ -487,7 +487,7 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
     let output = run(&["artifact-schema"])?;
     let payload: Value = serde_json::from_slice(&output.stdout)?;
     let properties = payload["properties"].as_object().context("fixture value")?;
-    for file in ["api_health.json", "map.json", "rust_practices.json"] {
+    for file in ["api_health.json", "rust_practices.json"] {
         assert!(properties.contains_key(file), "missing schema for {file}");
     }
 
@@ -499,15 +499,9 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
     let map_output = run(&["artifact-schema", "map"])?;
     let map_schema: Value = serde_json::from_slice(&map_output.stdout)?;
     assert!(
-        json_array(&map_schema["required"])?
-            .iter()
-            .any(|key| key == "toolchain")
-    );
-    assert_eq!(map_schema["properties"]["schema_version"]["const"], 3);
-    assert!(
-        json_array(&map_schema["properties"]["data"]["required"])?
-            .iter()
-            .any(|key| key == "graph")
+        map_schema["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("rqlens schema"))
     );
 
     Ok(())
@@ -674,12 +668,12 @@ fn generated_artifacts_keep_expected_top_level_shapes(analysis: &Path) -> anyhow
     for key in ["test_count", "layer_ruleset", "run_status"] {
         assert!(run.get(key).is_some(), "missing test_run column {key}");
     }
-    let map = read_json(analysis.join("map.json"))?;
-    for key in ["meta", "graph", "modules", "measurement_confidence"] {
-        assert!(map.get(key).is_some(), "missing {key}");
+    for table in ["map_node", "map_edge", "map_input"] {
+        assert!(
+            !query(analysis, &format!("SELECT * FROM {table}"))?.is_empty(),
+            "{table}"
+        );
     }
-    assert!(map["graph"]["nodes"].as_array().is_some());
-    assert!(map["graph"]["edges"].as_array().is_some());
 
     Ok(())
 }
@@ -709,16 +703,13 @@ fn normalized_measurements_match_golden_snapshot(analysis: &Path) -> anyhow::Res
         analysis,
         "SELECT module_key, max_function_score, p95_function_score, score FROM module_hotspot",
     )?;
-    let map = read_json(analysis.join("map.json"))?;
+    let edges = query(
+        analysis,
+        "SELECT source, target FROM map_edge WHERE kind = 'dependency'",
+    )?;
     let normalized = serde_json::json!({
         "hotspots": hotspots,
-        "dependency_edges": map["graph"]["edges"].as_array().context("fixture value")?.iter()
-            .filter(|edge| edge["data"]["kind"] == "dependency")
-            .map(|edge| serde_json::json!([
-                edge["data"]["source"],
-                edge["data"]["target"],
-            ]))
-            .collect::<Vec<_>>(),
+        "dependency_edges": edges.iter().map(|edge| serde_json::json!([edge["source"], edge["target"]])).collect::<Vec<_>>(),
     });
     let expected: Value = serde_json::from_str(include_str!("snapshots/mini_metrics.json"))
         .context("metric snapshot should parse")?;
@@ -776,18 +767,16 @@ fn golden_fixture_preserves_type_ownership_and_test_attribution() -> anyhow::Res
 }
 
 fn map_captures_direct_module_path_dependency(analysis: &Path) -> anyhow::Result<()> {
-    let payload = read_json(analysis.join("map.json"))?;
-    assert_eq!(payload["meta"]["project_name"], "mini-rust-project");
-    assert_eq!(payload["meta"]["risk_model_id"], "rqlens.architecture_risk");
-    assert_eq!(
-        payload["meta"]["layer_ruleset"]["id"],
-        "rqlens.generic_layers"
-    );
-    let edges = json_array(&payload["graph"]["edges"])?;
-    assert!(edges.iter().any(|edge| {
-        edge["data"]["source"] == "mini-rust-project::mini_rust_project::lib"
-            && edge["data"]["target"] == "mini-rust-project::mini_rust_project::math"
-    }));
+    let artifact = query_one(analysis, "SELECT model_id FROM artifact WHERE tool = 'map'")?;
+    assert_eq!(artifact["model_id"], "rqlens.architecture_risk");
+    let edges = query(
+        analysis,
+        "SELECT source, target FROM map_edge WHERE kind = 'dependency'",
+    )?;
+    assert!(edges.contains(&serde_json::json!({
+        "source": "mini-rust-project::mini_rust_project::lib",
+        "target": "mini-rust-project::mini_rust_project::math",
+    })));
 
     Ok(())
 }
@@ -800,41 +789,44 @@ fn map_distinguishes_missing_and_complete_artifact_evidence() -> anyhow::Result<
     ] {
         let fixture = write_architecture_fixture(name, complete)?;
         let config = fixture.join("rqlens.toml").to_string_lossy().to_string();
-        let payload = read_json(measure_fixture("map", &config)?.join("map.json"))?;
+        let analysis = measure_fixture("map", &config)?;
         if complete {
-            map_scores_git_cycles_and_layer_violations(&payload)?;
+            map_scores_git_cycles_and_layer_violations(&analysis)?;
         } else {
-            map_reports_missing_artifacts_as_unknown_metrics(&payload)?;
+            map_reports_missing_artifacts_as_unknown_metrics(&analysis)?;
         }
     }
     Ok(())
 }
 
-fn map_reports_missing_artifacts_as_unknown_metrics(payload: &Value) -> anyhow::Result<()> {
-    assert_eq!(
-        payload["meta"]["summary"]["artifact_status"]["hotspots.json"]["status"],
-        "missing"
-    );
-    assert_eq!(payload["measurement_confidence"]["partial"], true);
-    let service = node_data(payload, "service")?;
+fn map_reports_missing_artifacts_as_unknown_metrics(analysis: &Path) -> anyhow::Result<()> {
+    let input = query_one(
+        analysis,
+        "SELECT status FROM map_input WHERE name = 'hotspots.json'",
+    )?;
+    assert_eq!(input["status"], "missing");
+    let artifact = query_one(analysis, "SELECT complete FROM artifact WHERE tool = 'map'")?;
+    assert_eq!(artifact["complete"], 0);
+    let service = map_node(analysis, "service")?;
     assert!(service["total_score"].is_null());
-    assert!(
-        json_array(&service["unknown_metrics"])?
-            .iter()
+    assert!(service["unknown_metrics"].as_str().is_some_and(|metrics| {
+        metrics
+            .split(',')
             .any(|metric| metric == "maintainability_risk")
-    );
+    }));
 
     Ok(())
 }
 
-fn map_scores_git_cycles_and_layer_violations(payload: &Value) -> anyhow::Result<()> {
-    assert_eq!(
-        payload["meta"]["summary"]["artifact_status"]["hotspots.json"]["status"],
-        "available"
-    );
-    let domain = node_data(payload, "domain")?;
+fn map_scores_git_cycles_and_layer_violations(analysis: &Path) -> anyhow::Result<()> {
+    let input = query_one(
+        analysis,
+        "SELECT status FROM map_input WHERE name = 'hotspots.json'",
+    )?;
+    assert_eq!(input["status"], "available");
+    let domain = map_node(analysis, "domain")?;
     assert_eq!(domain["layer_violation_count"], 1);
-    assert_eq!(domain["cycle_member"], true);
+    assert_eq!(domain["cycle_member"], 1);
     assert!(
         domain["architectural_risk"]
             .as_f64()
@@ -842,14 +834,10 @@ fn map_scores_git_cycles_and_layer_violations(payload: &Value) -> anyhow::Result
             >= 140.0
     );
     assert!(domain["total_score"].as_f64().is_some());
-    assert!(
-        domain["raw_facts"]["git_history"]["commit_count"]
-            .as_u64()
-            .is_some()
-    );
-    let service = node_data(payload, "service")?;
+    assert!(domain["commit_count"].as_u64().is_some());
+    let service = map_node(analysis, "service")?;
     assert!(service["total_score"].as_f64().is_some());
-    assert!(json_array(&service["unknown_metrics"])?.is_empty());
+    assert_eq!(service["unknown_metrics"], "");
 
     Ok(())
 }
@@ -885,16 +873,15 @@ fn validate_entrypoint_topology(analysis: &Path) -> anyhow::Result<()> {
     assert_eq!(main_locality["entrypoint_kind"], "bin");
     assert_eq!(main_locality["is_entrypoint"], 1);
 
-    let map = read_json(analysis.join("map.json"))?;
-    let main = node_data(&map, "main")?;
+    let main = map_node(analysis, "main")?;
     assert_eq!(main["target_kind"], "bin");
     assert_eq!(main["entrypoint_kind"], "bin");
-    assert_eq!(main["is_entrypoint"], true);
-    let custom = node_data(&map, "custom")?;
+    assert_eq!(main["is_entrypoint"], 1);
+    let custom = map_node(analysis, "custom")?;
     assert_eq!(custom["target_kind"], "bin");
     assert_eq!(custom["entrypoint_kind"], "bin");
-    assert_eq!(custom["is_entrypoint"], true);
-    let custom_child = node_data(&map, "custom::child")?;
+    assert_eq!(custom["is_entrypoint"], 1);
+    let custom_child = map_node(analysis, "custom::child")?;
     assert_eq!(custom_child["target_name"], "custom-tool");
     assert_eq!(custom_child["module_key"], "custom::child");
     Ok(())

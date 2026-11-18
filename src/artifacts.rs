@@ -9,7 +9,6 @@ use crate::risk_model::{
     ArchitectureRiskInputs, ArchitectureRiskScores, ChangeFacts, CorrectnessFacts,
     architecture_risk_scores,
 };
-use crate::util::normalize_slashes;
 
 mod history;
 mod indices;
@@ -21,7 +20,6 @@ use topology::{cycle_modules, is_layer_violation, layer_violations};
 
 pub(super) struct ArtifactRead {
     name: &'static str,
-    path: PathBuf,
     required: bool,
     status: &'static str,
     reason: Option<String>,
@@ -39,13 +37,9 @@ impl MapEvidence {
         config: &LensConfig,
         graph: &ModuleGraph,
         fingerprint: &Value,
-        output_dir: &std::path::Path,
         evidence: &crate::store::Transaction<'_>,
     ) -> Self {
-        let mut artifacts = MapArtifacts::load(fingerprint, evidence);
-        for read in &mut artifacts.reads {
-            read.path = output_dir.join(read.name);
-        }
+        let artifacts = MapArtifacts::load(fingerprint, evidence);
         Self {
             artifacts,
             git_history: git_history_facts(config, graph),
@@ -54,8 +48,8 @@ impl MapEvidence {
         }
     }
 
-    pub(crate) fn status_json(&self) -> Value {
-        self.artifacts.status_json(&self.git_history)
+    pub(crate) fn inputs(&self) -> Vec<crate::schema::MapInput> {
+        self.artifacts.inputs(&self.git_history)
     }
 
     pub(crate) fn measurement_confidence(&self, paths: &[PathBuf], facts: &[FileFacts]) -> Value {
@@ -70,8 +64,8 @@ impl MapEvidence {
         self.git_history.for_module(module, correctness)
     }
 
-    pub(crate) fn history_for(&self, module: &str) -> Value {
-        self.git_history.raw_for_module(module)
+    pub(crate) fn history_for(&self, module: &str) -> history::GitCounts {
+        self.git_history.counts_for(module)
     }
 
     pub(crate) fn in_cycle(&self, module: &str) -> bool {
@@ -237,32 +231,18 @@ impl MapArtifacts {
         }
     }
 
-    pub(crate) fn status_json(&self, git_history: &GitHistoryIndex) -> Value {
-        let mut status = serde_json::Map::new();
-        for read in &self.reads {
-            status.insert(read.name.to_string(), read.status_json());
-        }
-        status.insert("git_history".to_string(), git_history.status_json());
-        Value::Object(status)
+    pub(crate) fn inputs(&self, git_history: &GitHistoryIndex) -> Vec<crate::schema::MapInput> {
+        self.reads
+            .iter()
+            .map(|read| crate::schema::MapInput {
+                name: read.name.to_string(),
+                status: read.status.to_string(),
+                required: read.required,
+                reason: read.reason.clone(),
+            })
+            .chain(std::iter::once(git_history.input()))
+            .collect()
     }
-}
-
-impl ArtifactRead {
-    fn status_json(&self) -> Value {
-        json!({
-            "status": self.status,
-            "required": self.required,
-            "path": normalize_slashes(&self.path),
-            "reason": self.reason,
-        })
-    }
-}
-
-pub(super) fn artifact_payload(value: &Value) -> &Value {
-    value
-        .get("records")
-        .or_else(|| value.get("data"))
-        .unwrap_or(value)
 }
 
 /// Status of a tool published as typed rows, as a map input.
@@ -277,7 +257,6 @@ fn stored_read(
     let state = crate::evidence::state_in(evidence, tool, digest);
     ArtifactRead {
         name,
-        path: PathBuf::from(crate::store::FILE_NAME),
         required,
         status: match state.status {
             InputStatus::Available => "available",

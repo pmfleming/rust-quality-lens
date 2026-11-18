@@ -19,20 +19,6 @@ fn document(config: &LensConfig, tool: &str, data: Value) -> Value {
     })
 }
 
-/// Publishes a fixture document the way `measure` does.
-fn publish(config: &LensConfig, tool: &str, file: &str, document: &Value) -> anyhow::Result<()> {
-    let snapshot = crate::measurement::InputSnapshot::capture(config);
-    crate::measurement::publish(
-        config,
-        &snapshot,
-        &[crate::measurement::Publication::new(
-            tool.into(),
-            file,
-            document.clone(),
-        )],
-    )
-}
-
 fn stored_outcome(config: &LensConfig) -> anyhow::Result<crate::schema::PolicyOutcome> {
     crate::store::Store::open(&config.output_dir)?
         .rows::<crate::schema::PolicyOutcome>("check")?
@@ -185,15 +171,59 @@ fn operational_policy_rechecks_observation_age() -> anyhow::Result<()> {
 #[test]
 fn threshold_policy_rejects_unknown_scores() -> anyhow::Result<()> {
     let (_root, config) = fixture()?;
-    let mut map = document(
-        &config,
-        "map",
-        json!({"graph": {"nodes": [{"data": {"id": "lib", "total_score": null}}]}}),
-    );
-    publish(&config, "map", "map.json", &map)?;
+    let node = |total_score: Option<f64>| crate::schema::MapNode {
+        id: "lib".into(),
+        module_id: "fixture::lib".into(),
+        label: "lib".into(),
+        module_key: "lib".into(),
+        package_name: "fixture".into(),
+        target_name: "fixture".into(),
+        identity_backend: "syntax".into(),
+        path: "src/lib.rs".into(),
+        target_kind: "lib".into(),
+        entrypoint_kind: None,
+        is_entrypoint: false,
+        layer: "Unclassified".into(),
+        layer_color: "#808080".into(),
+        sloc: 1,
+        public_api_count: 1,
+        outbound_dependencies: 0,
+        inbound_dependencies: 0,
+        layer_violation_count: 0,
+        cycle_member: false,
+        maintainability_risk: total_score,
+        change_risk: total_score,
+        correctness_risk: total_score,
+        quality_risk: total_score,
+        architectural_risk: 0.0,
+        total_score,
+        unknown_metrics: if total_score.is_none() {
+            "total_score".into()
+        } else {
+            String::new()
+        },
+        complexity_score: None,
+        test_count: None,
+        failed_test_count: None,
+        unknown_test_count: None,
+        skipped_test_count: None,
+        line_coverage_percent: None,
+        locality_risk: None,
+        leverage_pressure: None,
+        churn: 0,
+        commit_count: 0,
+        contributor_count: 0,
+        defect_commit_count: 0,
+        cochange_count: 0,
+    };
+    let publish_map = |total_score| {
+        let mut rows = crate::measurement::Rows::default();
+        rows.add(vec![node(total_score)]);
+        crate::test_support::publish_rows(&config, "map", true, rows)
+    };
+    publish_map(None)?;
     assert!(run_check(&config, &[FailPolicy::Threshold], 600.0).is_err());
-    map["data"]["graph"]["nodes"][0]["data"]["total_score"] = json!(10.0);
-    publish(&config, "map", "map.json", &map)?;
+    publish_map(Some(10.0))?;
     assert!(run_check(&config, &[FailPolicy::Threshold], 600.0).is_ok());
     assert!(run_check(&config, &[FailPolicy::Threshold], 1.0).is_err());
     Ok(())

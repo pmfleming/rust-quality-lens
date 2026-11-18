@@ -20,20 +20,6 @@ pub(crate) struct CorrectnessFacts {
     pub(crate) line_coverage_percent: Option<f64>,
 }
 
-impl CorrectnessFacts {
-    pub(crate) fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "test_count": self.test_count,
-            "failed_count": self.failed_count,
-            "unknown_count": self.unknown_count,
-            "skipped_count": self.skipped_count,
-            "run_failed": self.run_failed,
-            "compile_failed": self.compile_failed,
-            "line_coverage_percent": self.line_coverage_percent,
-        })
-    }
-}
-
 pub(crate) struct ArchitectureRiskInputs {
     pub(crate) is_entrypoint: bool,
     pub(crate) sloc: usize,

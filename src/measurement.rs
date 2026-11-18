@@ -1,10 +1,6 @@
-use serde_json::{Value, json};
-
 mod output;
 mod publish;
 pub(crate) use output::{Produced, Rows};
-#[cfg(test)]
-pub(crate) use publish::publish;
 pub(crate) use publish::{Publication, publish_in};
 mod confidence;
 mod paths;
@@ -30,21 +26,6 @@ pub(crate) fn percentile(sorted: &[f64], quantile: f64) -> f64 {
     let last = sorted.len().saturating_sub(1);
     let index = ((last as f64 * quantile).ceil() as usize).min(last);
     sorted.get(index).copied().unwrap_or_default()
-}
-
-pub(crate) fn option_json(value: Option<f64>) -> Value {
-    value.map(Value::from).unwrap_or(Value::Null)
-}
-
-pub(crate) fn map_model_metadata() -> Value {
-    json!({
-        "risk_model_id": MODEL_ID,
-        "risk_model_version": MODEL_VERSION,
-        "risk_model_weights": scoring::risk_model_weights(),
-        "risk_model_tool_scores": scoring::risk_model_tool_scores(),
-        "risk_model_classification": scoring::risk_model_classification(),
-        "layer_ruleset": {"id": RULESET_ID, "version": RULESET_VERSION},
-    })
 }
 
 pub(crate) fn map_layer_color(layer: &str) -> &'static str {

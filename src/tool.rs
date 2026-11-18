@@ -85,6 +85,7 @@ impl MeasureTool {
                 | Self::Locality
                 | Self::Leverage
                 | Self::ModuleCohesion
+                | Self::Map
         )
     }
 

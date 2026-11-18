@@ -3,6 +3,7 @@ mod clones;
 mod cohesion;
 mod coverage;
 mod hotspots;
+mod map;
 mod tests;
 mod topology;
 mod types;
@@ -15,6 +16,7 @@ pub(crate) use cohesion::{
 };
 pub(crate) use coverage::{CoverageLine, CoverageMetric, FunctionRisk};
 pub(crate) use hotspots::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
+pub(crate) use map::{MapEdge, MapInput, MapNode};
 pub(crate) use tests::{TestCase, TestLayer, TestRun};
 pub(crate) use topology::{Leverage, Locality};
 pub(crate) use types::TypeHealth;
@@ -205,6 +207,9 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<ModuleAuthor>(),
     TableSpec::of::<CoChange>(),
     TableSpec::of::<PreviousOwnerActivity>(),
+    TableSpec::of::<MapNode>(),
+    TableSpec::of::<MapEdge>(),
+    TableSpec::of::<MapInput>(),
 ];
 
 /// Header rows describing one published artifact.

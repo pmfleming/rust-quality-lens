@@ -7,7 +7,6 @@ use crate::toolchain::ToolchainSnapshot;
 pub(crate) struct InputSnapshot {
     pub(crate) fingerprint: Value,
     pub(crate) toolchain: ToolchainSnapshot,
-    pub(crate) output_dir: std::path::PathBuf,
 }
 
 impl InputSnapshot {
@@ -17,7 +16,6 @@ impl InputSnapshot {
         Self {
             fingerprint,
             toolchain,
-            output_dir: config.output_dir.clone(),
         }
     }
 

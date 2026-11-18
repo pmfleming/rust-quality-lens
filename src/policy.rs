@@ -119,10 +119,8 @@ pub(crate) fn evaluate(
         .flat_map(|group| &group.waived)
         .collect::<Vec<_>>();
     let expired_waivers = config.policy.expired_waivers();
-    let current_map = documents.get("map.json").map(artifact_payload);
-    let threshold_violations = current_map
-        .map(|map| threshold_violations(map, max_total_score))
-        .unwrap_or_default();
+    let map_nodes = evidence.rows::<crate::schema::MapNode>("map")?;
+    let threshold_violations = threshold_violations(&map_nodes, max_total_score);
 
     let policy_evidence = PolicyEvidence {
         partial_artifacts: &partial_artifacts,
@@ -451,16 +449,13 @@ fn evaluate_policy_rules<'a>(
         .collect()
 }
 
-fn threshold_violations(map: &Value, maximum: f64) -> Vec<Value> {
-    map["graph"]["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
+fn threshold_violations(nodes: &[crate::schema::MapNode], maximum: f64) -> Vec<Value> {
+    nodes
+        .iter()
         .filter_map(|node| {
-            let data = &node["data"];
-            let score = data["total_score"].as_f64()?;
+            let score = node.total_score?;
             (score > maximum)
-                .then(|| json!({"module": data["id"], "score": score, "maximum": maximum}))
+                .then(|| json!({"module": node.id, "score": score, "maximum": maximum}))
         })
         .collect()
 }

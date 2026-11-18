@@ -171,7 +171,11 @@ impl Inputs {
                     "test execution must be observed and all test statuses known",
                 )
             }
-            FailPolicy::Threshold if self.documents.get("map.json").is_some_and(unknown_scores) => {
+            FailPolicy::Threshold
+                if evidence
+                    .rows::<crate::schema::MapNode>("map")
+                    .is_ok_and(|nodes| nodes.iter().any(|node| node.total_score.is_none())) =>
+            {
                 ("map", "one or more modules have unknown scores")
             }
             _ => return None,
@@ -202,16 +206,6 @@ fn required_tools(policy: &FailPolicy) -> Vec<String> {
         FailPolicy::OperationalFailure => vec!["operational-evidence".into()],
         FailPolicy::Threshold => vec!["map".into()],
     }
-}
-
-fn unknown_scores(map: &Value) -> bool {
-    map["data"]["graph"]["nodes"]
-        .as_array()
-        .is_some_and(|nodes| {
-            nodes
-                .iter()
-                .any(|node| !node["data"]["total_score"].is_number())
-        })
 }
 
 // Failed reads/validation have no usable document; stale but valid documents

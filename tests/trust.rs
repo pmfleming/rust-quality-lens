@@ -48,6 +48,11 @@ fn measure(root: &Path, tool: &str, file: &str) -> anyhow::Result<Value> {
     match tool {
         "type-health" => return evidence::document(&config, tool, "type_health"),
         "locality" => return evidence::document(&config, tool, "locality"),
+        "map" => {
+            let mut document = evidence::document(&config, tool, "map_node")?;
+            document["edges"] = Value::Array(evidence::query(&config, "SELECT * FROM map_edge")?);
+            return Ok(document);
+        }
         "correctness" => {
             let mut document = evidence::document(&config, tool, "test_case")?;
             let summary =
@@ -344,16 +349,10 @@ fn repeated_map_preserves_edge_order_and_evidence() -> anyhow::Result<()> {
         )?;
     }
     let first = without_timestamps(measure(root.path(), "map", "map.json")?);
-    let edges = first["data"]["graph"]["edges"]
-        .as_array()
-        .context("fixture value")?;
+    let edges = first["edges"].as_array().context("fixture value")?;
     for kind in ["dependency", "containment"] {
         assert!(
-            edges
-                .iter()
-                .filter(|edge| edge["data"]["kind"] == kind)
-                .count()
-                >= 12,
+            edges.iter().filter(|edge| edge["kind"] == kind).count() >= 12,
             "fixture must exercise unordered {kind} adjacency sets"
         );
     }
@@ -369,10 +368,7 @@ fn repeated_map_preserves_edge_order_and_evidence() -> anyhow::Result<()> {
     )?;
     let changed = without_timestamps(measure(root.path(), "map", "map.json")?);
     assert_ne!(first["input_fingerprint"], changed["input_fingerprint"]);
-    assert_ne!(
-        first["data"]["graph"]["nodes"],
-        changed["data"]["graph"]["nodes"]
-    );
+    assert_ne!(first["records"], changed["records"]);
 
     Ok(())
 }

@@ -1,4 +1,3 @@
-use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
@@ -16,6 +15,16 @@ struct ModuleGitFacts {
     contributors: BTreeSet<String>,
     defect_commits: BTreeSet<String>,
     cochange_count: usize,
+}
+
+/// Observed Git activity for one module.
+#[derive(Default)]
+pub(crate) struct GitCounts {
+    pub(crate) churn: u64,
+    pub(crate) commits: usize,
+    pub(crate) contributors: usize,
+    pub(crate) defects: usize,
+    pub(crate) cochanges: usize,
 }
 
 pub(crate) struct GitHistoryIndex {
@@ -52,32 +61,26 @@ impl GitHistoryIndex {
         })
     }
 
-    pub(crate) fn raw_for_module(&self, module: &str) -> Value {
-        let Some(facts) = self.by_module.get(module) else {
-            return json!({
-                "churn": 0,
-                "commit_count": 0,
-                "contributor_count": 0,
-                "defect_commit_count": 0,
-                "cochange_count": 0,
-            });
-        };
-        json!({
-            "churn": facts.churn,
-            "commit_count": facts.commits.len(),
-            "contributor_count": facts.contributors.len(),
-            "defect_commit_count": facts.defect_commits.len(),
-            "cochange_count": facts.cochange_count,
-        })
+    /// Git counts for one module; zero when the module has no observed history.
+    pub(crate) fn counts_for(&self, module: &str) -> GitCounts {
+        self.by_module
+            .get(module)
+            .map_or_else(GitCounts::default, |facts| GitCounts {
+                churn: facts.churn,
+                commits: facts.commits.len(),
+                contributors: facts.contributors.len(),
+                defects: facts.defect_commits.len(),
+                cochanges: facts.cochange_count,
+            })
     }
 
-    pub(crate) fn status_json(&self) -> Value {
-        json!({
-            "status": self.status,
-            "required": true,
-            "path": ".git",
-            "reason": self.reason,
-        })
+    pub(crate) fn input(&self) -> crate::schema::MapInput {
+        crate::schema::MapInput {
+            name: "git_history".into(),
+            status: self.status.into(),
+            required: true,
+            reason: self.reason.clone(),
+        }
     }
 
     pub(crate) fn is_available(&self) -> bool {

@@ -78,7 +78,7 @@ pub(crate) fn produce_measurement(
         MeasureTool::Locality => topology::locality(context),
         MeasureTool::Leverage => topology::leverage(context),
         MeasureTool::ModuleCohesion => cohesion::produce(config, context)?,
-        MeasureTool::Map => document(map::produce(config, context, evidence))?,
+        MeasureTool::Map => map::produce(config, context, evidence)?,
         MeasureTool::Practices => document(practices::produce(config, context))?,
         MeasureTool::All => unreachable!("measure all expands to individual tools"),
     })

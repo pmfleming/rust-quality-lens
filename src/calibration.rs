@@ -5,7 +5,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::artifacts::artifact_payload;
 use crate::config::LensConfig;
 use crate::facts::RunContext;
 use crate::measurement::{MODEL_ID, MODEL_VERSION};
@@ -234,10 +233,13 @@ fn project_report(
         .iter()
         .map(|fact| fact.source.source_nonblank_line_count)
         .sum::<usize>();
-    let module_count = map["graph"]["nodes"].as_array().map_or(0, Vec::len);
-    let unknown_modules = map["meta"]["summary"]["unknown_module_count"]
-        .as_u64()
-        .unwrap_or_default() as usize;
+    let module_count = map["map_node"].as_array().map_or(0, Vec::len);
+    let unknown_modules = map["map_node"].as_array().map_or(0, |nodes| {
+        nodes
+            .iter()
+            .filter(|node| node["unknown_metrics"] != "")
+            .count()
+    });
     json!({
         "name": name,
         "path": root,
@@ -349,11 +351,11 @@ fn scores_where(rows: &Value, kind: &str, field: &str) -> Vec<f64> {
 }
 
 fn map_scores(map: &Value, field: &str) -> Vec<f64> {
-    artifact_payload(map)["graph"]["nodes"]
+    map["map_node"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|node| node["data"][field].as_f64())
+        .filter_map(|node| node[field].as_f64())
         .collect()
 }
 

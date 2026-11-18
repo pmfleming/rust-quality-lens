@@ -23,12 +23,14 @@ pub fn query(config: &Path, sql: &str) -> Result<Vec<Value>> {
 /// `{measurement_confidence: {complete, partial, <gap kind>: [...]}, records: [...]}`
 /// for `tool`, with records taken from `table`.
 pub fn document(config: &Path, tool: &str, table: &str) -> Result<Value> {
-    let complete = query(
+    let artifact = query(
         config,
-        &format!("SELECT complete FROM artifact WHERE tool = '{tool}'"),
+        &format!("SELECT complete, input_digest FROM artifact WHERE tool = '{tool}'"),
     )?
-    .first()
-    .is_some_and(|row| row["complete"] == 1);
+    .into_iter()
+    .next()
+    .unwrap_or_default();
+    let complete = artifact["complete"] == 1;
     let mut confidence = json!({"complete": complete, "partial": !complete,
         "missing_input": [], "stale_input": [], "unsupported_pattern": [], "required_inputs": []});
     for gap in query(
@@ -66,5 +68,8 @@ pub fn document(config: &Path, tool: &str, table: &str) -> Result<Value> {
         config,
         &format!("SELECT * FROM {table} WHERE tool = '{tool}'"),
     )?;
-    Ok(json!({"measurement_confidence": confidence, "records": records}))
+    Ok(
+        json!({"measurement_confidence": confidence, "records": records,
+        "input_fingerprint": {"digest": artifact["input_digest"]}}),
+    )
 }
