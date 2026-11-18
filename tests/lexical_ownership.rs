@@ -1,61 +1,28 @@
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::{fs, process::Command};
+use std::process::Command;
 #[path = "support/evidence.rs"]
 mod evidence;
-mod support;
+#[path = "support/project.rs"]
+mod project;
 
 fn measure(source: &str) -> Result<Value> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(root.path().join("src/lib.rs"), source)?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='lexical-fixture'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
-    )?;
+    let root = project::Project::library("lexical-fixture", source)?;
     let compiled = Command::new("cargo")
         .args(["check", "--offline"])
         .current_dir(root.path())
         .output()?;
-    assert!(
+    anyhow::ensure!(
         compiled.status.success(),
         "{}",
         String::from_utf8_lossy(&compiled.stderr)
     );
-    let config = root.path().join("rqlens.toml");
-    fs::write(
-        &config,
-        "source_roots=['src']\n[rust]\nidentity_resolution='disabled'\n",
-    )?;
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(["measure", "type-health", "--config"])
-        .arg(root.path().join("rqlens.toml"))
-        .output()?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let document = evidence::document(
-        &root.path().join("rqlens.toml"),
-        "type-health",
-        "type_health",
-    )?;
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(["measure", "hotspots", "--config"])
-        .arg(root.path().join("rqlens.toml"))
-        .output()?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    root.run(&["measure", "type-health"])?;
+    let document = evidence::document(&root.config_path(), "type-health", "type_health")?;
+    root.run(&["measure", "hotspots"])?;
     // Owner uncertainty belongs to type evidence, not successfully parsed bodies.
-    let syntax = support::query(
-        root.path(),
-        "SELECT complete FROM artifact WHERE tool = 'hotspots'",
-    )?;
-    assert_eq!(syntax[0]["complete"], 1);
+    let syntax = root.row("SELECT complete FROM artifact WHERE tool = 'hotspots'")?;
+    assert_eq!(syntax["complete"], 1);
     Ok(document)
 }
 

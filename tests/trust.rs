@@ -1,6 +1,8 @@
 //! CLI trust regressions: compare evidence without sorting or deleting findings.
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/project.rs"]
+mod project;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::Context;
@@ -9,30 +11,14 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-fn fixture(source: &str) -> anyhow::Result<tempfile::TempDir> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(root.path().join("src/lib.rs"), source)?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname = 'trust-fixture'\nversion = '0.0.0'\nedition = '2024'\n[workspace]\n",
-    )?;
-    fs::write(
-        root.path().join("rqlens.toml"),
-        "source_roots = ['src']\noutput_dir = 'analysis'\n[rust]\nidentity_resolution = 'disabled'\n",
-    )?;
+fn fixture(source: &str) -> anyhow::Result<project::Project> {
+    let root = project::Project::library("trust-fixture", source)?;
+    root.write("rqlens.toml", "source_roots = ['src']\noutput_dir = 'analysis'\n[rust]\nidentity_resolution = 'disabled'\n")?;
     Ok(root)
 }
 
 fn invoke(root: &Path, args: &[&str]) -> anyhow::Result<Output> {
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(args)
-        .args([
-            "--config",
-            root.join("rqlens.toml").to_str().context("fixture value")?,
-        ])
-        .current_dir(root)
-        .output()?;
+    let output = project::command(root, args).output()?;
     report::keep(&root.join("analysis"), args, &output.stdout);
     Ok(output)
 }

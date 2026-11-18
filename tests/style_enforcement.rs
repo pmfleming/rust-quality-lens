@@ -1,6 +1,8 @@
 //! Real, isolated Cargo fixtures for the producer/enforcement boundary.
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/project.rs"]
+mod project;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};
@@ -11,16 +13,10 @@ use std::process::{Command, Output};
 
 const CLEAN: &str = "pub fn answer() -> u8 {\n    42\n}\n";
 
-fn fixture(source: &str, rules: &str) -> Result<tempfile::TempDir> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(root.path().join("src/lib.rs"), source)?;
+fn fixture(source: &str, rules: &str) -> Result<project::Project> {
+    let root = project::Project::library("style-enforcement-fixture", source)?;
     fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname = 'style-enforcement-fixture'\nversion = '0.0.0'\nedition = '2024'\n[workspace]\n",
-    )?;
-    fs::write(
-        root.path().join("rqlens.toml"),
+        root.config_path(),
         format!(
             "source_roots = ['src']\noutput_dir = 'analysis'\n[rust]\nidentity_resolution = 'disabled'\n[verification]\ntimeout_seconds = 30\n{rules}"
         ),
@@ -29,11 +25,7 @@ fn fixture(source: &str, rules: &str) -> Result<tempfile::TempDir> {
 }
 
 fn invoke(root: &Path, arguments: &[&str], success: bool) -> Result<Output> {
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(arguments)
-        .arg("--config")
-        .arg(root.join("rqlens.toml"))
-        .current_dir(root)
+    let output = project::command(root, arguments)
         .env("CARGO_TARGET_DIR", root.join("target"))
         .env("CARGO_NET_OFFLINE", "true")
         .output()?;

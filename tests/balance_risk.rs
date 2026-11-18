@@ -2,30 +2,23 @@
 use anyhow::{Context, Result};
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/project.rs"]
+mod project;
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 fn config(receiver: &str, baseline: usize) -> String {
     format!(
         "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n[[balance_risk.pairs]]\nid='scopes'\npath='src/lib.rs'\nreceiver='{receiver}'\nenter='enter'\nleave='leave'\nbaseline_manual_sites={baseline}\n"
     )
 }
-fn fixture(source: &str) -> Result<tempfile::TempDir> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(root.path().join("src/lib.rs"), source)?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='balance-probe'\nversion='0.0.0'\nedition='2024'\n[workspace]\n",
-    )?;
-    fs::write(root.path().join("rqlens.toml"), config("s", 1))?;
+fn fixture(source: &str) -> Result<project::Project> {
+    let root = project::Project::library("balance-probe", source)?;
+    root.write("rqlens.toml", &config("s", 1))?;
     Ok(root)
 }
 fn run(root: &Path, args: &[&str], success: bool) -> Result<()> {
-    let out = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(args)
-        .args(["--config", "rqlens.toml"])
-        .current_dir(root)
+    let out = project::command(root, args)
         .env("CARGO_NET_OFFLINE", "true")
         .output()?;
     assert_eq!(

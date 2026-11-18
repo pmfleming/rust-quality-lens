@@ -1,3 +1,5 @@
+#[path = "support/project.rs"]
+mod project;
 use anyhow::Context;
 
 use serde_json::Value;
@@ -16,20 +18,19 @@ fn invoke(config: &Path, complete: bool) -> anyhow::Result<Output> {
     command.output().context("run profiles CLI")
 }
 
-fn fixture() -> anyhow::Result<tempfile::TempDir> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
+fn fixture() -> anyhow::Result<project::Project> {
+    let root = project::Project::empty()?;
+    root.write(
+        "Cargo.toml",
         "[package]\nname='profile-fixture'\nversion='0.1.0'\nedition='2024'\nrust-version='1.95'\n[features]\nextra=[]\n",
     )?;
-    fs::write(
-        root.path().join("src/lib.rs"),
+    root.write(
+        "src/lib.rs",
         "pub fn answer() -> u32 { 42 } #[test] fn works() { assert_eq!(answer(), 42); }",
     )?;
     // Synthetic backend counters exercise the report protocol, not an allocator claim.
-    fs::write(
-        root.path().join("src/main.rs"),
+    root.write(
+        "src/main.rs",
         r###"fn main() {
         if let Ok(path) = std::env::var("RQLENS_RESOURCE_REPORT") {
             std::fs::write(path, r##"{"schema_version":1,"metrics":{"allocations":2,"allocated_bytes":64}}"##).unwrap();
@@ -50,11 +51,7 @@ fn gnu_time_available() -> bool {
 }
 
 fn query(root: &Path, sql: &str) -> anyhow::Result<Vec<Value>> {
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(["query", "--config"])
-        .arg(root.join("rqlens.toml"))
-        .arg(sql)
-        .output()?;
+    let output = project::command(root, &["query", sql]).output()?;
     anyhow::ensure!(
         output.status.success(),
         "{}",
