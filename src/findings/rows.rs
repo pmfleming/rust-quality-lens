@@ -173,7 +173,9 @@ impl PracticeCheck {
 }
 
 /// Legacy documents projected entirely into rows; no JSON file is written.
-pub(crate) const PROJECTED_FILES: [&str; 4] = [
+pub(crate) const PROJECTED_FILES: [&str; 6] = [
+    "semantic_api.json",
+    "source_expansion.json",
     "api_health.json",
     "rust_practices.json",
     "test_quality.json",
@@ -228,6 +230,12 @@ pub(crate) fn projected_rows(config: &LensConfig, file: &str, document: &Value) 
                         .map(api_coverage_file)
                         .collect::<Vec<_>>(),
                 );
+        }
+        "semantic_api.json" => {
+            crate::producers::semantic_api::rows::add(&document["data"], &mut rows);
+        }
+        "source_expansion.json" => {
+            crate::semantic::expansion::rows::add(&document["data"], &mut rows);
         }
         "balance_risk.json" => {
             rows.add(source_findings(config, file, document));

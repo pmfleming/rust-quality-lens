@@ -61,7 +61,22 @@ fn measure(root: &Path, bootstrap: bool, environment: &[(&str, &str)]) -> Result
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    read(root, "semantic_api.json").map(|value| value["data"].clone())
+    let config = root.join("rqlens.toml");
+    let select = |table: &str| {
+        evidence::query(
+            &config,
+            &format!("SELECT * FROM {table} WHERE tool = 'semantic-api'"),
+        )
+        .map(Value::Array)
+    };
+    Ok(serde_json::json!({
+        "summary": select("api_inventory")?[0],
+        "items": select("api_item")?,
+        "exports": select("api_export")?,
+        "contexts": select("api_context")?,
+        "dependencies": select("api_dependency")?,
+        "relationships": select("api_relationship")?,
+    }))
 }
 fn read(root: &Path, file: &str) -> Result<Value> {
     if file == "rust_practices.json" {
@@ -90,11 +105,11 @@ fn generated_export_graph_joins_members_docs_and_actual_standard_debug() -> Resu
     let report = measure(root.path(), true, &[])?;
     assert_eq!(report["summary"]["status"], "completed");
     assert_eq!(
-        item(&report, "Record")?["standard_debug"]["status"],
+        item(&report, "Record")?["standard_debug"],
         "standard-debug-implementation-observed"
     );
     assert_eq!(
-        item(&report, "Collision")?["standard_debug"]["status"],
+        item(&report, "Collision")?["standard_debug"],
         "no-direct-standard-debug-implementation-observed"
     );
     for name in [
@@ -111,13 +126,10 @@ fn generated_export_graph_joins_members_docs_and_actual_standard_debug() -> Resu
         item(&report, name)?;
     }
     assert_eq!(
-        item(&report, "Generated")?["definition_docs"]["text"],
+        item(&report, "Generated")?["docs"],
         "Expanded generated documentation."
     );
-    assert_eq!(
-        item(&report, "Record")?["definition_docs"]["text"],
-        "Definition docs."
-    );
+    assert_eq!(item(&report, "Record")?["docs"], "Definition docs.");
     let export = report["exports"]
         .as_array()
         .context("exports")?
@@ -125,12 +137,7 @@ fn generated_export_graph_joins_members_docs_and_actual_standard_debug() -> Resu
         .find(|row| row["kind"] == "reexport")
         .context("reexport")?;
     assert_eq!(export["reexport_docs"], "Reexport docs.");
-    assert!(export["inherited_docs"].is_null());
-    assert_eq!(report["scope"]["cfg_doc"], true);
-    assert_eq!(
-        report["experimental_provenance"]["bootstrap_set_by_rqlens"],
-        false
-    );
+    assert_eq!(report["summary"]["bootstrap_inherited"], "1");
     Ok(())
 }
 #[test]
@@ -165,14 +172,8 @@ fn features_and_profile_cfg_are_captured_from_actual_cargo_artifacts() -> Result
     item(&extra, "Extra")?;
     item(&extra, "DebugMode")?;
     item(&extra, "CustomCfg")?;
-    assert_eq!(
-        extra["contexts"][0]["cargo_compilation_artifact"]["features"][0],
-        "extra"
-    );
-    assert_eq!(
-        extra["contexts"][0]["cargo_compilation_artifact"]["profile"]["debug_assertions"],
-        true
-    );
+    assert_eq!(extra["contexts"][0]["features"], "extra");
+    assert_eq!(extra["contexts"][0]["debug_assertions"], 1);
     assert_ne!(
         base["contexts"][0]["context_id"],
         extra["contexts"][0]["context_id"]
@@ -190,8 +191,8 @@ fn disabled_and_stable_unsupported_captures_never_establish_zero_or_read_stale_j
     assert!(unavailable["summary"]["item_count"].is_null());
     assert_eq!(unavailable["items"].as_array().map(Vec::len), Some(0));
     assert_ne!(
-        supported["contexts"][0]["capture"]["private_target_directory"],
-        unavailable["contexts"][0]["capture"]["private_target_directory"]
+        supported["contexts"][0]["private_target_directory"],
+        unavailable["contexts"][0]["private_target_directory"]
     );
     configure(root.path(), "public_api=false", "")?;
     let disabled = measure(root.path(), false, &[])?;
@@ -211,10 +212,7 @@ fn failed_compilation_does_not_parse_prior_successful_output() -> Result<()> {
     assert_eq!(failed["summary"]["status"], "unavailable");
     assert!(failed["summary"]["item_count"].is_null());
     assert!(item(&failed, "Previous").is_err());
-    assert_eq!(
-        failed["contexts"][0]["capture"]["output_reused_after_failure"],
-        false
-    );
+    assert_eq!(failed["contexts"][0]["output_reused_after_failure"], 0);
     Ok(())
 }
 fn dependency(root: &Path, package: &str, library: &str, source: &str) -> Result<()> {
@@ -247,25 +245,16 @@ fn external_reexport_binds_exact_same_capture_artifact_not_a_name_guess() -> Res
     )?;
     let report = measure(root.path(), true, &[])?;
     assert_eq!(report["summary"]["status"], "partial");
-    let dependencies = report["contexts"][0]["inventory"]["public_dependencies"]
+    let dependencies = report["dependencies"]
         .as_array()
         .context("public dependencies")?;
     let joined = dependencies
         .iter()
-        .find(|row| row["provenance"]["status"] == "cargo-artifact-path-match")
+        .find(|row| row["provenance"] == "cargo-artifact-path-match")
         .context("actual artifact join")?;
-    assert_eq!(
-        joined["provenance"]["binding"]["package"]["name"],
-        "actual-dependency"
-    );
-    assert_eq!(
-        joined["provenance"]["binding"]["package"]["version"],
-        "0.2.3"
-    );
-    assert_eq!(
-        report["contexts"][0]["inventory"]["components"]["dependency_package_joins"]["complete"],
-        false
-    );
+    assert_eq!(joined["package_name"], "actual-dependency");
+    assert_eq!(joined["package_version"], "0.2.3");
+    assert_eq!(report["contexts"][0]["dependency_joins_complete"], 0);
     Ok(())
 }
 #[test]
@@ -281,17 +270,18 @@ fn attached_impl_traits_bounds_and_member_signatures_expose_dependency_relations
         "//! Dependency.\npub trait Bound {}\npub struct Request; pub struct Response; pub struct PrivateOnly; pub struct DocOnly;\npub trait Operation { type Output; fn operate(&self, input: Request) -> Response; }\n",
     )?;
     let report = measure(root.path(), true, &[])?;
-    let rows = report["contexts"][0]["inventory"]["public_dependencies"]
-        .as_array()
-        .context("dependencies")?;
+    let rows = report["dependencies"].as_array().context("dependencies")?;
     let joined = rows
         .iter()
-        .find(|row| row["provenance"]["binding"]["package"]["name"] == "impl-dependency")
+        .find(|row| row["package_name"] == "impl-dependency")
         .context("attached dependency")?;
-    assert_eq!(joined["provenance"]["status"], "cargo-artifact-path-match");
-    let relationships = joined["relationships"]
+    assert_eq!(joined["provenance"], "cargo-artifact-path-match");
+    let relationships = report["relationships"]
         .as_array()
-        .context("relationships")?;
+        .context("relationships")?
+        .iter()
+        .filter(|row| row["crate_id"] == joined["crate_id"])
+        .collect::<Vec<_>>();
     for component in ["trait", "generics"] {
         assert!(
             relationships
@@ -328,7 +318,7 @@ fn an_external_core_name_collision_cannot_be_certified_as_standard_debug() -> Re
     )?;
     let report = measure(root.path(), true, &[])?;
     assert_ne!(
-        item(&report, "Pretender")?["standard_debug"]["status"],
+        item(&report, "Pretender")?["standard_debug"],
         "standard-debug-implementation-observed"
     );
     assert_eq!(report["summary"]["status"], "partial");

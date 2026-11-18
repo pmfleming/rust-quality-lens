@@ -39,9 +39,40 @@ fn measure(root: &Path) -> Result<Value> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    Ok(serde_json::from_slice(&fs::read(
-        root.join("analysis/source_expansion.json"),
-    )?)?)
+    stored(root)
+}
+
+/// `{summary, measurement_confidence, data: {expansions: [{.., declarations}]}}`.
+fn stored(root: &Path) -> Result<Value> {
+    let config = root.join("rqlens.toml");
+    let select = |table: &str| {
+        evidence::query(
+            &config,
+            &format!("SELECT * FROM {table} WHERE tool = 'source-expansion'"),
+        )
+    };
+    let artifact = evidence::document(&config, "source-expansion", "expansion_summary")?;
+    let declarations = select("generated_declaration")?;
+    let expansions = select("macro_expansion")?
+        .into_iter()
+        .map(|mut expansion| {
+            expansion["declarations"] = Value::Array(
+                declarations
+                    .iter()
+                    .filter(|row| {
+                        row["path"] == expansion["path"] && row["line"] == expansion["line"]
+                    })
+                    .cloned()
+                    .collect(),
+            );
+            expansion
+        })
+        .collect::<Vec<_>>();
+    Ok(serde_json::json!({
+        "summary": artifact["records"][0],
+        "measurement_confidence": artifact["measurement_confidence"],
+        "data": {"expansions": expansions},
+    }))
 }
 
 #[test]
@@ -55,26 +86,25 @@ fn missing_or_disabled_backend_does_not_mean_expanded() -> Result<()> {
         let doc = measure(root.path())?;
         assert_eq!(doc["summary"]["observed_sites"], 1);
         assert_eq!(doc["summary"]["expanded_sites"], 0);
-        assert_eq!(doc["summary"]["response_complete"], false);
+        assert_eq!(doc["summary"]["response_complete"], 0);
         assert_eq!(doc["data"]["expansions"][0]["status"], expected);
         assert!(doc["data"]["expansions"][0]["expanded_source"].is_null());
         assert_eq!(doc["measurement_confidence"]["complete"], false);
-        assert_eq!(doc["capabilities"][0]["status"], "partial");
     }
     required_backend_failure_preserves_previous_output()
 }
 
 fn required_backend_failure_preserves_previous_output() -> Result<()> {
-    let root = fixture(
-        "macro_rules! m { () => {} } m!();",
-        "required",
-        "rqlens-nonexistent-expansion-backend",
+    let source = "macro_rules! m { () => {} } m!();";
+    let root = fixture(source, "auto", "rqlens-nonexistent-expansion-backend")?;
+    let before = measure(root.path())?;
+    let required = fixture(source, "required", "rqlens-nonexistent-expansion-backend")?;
+    fs::copy(
+        required.path().join("rqlens.toml"),
+        root.path().join("rqlens.toml"),
     )?;
-    fs::create_dir(root.path().join("analysis"))?;
-    let path = root.path().join("analysis/source_expansion.json");
-    fs::write(&path, "prior generation")?;
     assert!(!invoke(root.path(), "source-expansion")?.status.success());
-    assert_eq!(fs::read_to_string(path)?, "prior generation");
+    assert_eq!(stored(root.path())?["data"], before["data"]);
     Ok(())
 }
 
@@ -132,20 +162,20 @@ fn live_item_and_impl_expansions_preserve_origins_and_abstention() -> Result<()>
     let original = types()?;
     let mut first = measure(root.path())?;
     assert_eq!(first["summary"]["expanded_sites"], 2, "{first}");
-    assert_eq!(first["summary"]["response_complete"], true);
-    assert_eq!(first["summary"]["semantic_inventory_complete"], false);
+    assert_eq!(first["summary"]["response_complete"], 1);
+    assert_eq!(first["summary"]["semantic_inventory_complete"], 0);
     assert_eq!(first["measurement_confidence"]["complete"], false);
     let entries = first["data"]["expansions"]
         .as_array()
         .context("missing expansions")?;
-    assert_eq!(entries[0]["source"]["kind"], "item");
-    assert_eq!(entries[1]["source"]["kind"], "impl");
+    assert_eq!(entries[0]["kind"], "item");
+    assert_eq!(entries[1]["kind"], "impl");
     for (entry, name, kind) in [
         (&entries[0], "Generated", "struct"),
         (&entries[1], "answer", "impl-method"),
     ] {
-        assert_eq!(entry["generated_syntax"]["parsed"], true);
-        let declaration = &entry["generated_syntax"]["declarations"][0];
+        assert_eq!(entry["parsed"], 1);
+        let declaration = &entry["declarations"][0];
         assert_eq!(declaration["name"], name);
         assert_eq!(declaration["kind"], kind);
         let text = entry["expanded_source"].as_str().context("text")?;

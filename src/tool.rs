@@ -90,6 +90,8 @@ impl MeasureTool {
                 | Self::ApiHealth
                 | Self::TestQuality
                 | Self::BalanceRisk
+                | Self::SemanticApi
+                | Self::SourceExpansion
                 | Self::Practices
         )
     }

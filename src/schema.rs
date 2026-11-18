@@ -6,6 +6,7 @@ mod coverage;
 mod hotspots;
 mod map;
 mod practices;
+mod semantic;
 mod testing;
 mod tests;
 mod topology;
@@ -24,6 +25,10 @@ pub(crate) use map::{MapEdge, MapInput, MapNode};
 pub(crate) use practices::{
     ApiCoverageFile, ApiDocumentation, ApiRuleCoverage, LintOverride, LintSelected, LintSelection,
     PracticeMetric, PracticeSummary,
+};
+pub(crate) use semantic::{
+    ApiContext, ApiDependency, ApiExport, ApiInventory, ApiItem, ApiRelationship, ExpansionSummary,
+    GeneratedDeclaration, MacroExpansion,
 };
 pub(crate) use testing::{
     BehaviorObservation, BehaviorReview, ContextualEvidence, FaultExperiment, TestQuality,
@@ -242,6 +247,15 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<BalanceSummary>(),
     TableSpec::of::<BalancePair>(),
     TableSpec::of::<BalanceFunction>(),
+    TableSpec::of::<ApiInventory>(),
+    TableSpec::of::<ApiContext>(),
+    TableSpec::of::<ApiItem>(),
+    TableSpec::of::<ApiExport>(),
+    TableSpec::of::<ApiDependency>(),
+    TableSpec::of::<ApiRelationship>(),
+    TableSpec::of::<ExpansionSummary>(),
+    TableSpec::of::<MacroExpansion>(),
+    TableSpec::of::<GeneratedDeclaration>(),
 ];
 
 /// Header rows describing one published artifact.
