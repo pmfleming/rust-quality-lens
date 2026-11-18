@@ -8,6 +8,7 @@ mod map;
 mod practices;
 mod profiles;
 mod research;
+mod review;
 mod semantic;
 mod side;
 mod testing;
@@ -37,6 +38,7 @@ pub(crate) use research::{
     CalibrationDistribution, CalibrationHotspot, CalibrationProject, CalibrationThreshold,
     ValidationProject,
 };
+pub(crate) use review::{ReviewChange, ReviewEntrypoint, ReviewFile, ReviewFindingId, ReviewRun};
 pub(crate) use semantic::{
     ApiContext, ApiDependency, ApiExport, ApiInventory, ApiItem, ApiRelationship, ExpansionSummary,
     GeneratedDeclaration, MacroExpansion,
@@ -290,6 +292,11 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<ResourceMetric>(),
     TableSpec::of::<ResourceBudget>(),
     TableSpec::of::<ResourceArtifact>(),
+    TableSpec::of::<ReviewRun>(),
+    TableSpec::of::<ReviewFile>(),
+    TableSpec::of::<ReviewChange>(),
+    TableSpec::of::<ReviewEntrypoint>(),
+    TableSpec::of::<ReviewFindingId>(),
 ];
 
 /// Header rows describing one published artifact.

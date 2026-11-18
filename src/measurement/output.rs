@@ -9,6 +9,7 @@ trait Batch {
     fn insert(&self, transaction: &Transaction<'_>, tool: &str) -> Result<()>;
     fn table(&self) -> &'static str;
     fn json(&self) -> Value;
+    fn retain(&mut self, keep: &dyn Fn(&Value) -> bool);
 }
 
 impl<T: Table> Batch for Vec<T> {
@@ -22,6 +23,12 @@ impl<T: Table> Batch for Vec<T> {
 
     fn json(&self) -> Value {
         serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+
+    fn retain(&mut self, keep: &dyn Fn(&Value) -> bool) {
+        Vec::retain(self, |row| {
+            serde_json::to_value(row).is_ok_and(|row| keep(&row))
+        });
     }
 }
 
@@ -39,6 +46,18 @@ impl Rows {
         self.0
             .iter()
             .try_for_each(|batch| batch.insert(transaction, tool))
+    }
+
+    /// Keeps only rows whose JSON form satisfies `keep`.
+    pub(crate) fn retain(&mut self, keep: &dyn Fn(&Value) -> bool) {
+        for batch in &mut self.0 {
+            batch.retain(keep);
+        }
+    }
+
+    /// Appends every batch of `other`.
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.0.extend(other.0);
     }
 
     /// Rows keyed by table name, for in-process consumers such as review.

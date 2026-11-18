@@ -1,4 +1,3 @@
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::config::LensConfig;
@@ -114,42 +113,6 @@ fn artifact_summary(payload: &Value) -> Value {
             .cloned()
             .unwrap_or_else(|| json!({}))
     }
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct ReviewOutput {
-    pub(crate) version: u64,
-    pub(crate) finding_snapshot: Value,
-    pub(crate) generated_from: &'static str,
-    pub(crate) input_fingerprint: Value,
-    pub(crate) scope: ReviewScope,
-    pub(crate) change_evidence: Value,
-    pub(crate) measurements: Vec<ReviewMeasurement>,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct ReviewScope {
-    pub(crate) changed_since: Option<String>,
-    pub(crate) diff_file: Option<String>,
-    pub(crate) changed_files: Vec<String>,
-    pub(crate) changed_lines: Value,
-    pub(crate) measured_rust_files: Vec<String>,
-    pub(crate) entrypoints: Vec<ReviewEntrypoint>,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct ReviewEntrypoint {
-    pub(crate) path: String,
-    pub(crate) module_key: String,
-    pub(crate) target_kind: String,
-    pub(crate) entrypoint_kind: String,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct ReviewMeasurement {
-    pub(crate) tool: String,
-    pub(crate) output_file: String,
-    pub(crate) payload: Value,
 }
 
 pub(crate) fn artifact_schemas(tool: &MeasureTool) -> Value {

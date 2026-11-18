@@ -66,7 +66,7 @@ pub(crate) fn measure_into(
     Ok(views)
 }
 
-fn publications(
+pub(crate) fn publications(
     tool: &MeasureTool,
     config: &LensConfig,
     context: &RunContext,

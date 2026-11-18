@@ -41,15 +41,6 @@ fn json_array(value: &Value) -> anyhow::Result<&Vec<Value>> {
     value.as_array().context("expected a JSON array")
 }
 
-fn read_json(path: impl AsRef<Path>) -> anyhow::Result<Value> {
-    let value = read_document(path)?;
-    Ok(value
-        .get("records")
-        .or_else(|| value.get("data"))
-        .cloned()
-        .unwrap_or(value))
-}
-
 fn read_document(path: impl AsRef<Path>) -> anyhow::Result<Value> {
     serde_json::from_str(&fs::read_to_string(path).context("json file should exist")?)
         .context("json should parse")
@@ -541,18 +532,31 @@ fn review_uses_diff_file_scope() -> anyhow::Result<()> {
         "--config",
         "tests/fixtures/mini_rust_project/rqlens.toml",
     ])?;
-    let payload = read_json(
-        repo_root().join("tests/fixtures/mini_rust_project/target/analysis/review.json"),
-    )?;
-    assert_eq!(payload["version"], 3);
-    assert_eq!(payload["finding_snapshot"]["version"], 1);
-    assert_eq!(payload["scope"]["measured_rust_files"][0], "src/lib.rs");
+    let analysis = repo_root().join("tests/fixtures/mini_rust_project/target/analysis");
+    let run = query_one(&analysis, "SELECT * FROM review_run")?;
+    assert!(run["analysis_identity"].is_string());
+    assert!(run["coverage_status"].is_string());
     assert_eq!(
-        payload["scope"]["changed_lines"]["src/lib.rs"],
-        serde_json::json!([[1, 1]])
+        query_one(&analysis, "SELECT path FROM review_file WHERE measured = 1")?["path"],
+        "src/lib.rs"
     );
-    assert!(payload["change_evidence"]["status"].is_string());
-    assert!(json_array(&payload["measurements"])?.len() >= 4);
+    let change = query_one(&analysis, "SELECT * FROM review_change")?;
+    assert_eq!(
+        (
+            change["path"].as_str(),
+            change["start_line"].as_u64(),
+            change["end_line"].as_u64()
+        ),
+        (Some("src/lib.rs"), Some(1), Some(1))
+    );
+    let tools = query_one(
+        &analysis,
+        "SELECT COUNT(*) AS n FROM artifact WHERE tool LIKE 'review:%'",
+    )?;
+    assert!(
+        tools["n"].as_u64().is_some_and(|count| count >= 4),
+        "{tools}"
+    );
 
     Ok(())
 }
@@ -917,16 +921,12 @@ fn validate_entrypoint_review(fixture: &Path, config: &str, analysis: &Path) -> 
         "--config",
         config,
     ])?;
-    let review = read_json(analysis.join("review.json"))?;
-    assert!(
-        json_array(&review["scope"]["entrypoints"])?
-            .iter()
-            .any(|entrypoint| {
-                entrypoint["module_key"] == "custom"
-                    && entrypoint["target_kind"] == "bin"
-                    && entrypoint["entrypoint_kind"] == "bin"
-            })
-    );
+    let entrypoints = query(analysis, "SELECT * FROM review_entrypoint")?;
+    assert!(entrypoints.iter().any(|entrypoint| {
+        entrypoint["module_key"] == "custom"
+            && entrypoint["target_kind"] == "bin"
+            && entrypoint["entrypoint_kind"] == "bin"
+    }));
 
     Ok(())
 }
