@@ -160,7 +160,8 @@ fn full_enforcement_also_refreshes_practices() -> Result<()> {
             "partial",
             "test-failure",
             "practice-failure",
-            "reliability-finding"
+            "reliability-finding",
+            "adoption"
         ])
     );
     assert_eq!(

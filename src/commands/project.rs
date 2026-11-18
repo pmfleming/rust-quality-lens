@@ -21,6 +21,7 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
                 FailPolicy::TestFailure,
                 FailPolicy::PracticeFailure,
                 FailPolicy::ReliabilityFinding,
+                FailPolicy::Adoption,
             ],
         )
     };
@@ -39,9 +40,15 @@ pub(super) fn run(command: Commands) -> Result<()> {
             let config = LensConfig::load(args.config)?;
             let mut result = measure::run(crate::tool::MeasureTool::Practices, config.clone());
             if result.is_ok() && args.slow {
-                result = measure::run(crate::tool::MeasureTool::SlowPractices, config);
+                result = measure::run(crate::tool::MeasureTool::SlowPractices, config.clone());
             }
             if result.is_ok() {
+                let adoption =
+                    crate::adoption::evaluate(&config, &crate::evidence::Evidence::load(&config)?);
+                for warning in crate::adoption::warnings(&adoption) {
+                    eprintln!("{warning}");
+                }
+                crate::adoption::publish(&config, adoption)?;
                 eprintln!(
                     "Evidence only: child check failures do not fail verify. Use rqlens enforce to produce and enforce evidence."
                 );
@@ -49,6 +56,7 @@ pub(super) fn run(command: Commands) -> Result<()> {
             result
         }
         Commands::Enforce(args) => enforce(args),
+        Commands::Adoption(args) => crate::adoption::run(&LensConfig::load(args.config)?),
         Commands::Sarif(args) => write_report(
             sarif::write(&LensConfig::load(args.config)?, args.output),
             "SARIF report",

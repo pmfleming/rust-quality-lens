@@ -29,6 +29,8 @@ pub(crate) enum Commands {
     Query(QueryArgs),
     /// Print the evidence database schema (every table and column).
     Schema,
+    /// Which RQL capabilities apply here, which are in use, and how stale periodic checks are.
+    Adoption(ConfigArgs),
     /// Produce practice evidence only; failed child checks do not fail report publication.
     Verify(VerifyArgs),
     /// Produce fresh evidence and enforce policy (unlike report-only verify).

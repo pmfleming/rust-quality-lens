@@ -26,6 +26,7 @@ struct RawConfig {
     testing_policy: Option<crate::testing_policy::Config>,
     design_review: Option<crate::design_review::Config>,
     balance_risk: Option<crate::balance_risk::Config>,
+    adoption: Option<crate::adoption::Config>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -507,6 +508,7 @@ pub(crate) struct LensConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) design_review: Option<crate::design_review::Config>,
     pub(crate) balance_risk: crate::balance_risk::Config,
+    pub(crate) adoption: crate::adoption::Config,
 }
 
 impl LensConfig {
@@ -537,6 +539,7 @@ impl LensConfig {
             testing_policy: None,
             design_review: None,
             balance_risk: Default::default(),
+            adoption: Default::default(),
         }
     }
 
@@ -718,6 +721,8 @@ impl LensConfig {
         architecture.validate()?;
         let balance_risk = raw.balance_risk.unwrap_or_default();
         balance_risk.validate()?;
+        let adoption = raw.adoption.unwrap_or_default();
+        adoption.validate()?;
         let history = raw.history.unwrap_or_default();
         history.validate()?;
         let profiles = raw.profiles.unwrap_or_default();
@@ -758,6 +763,7 @@ impl LensConfig {
             testing_policy: raw.testing_policy,
             design_review: raw.design_review,
             balance_risk,
+            adoption,
         })
     }
 }
@@ -1183,6 +1189,7 @@ pub(crate) fn config_schema() -> Result<Value> {
             "testing_policy": crate::testing_policy::config_schema(),
             "design_review": crate::design_review::config_schema(),
             "balance_risk": crate::balance_risk::config_schema(),
+            "adoption": crate::adoption::config_schema(),
             "profiles": crate::profiles::config::schema(),
             "history": {
                 "type": "object", "additionalProperties": false,

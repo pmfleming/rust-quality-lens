@@ -21,6 +21,9 @@ pub(crate) enum FailPolicy {
     ReliabilityFinding,
     OperationalFailure,
     Threshold,
+    /// Applicable capabilities are in use (or declined with a reason) and slow
+    /// checks are recent enough.
+    Adoption,
 }
 
 pub(crate) fn run_check(
@@ -74,6 +77,10 @@ pub(crate) fn evaluate(
             .collect(),
     );
     input_failures.extend(external_input_failures(config, &external_evidence.reasons));
+    let adoption = crate::adoption::evaluate(config, &evidence);
+    if fail_on.contains(&FailPolicy::Adoption) {
+        input_failures.extend(crate::adoption::failures(&adoption));
+    }
     let classified = [
         &practices,
         &api,
@@ -171,6 +178,7 @@ pub(crate) fn evaluate(
         "design_review": design_review.evidence,
         "design_review_findings": view(&design_findings.active),
         "practice_checks": evidence.checks()?,
+        "adoption": adoption,
         "practice_failures": view(&practices.errors),
         "practice_warnings": view(&practices.warnings),
         "reliability_findings": view(&reliability.errors),
@@ -288,6 +296,8 @@ fn failed_cli_policies(fail_on: &[FailPolicy], evidence: &PolicyEvidence<'_>) ->
             FailPolicy::ReliabilityFinding => !evidence.reliability_findings.is_empty(),
             FailPolicy::OperationalFailure => !evidence.operational_failures.is_empty(),
             FailPolicy::Threshold => !evidence.threshold_violations.is_empty(),
+            // Reported through input failures, one per capability.
+            FailPolicy::Adoption => false,
         })
         .map(|policy| policy.as_str().to_string())
         .collect()
@@ -302,6 +312,7 @@ impl FailPolicy {
             Self::ReliabilityFinding => "reliability-finding",
             Self::OperationalFailure => "operational-failure",
             Self::Threshold => "threshold",
+            Self::Adoption => "adoption",
         }
     }
 }

@@ -200,5 +200,6 @@ fn required_tools(policy: &FailPolicy) -> Vec<String> {
         FailPolicy::ReliabilityFinding => vec!["reliability".into()],
         FailPolicy::OperationalFailure => vec!["operational-evidence".into()],
         FailPolicy::Threshold => vec!["map".into()],
+        FailPolicy::Adoption => Vec::new(),
     }
 }

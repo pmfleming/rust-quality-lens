@@ -66,7 +66,7 @@ pub(crate) fn run(config: &LensConfig, require_complete: bool) -> Result<PathBuf
         &snapshot,
         &[Publication::rows(
             "quality-profiles".into(),
-            confidence("declared_quality_profiles", &reasons),
+            confidence_with_revision(config, &reasons),
             table,
         )],
     )?;
@@ -136,6 +136,15 @@ fn summary(rows: &[Value], profile_count: usize, failed: usize) -> ProfileSummar
             .map(|host| host.to_string_lossy().into_owned()),
         compiler_environment: json!(compiler_environment()).to_string(),
     }
+}
+
+/// Profile-set confidence, with the Git revision adoption ages it by.
+fn confidence_with_revision(config: &LensConfig, reasons: &[String]) -> Value {
+    let mut confidence = confidence("declared_quality_profiles", reasons);
+    if let Some(revision) = crate::adoption::git_revision(&config.project_root) {
+        confidence["observed_inputs"]["git_revision"] = json!(revision);
+    }
+    confidence
 }
 
 fn confidence(scope: &str, reasons: &[String]) -> Value {

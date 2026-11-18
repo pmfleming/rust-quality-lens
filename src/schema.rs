@@ -1,4 +1,5 @@
 //! Every evidence table, declared once. `TABLES` is the complete schema.
+mod adoption;
 mod balance;
 mod clones;
 mod cohesion;
@@ -16,6 +17,7 @@ mod testing;
 mod tests;
 mod topology;
 mod types;
+pub(crate) use adoption::AdoptionCapability;
 pub(crate) use balance::{BalanceFunction, BalancePair, BalanceSummary};
 pub(crate) use clones::{
     CloneGroup, CloneInstance, CloneSummary, EscapeCount, EscapeHatch, EscapeLocation,
@@ -301,6 +303,7 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<ReviewFindingId>(),
     TableSpec::of::<IdentityCache>(),
     TableSpec::of::<ResolvedReference>(),
+    TableSpec::of::<AdoptionCapability>(),
 ];
 
 /// Header rows describing one published artifact.

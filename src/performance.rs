@@ -18,7 +18,10 @@ pub(crate) fn run_benchmarks(config: &LensConfig, no_run: bool) -> Result<PathBu
     let snapshot = crate::measurement::InputSnapshot::capture(config);
     let (criterion_root, command) = execute_benchmarks(config, &target, no_run)?;
     let (records, read_errors) = criterion_records(&criterion_root);
-    let confidence = benchmark_confidence(no_run, command.as_ref(), records.len(), read_errors);
+    let mut confidence = benchmark_confidence(no_run, command.as_ref(), records.len(), read_errors);
+    if let Some(revision) = crate::adoption::git_revision(&config.project_root) {
+        confidence["observed_inputs"]["git_revision"] = json!(revision);
+    }
     let run = BenchmarkRun {
         executed: !no_run,
         command_status: command
