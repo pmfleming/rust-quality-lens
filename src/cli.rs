@@ -112,6 +112,9 @@ pub(crate) struct InitArgs {
     pub(crate) path: Option<PathBuf>,
     #[arg(long)]
     pub(crate) force: bool,
+    /// Also write a GitHub Actions workflow: enforce on changes, the slow tier weekly.
+    #[arg(long)]
+    pub(crate) ci: bool,
 }
 
 #[derive(Args)]

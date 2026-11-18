@@ -1015,7 +1015,13 @@ fn resolve_config_input(path: Option<PathBuf>) -> Result<Option<PathBuf>> {
     Ok(discover_config(std::env::current_dir()?).map(absolutize))
 }
 
-pub(crate) fn write_default_config(path: Option<PathBuf>, force: bool) -> Result<PathBuf> {
+/// `rqlens init`: a config with every applicable capability on, a starter
+/// testing manifest (kept if present) and, with `ci`, a GitHub workflow.
+pub(crate) fn write_default_config(
+    path: Option<PathBuf>,
+    force: bool,
+    ci: bool,
+) -> Result<PathBuf> {
     let target = absolutize(path.unwrap_or_else(|| CONFIG_FILE_NAME.into()));
     if target.exists() && !force {
         bail!(
@@ -1033,92 +1039,39 @@ pub(crate) fn write_default_config(path: Option<PathBuf>, force: bool) -> Result
     let project_name = project_root
         .file_name()
         .unwrap_or_default()
-        .to_string_lossy();
+        .to_string_lossy()
+        .into_owned();
+    let workflow = project_root.join(".github/workflows/rqlens.yml");
+    if ci && workflow.exists() && !force {
+        bail!(
+            "workflow already exists at {}; pass --force to overwrite it",
+            workflow.display()
+        );
+    }
+    // Load a minimal config first, so Cargo metadata decides what applies.
     fs::write(
         &target,
         format!(
-            r#"project_name = "{project_name}"
-project_root = "."
-# source_roots is optional; Cargo workspace and local path packages are discovered automatically.
-# Include non-Rust build/test inputs (files or directories); missing paths make evidence partial.
-fingerprint_inputs = []
-output_dir = "target/analysis"
-
-[rust]
-identity_resolution = "auto"
-rust_analyzer = "rust-analyzer"
-identity_timeout_seconds = 60
-identity_offline = true
-# Trusted projects only: execute build scripts and procedural macros for identity.
-identity_build_macros = false
-
-[verification]
-timeout_seconds = 600
-workspace = true
-all_targets = true
-all_features = false
-# Enable in CI when Cargo.lock is committed.
-locked = false
-audit = false
-deny = false
-geiger = false
-unused_dependencies = false
-unused_dependency_backend = "cargo-shear"
-semver = false
-# Optional compiler-derived reachable API inventory (cargo-public-api):
-public_api = false
-# Optional rustdoc 1.95 / JSON 57 enrichment; unstable support must be supplied by caller.
-# public_api_backend = "rustdoc-json-v1"
-# public_api_target = "x86_64-unknown-linux-gnu"
-feature_matrix = false
-# Optional behavioral evidence (requires cargo-mutants):
-mutation = false
-# Set above 1 in CI to detect order-dependent or intermittent failures.
-flaky_test_runs = 1
-# Behavioral safety checks are opt-in and usually run on nightly:
-fuzz_targets = []
-fuzz_seconds = 30
-sanitizers = [] # address, leak, memory, or thread
-miri = false
-
-# Optional behavior ownership and test-value review (does not execute tests):
-# [testing_policy]
-# manifest = "rqlens-testing.toml"
-# evidence_inputs = ["docs/testing-requirements.md"]
-
-# Optional Cargo-qualified architecture constraints:
-# [[architecture.rules]]
-# id = "domain-does-not-use-infrastructure"
-# from = ["app::lib::domain::**"]
-# deny = ["app::lib::infrastructure::**"]
-# level = "error"
-
-# Optional executed profiles (run separately with `rqlens profiles`):
-# [[profiles.compatibility]]
-# id = "minimum-default"
-# toolchain = "msrv"
-# operation = "check"
-# [[profiles.resources]]
-# id = "release-build"
-# kind = "build"
-# release = true
-
-# Stable rule limits prevent new findings while allowing an explicit baseline:
-# [policy.rules."rust.reliability.expect"]
-# level = "error"
-# max = 0
-# exclude_paths = ["src/generated/**"]
-# exclude_packages = ["generated-bindings"]
-
-# Temporary exceptions must be owned, justified, and time-bounded:
-# [[policy.waivers]]
-# rule_id = "rust.project.license"
-# reason = "Owner license decision is pending"
-# owner = "project-maintainers"
-# expires = "2026-12-31"
-"#
+            "project_name = \"{project_name}\"\nproject_root = \".\"\noutput_dir = \"target/analysis\"\n"
         ),
     )?;
+    let discovered = LensConfig::load(Some(target.clone())).ok();
+    fs::write(
+        &target,
+        crate::adoption::starter::config(&project_name, &project_root, discovered.as_ref()),
+    )?;
+    let manifest = project_root.join("rqlens-testing.toml");
+    if !manifest.exists() {
+        fs::write(&manifest, crate::adoption::starter::MANIFEST)?;
+        println!("Wrote testing manifest to {}", manifest.display());
+    }
+    if ci {
+        if let Some(parent) = workflow.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&workflow, crate::adoption::starter::WORKFLOW)?;
+        println!("Wrote CI workflow to {}", workflow.display());
+    }
     Ok(target)
 }
 

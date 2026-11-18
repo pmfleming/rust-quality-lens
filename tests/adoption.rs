@@ -158,3 +158,66 @@ fn slow_checks_age_by_changed_rust_lines_since_they_ran() -> Result<()> {
     assert_eq!(gate(root.path())?["passed"], false);
     Ok(())
 }
+
+#[test]
+fn init_turns_on_every_applicable_capability_and_writes_ci() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    fs::create_dir(root.path().join("src"))?;
+    fs::write(
+        root.path().join("Cargo.toml"),
+        "[package]\nname='published'\nversion='0.1.0'\nedition='2024'\nrust-version='1.85'\n[features]\nextra=[]\n[workspace]\n",
+    )?;
+    fs::write(
+        root.path().join("src/lib.rs"),
+        "pub fn read(pointer: *const u8) -> u8 { unsafe { *pointer } }\n",
+    )?;
+    let config = root.path().join("rqlens.toml");
+    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .args(["init", "--ci", "--path"])
+        .arg(&config)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = fs::read_to_string(&config)?;
+    for expected in [
+        "semver = true",
+        "public_api_backend = \"rustdoc-json-v1\"",
+        "feature_matrix = true",
+        "lint_profile = \"library-v1\"",
+        "miri = true",
+        "sanitizers = [\"address\"]",
+        "[testing_policy]",
+        "[[profiles.compatibility]]",
+    ] {
+        assert!(text.contains(expected), "missing {expected}:\n{text}");
+    }
+    assert!(root.path().join("rqlens-testing.toml").is_file());
+    let workflow = fs::read_to_string(root.path().join(".github/workflows/rqlens.yml"))?;
+    assert!(workflow.contains("rqlens enforce") && workflow.contains("rqlens verify --slow"));
+    // The written config loads, and everything applicable is on.
+    let missing = capability(root.path(), "testing-policy")?;
+    assert_eq!(missing["status"], "enabled");
+    for id in [
+        "semver",
+        "public-api",
+        "feature-matrix",
+        "lint-profile",
+        "audit",
+    ] {
+        let row = capability(root.path(), id)?;
+        assert!(
+            matches!(row["status"].as_str(), Some("enabled" | "not-applicable")),
+            "{id}: {row}"
+        );
+    }
+    // A second init does not overwrite without --force.
+    let again = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .args(["init", "--path"])
+        .arg(&config)
+        .output()?;
+    assert!(!again.status.success());
+    Ok(())
+}

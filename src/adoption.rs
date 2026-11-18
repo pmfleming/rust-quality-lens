@@ -16,6 +16,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::config::LensConfig;
+
+pub(crate) mod starter;
 use crate::evidence::Evidence;
 use crate::schema::AdoptionCapability;
 
