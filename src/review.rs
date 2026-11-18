@@ -50,102 +50,127 @@ pub(crate) fn run_review(
     let context = RunContext::new(&config, REVIEW_TOOLS)?;
     // Include non-Rust policy/requirement changes in the scope as well.
     let changed_keys = changed_files.iter().map(path_key).collect::<HashSet<_>>();
-    let mut scope_rows = Rows::default();
-    scope_rows
-        .add(
-            changed_files
-                .iter()
-                .map(|path| ReviewFile {
-                    path: relative_path(&config.project_root, path),
-                    measured: path.extension().is_some_and(|ext| ext == "rs") && path.exists(),
-                })
-                .collect::<Vec<_>>(),
-        )
-        .add(
-            scope
-                .additions
-                .iter()
-                .flat_map(|(path, ranges)| {
-                    ranges.iter().map(move |range| ReviewChange {
-                        path: path.clone(),
-                        start_line: range[0],
-                        end_line: range[1],
-                    })
-                })
-                .collect::<Vec<_>>(),
-        )
-        .add(review_entrypoints(
-            &config.project_root,
-            &context.source_facts,
-            &context.correctness_facts,
-            &changed_keys,
-        ));
+    let mut scope_rows = scope_rows(&config, &context, &scope, &changed_files, &changed_keys);
     let coverage = changed_line_coverage(&config, &scope.additions, &context.snapshot.fingerprint);
     let store = crate::store::Store::open(&config.output_dir)?;
     store.transaction(|transaction| {
-        let mut complete = context.source_confidence()["complete"] == true
+        let measured = measure_tools(transaction, &config, &context, &changed_keys)?;
+        context.snapshot.ensure_unchanged(&config)?;
+        let run = ReviewRun {
+            changed_since: changed_since.clone(),
+            diff_file: diff_file.as_ref().map(normalize_slashes),
+            analysis_identity: comparison::analysis_identity(&config),
+            snapshot_complete: measured.complete,
+            coverage_status: coverage["status"].as_str().unwrap_or_default().into(),
+            coverage_reason: coverage["reason"].as_str().map(String::from),
+            changed_executable_lines: coverage["changed_executable_lines"].as_u64(),
+            changed_covered_lines: coverage["changed_covered_lines"].as_u64(),
+            changed_line_coverage_percent: coverage["changed_line_coverage_percent"].as_f64(),
+        };
+        scope_rows.add(vec![run]).add(
+            measured
+                .finding_ids
+                .into_iter()
+                .map(|finding_id| ReviewFindingId { finding_id })
+                .collect::<Vec<_>>(),
+        );
+        let confidence = json!({"complete": measured.complete, "partial": !measured.complete,
+            "confidence_scope": "changed_files"});
+        std::iter::once(Publication::rows("review".into(), confidence, scope_rows))
+            .chain(measured.publications)
+            .try_for_each(|publication| {
+                publish_in(transaction, &config, &context.snapshot, &publication)
+            })
+    })?;
+    Ok(store.path().to_path_buf())
+}
+
+/// Changed files, line ranges and entrypoints.
+fn scope_rows(
+    config: &LensConfig,
+    context: &RunContext,
+    scope: &diff::DiffScope,
+    changed_files: &[PathBuf],
+    changed_keys: &HashSet<String>,
+) -> Rows {
+    let mut rows = Rows::default();
+    rows.add(
+        changed_files
+            .iter()
+            .map(|path| ReviewFile {
+                path: relative_path(&config.project_root, path),
+                measured: path.extension().is_some_and(|ext| ext == "rs") && path.exists(),
+            })
+            .collect::<Vec<_>>(),
+    )
+    .add(
+        scope
+            .additions
+            .iter()
+            .flat_map(|(path, ranges)| {
+                ranges.iter().map(move |range| ReviewChange {
+                    path: path.clone(),
+                    start_line: range[0],
+                    end_line: range[1],
+                })
+            })
+            .collect::<Vec<_>>(),
+    )
+    .add(review_entrypoints(
+        &config.project_root,
+        &context.source_facts,
+        &context.correctness_facts,
+        changed_keys,
+    ));
+    rows
+}
+
+/// The reviewed tools' rows for the changed files, and the snapshot's
+/// finding IDs and completeness over every row.
+struct Measured {
+    complete: bool,
+    finding_ids: BTreeSet<String>,
+    publications: Vec<Publication>,
+}
+
+fn measure_tools(
+    transaction: &crate::store::Transaction<'_>,
+    config: &LensConfig,
+    context: &RunContext,
+    changed_keys: &HashSet<String>,
+) -> Result<Measured> {
+    let mut measured = Measured {
+        complete: context.source_confidence()["complete"] == true
             && context.type_confidence()["complete"] == true
             && context.correctness_confidence()["complete"] == true
             && context.identity_resolution.complete
-            && context.snapshot.fingerprint["complete"] == true;
-        let mut ids = BTreeSet::new();
-        let mut publications = Vec::new();
-        for tool in REVIEW_TOOLS {
-            let produced = produce_measurement(tool, &config, &context, transaction)?;
-            let measured =
-                crate::commands::project::measure::publications(tool, &config, &context, produced)?;
-            for publication in measured {
-                let confidence = publication.confidence.clone().unwrap_or_default();
-                complete &= confidence["complete"] != false;
-                let mut rows = publication.rows;
-                if let Some((file, document)) = &publication.document {
-                    rows.extend(crate::findings::rows::projected_rows(
-                        &config, file, document,
-                    ));
-                }
-                comparison::collect_ids(&rows.json(), &mut ids);
-                rows.retain(&|row| {
-                    row_matches_changed_file(&config.project_root, row, &changed_keys)
-                });
-                publications.push(Publication::rows(
-                    format!("review:{}", tool.name()),
-                    confidence,
-                    rows,
+            && context.snapshot.fingerprint["complete"] == true,
+        finding_ids: BTreeSet::new(),
+        publications: Vec::new(),
+    };
+    for tool in REVIEW_TOOLS {
+        let produced = produce_measurement(tool, config, context, transaction)?;
+        for publication in
+            crate::commands::project::measure::publications(tool, config, context, produced)?
+        {
+            let confidence = publication.confidence.clone().unwrap_or_default();
+            measured.complete &= confidence["complete"] != false;
+            let mut rows = publication.rows;
+            if let Some((file, document)) = &publication.document {
+                rows.extend(crate::findings::rows::projected_rows(
+                    config, file, document,
                 ));
             }
+            comparison::collect_ids(&rows.json(), &mut measured.finding_ids);
+            rows.retain(&|row| row_matches_changed_file(&config.project_root, row, changed_keys));
+            measured.publications.push(Publication::rows(
+                format!("review:{}", tool.name()),
+                confidence,
+                rows,
+            ));
         }
-        context.snapshot.ensure_unchanged(&config)?;
-        let count = |key: &str| coverage[key].as_u64();
-        scope_rows
-            .add(vec![ReviewRun {
-                changed_since: changed_since.clone(),
-                diff_file: diff_file.as_ref().map(normalize_slashes),
-                analysis_identity: comparison::analysis_identity(&config),
-                snapshot_complete: complete,
-                coverage_status: coverage["status"].as_str().unwrap_or_default().into(),
-                coverage_reason: coverage["reason"].as_str().map(String::from),
-                changed_executable_lines: count("changed_executable_lines"),
-                changed_covered_lines: count("changed_covered_lines"),
-                changed_line_coverage_percent: coverage["changed_line_coverage_percent"].as_f64(),
-            }])
-            .add(
-                ids.into_iter()
-                    .map(|finding_id| ReviewFindingId { finding_id })
-                    .collect::<Vec<_>>(),
-            );
-        let confidence = json!({"complete": complete, "partial": !complete,
-            "confidence_scope": "changed_files"});
-        publish_in(
-            transaction,
-            &config,
-            &context.snapshot,
-            &Publication::rows("review".into(), confidence, scope_rows),
-        )?;
-        publications.iter().try_for_each(|publication| {
-            publish_in(transaction, &config, &context.snapshot, publication)
-        })
-    })?;
-    Ok(store.path().to_path_buf())
+    }
+    Ok(measured)
 }
 
 fn review_entrypoints(
