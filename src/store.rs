@@ -25,6 +25,42 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a writer waits for another process's measurement to commit.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3600);
 
+/// Set for child processes while this process holds a write transaction, so
+/// a nested rqlens (for example inside the measured project's own tests)
+/// fails fast instead of waiting on the lock its parent holds.
+pub(crate) const ACTIVE_STORE_ENV: &str = "RQLENS_ACTIVE_STORE";
+static WRITING: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The store this process is writing, if any.
+pub(crate) fn writing() -> Option<PathBuf> {
+    WRITING.lock().ok()?.clone()
+}
+
+/// Marks this process as writing `path` until dropped.
+struct Writing;
+
+impl Writing {
+    fn begin(path: &Path) -> Result<Self> {
+        anyhow::ensure!(
+            std::env::var_os(ACTIVE_STORE_ENV).is_none_or(|active| Path::new(&active) != path),
+            "{} is being written by the rqlens run that started this process; use another output_dir",
+            path.display()
+        );
+        if let Ok(mut writing) = WRITING.lock() {
+            *writing = Some(path.to_path_buf());
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        if let Ok(mut writing) = WRITING.lock() {
+            *writing = None;
+        }
+    }
+}
+
 /// A row struct stored as one STRICT table.
 pub(crate) trait Table: Serialize + DeserializeOwned + 'static {
     const NAME: &'static str;
@@ -189,6 +225,7 @@ impl Store {
         &self,
         write: impl FnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
+        let _writing = Writing::begin(&self.path)?;
         block_on(self.connection.execute("BEGIN IMMEDIATE", ()))
             .context("starting evidence transaction")?;
         let transaction = Transaction {
@@ -210,6 +247,7 @@ impl Store {
     /// Runs `work` in a transaction that is always rolled back, for in-process
     /// measurement that must not replace published evidence.
     pub(crate) fn scratch<T>(&self, work: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let _writing = Writing::begin(&self.path)?;
         block_on(self.connection.execute("BEGIN IMMEDIATE", ()))
             .context("starting scratch transaction")?;
         let result = work(&Transaction {

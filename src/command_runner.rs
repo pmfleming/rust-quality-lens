@@ -135,6 +135,9 @@ fn execute(
     limit: u64,
     tail_lines: usize,
 ) -> CommandOutcome {
+    if let Some(store) = crate::store::writing() {
+        command.env(crate::store::ACTIVE_STORE_ENV, store);
+    }
     let started = Instant::now();
     let mut outcome = CommandOutcome {
         command: std::iter::once(command.get_program())

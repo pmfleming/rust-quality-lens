@@ -999,10 +999,17 @@ fn check_command_enforces_threshold_policy() -> anyhow::Result<()> {
 
 #[test]
 fn telemetry_command_preserves_observed_operational_evidence() -> anyhow::Result<()> {
-    let input = repo_root().join("target/test-fixtures/telemetry.json");
-    if let Some(parent) = input.parent() {
-        fs::create_dir_all(parent).context("telemetry fixture dir should exist")?;
-    }
+    // A private project: never write the repository's own evidence store.
+    let project = tempfile::tempdir()?;
+    fs::create_dir(project.path().join("src"))?;
+    fs::write(project.path().join("src/lib.rs"), "pub fn value() {}\n")?;
+    fs::write(
+        project.path().join("Cargo.toml"),
+        "[package]\nname = 'telemetry-fixture'\nversion = '0.1.0'\nedition = '2024'\n[workspace]\n",
+    )?;
+    let config = project.path().join("rqlens.toml");
+    fs::write(&config, "[rust]\nidentity_resolution = 'disabled'\n")?;
+    let input = project.path().join("telemetry.json");
     fs::write(
         &input,
         serde_json::to_string(&serde_json::json!({
@@ -1020,10 +1027,10 @@ fn telemetry_command_preserves_observed_operational_evidence() -> anyhow::Result
         "--input",
         &input.to_string_lossy(),
         "--config",
-        "rqlens.toml",
+        &config.to_string_lossy(),
     ])?;
     let signal = query_one(
-        &repo_root().join("target/analysis"),
+        &project.path().join("target/analysis"),
         "SELECT signal_id, status FROM operational_signal WHERE tool = 'operational-evidence'",
     )?;
     assert_eq!(signal["signal_id"], "api-errors");
@@ -1221,5 +1228,31 @@ fn syntax_failures_preserve_partial_source_evidence() -> anyhow::Result<()> {
         0
     );
 
+    Ok(())
+}
+
+#[test]
+fn a_nested_run_cannot_wait_on_the_store_its_parent_is_writing() -> anyhow::Result<()> {
+    // The measured project's tests may run rqlens on the same store while the
+    // parent measurement holds the write lock: fail at once, never hang.
+    let project = tempfile::tempdir()?;
+    fs::create_dir(project.path().join("src"))?;
+    fs::write(project.path().join("src/lib.rs"), "pub fn value() {}\n")?;
+    fs::write(
+        project.path().join("Cargo.toml"),
+        "[package]\nname = 'nested'\nversion = '0.1.0'\nedition = '2024'\n[workspace]\n",
+    )?;
+    let config = project.path().join("rqlens.toml");
+    fs::write(&config, "[rust]\nidentity_resolution = 'disabled'\n")?;
+    let store = project.path().join("target/analysis/lens.db");
+    let started = std::time::Instant::now();
+    let output = Command::new(rqlens())
+        .args(["measure", "hotspots", "--config"])
+        .arg(&config)
+        .env("RQLENS_ACTIVE_STORE", &store)
+        .output()?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("being written by the rqlens run"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(60));
     Ok(())
 }

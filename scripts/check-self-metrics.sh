@@ -24,18 +24,18 @@ max_clones=$(metric max_token_clone_records)
 max_duplication=$(metric max_duplication_percent)
 min_locality=$(metric min_map_locality_score)
 
-require_at_most "$(sql "SELECT max(score) AS v FROM function_hotspot")" "$max_hotspot" "function hotspot"
-require_at_most "$(sql "SELECT max(cyclomatic_complexity) AS v FROM function_hotspot")" "$max_cyclomatic" "function cyclomatic complexity"
-require_at_most "$(sql "SELECT max(cognitive_complexity) AS v FROM function_hotspot")" "$max_cognitive" "function cognitive complexity"
-require_at_most "$(sql "SELECT sum(sloc) AS v FROM module_hotspot")" "$max_source_lines" "source nonblank line count"
-require_at_most "$(sql "SELECT count(*) AS v FROM escape_hatch")" 0 "escape hatch files"
-require_at_most "$(sql "SELECT count(*) AS v FROM clone_group WHERE engine = 'ast'")" "$max_ast_clones" "AST clone groups"
-require_at_most "$(sql "SELECT count(*) AS v FROM clone_group WHERE engine = 'token'")" "$max_clones" "token clone groups"
-require_at_most "$(sql "SELECT duplication_percent AS v FROM clone_summary")" "$max_duplication" "duplicated-line percentage"
-map_locality=$(sql "SELECT locality_score AS v FROM locality WHERE module_key = 'producers::map'")
+require_at_most "$(sql "SELECT max(score) AS v FROM function_hotspot WHERE tool = 'hotspots'")" "$max_hotspot" "function hotspot"
+require_at_most "$(sql "SELECT max(cyclomatic_complexity) AS v FROM function_hotspot WHERE tool = 'hotspots'")" "$max_cyclomatic" "function cyclomatic complexity"
+require_at_most "$(sql "SELECT max(cognitive_complexity) AS v FROM function_hotspot WHERE tool = 'hotspots'")" "$max_cognitive" "function cognitive complexity"
+require_at_most "$(sql "SELECT sum(sloc) AS v FROM module_hotspot WHERE tool = 'hotspots'")" "$max_source_lines" "source nonblank line count"
+require_at_most "$(sql "SELECT count(*) AS v FROM escape_hatch WHERE tool = 'escape-hatches'")" 0 "escape hatch files"
+require_at_most "$(sql "SELECT count(*) AS v FROM clone_group WHERE tool = 'clones' AND engine = 'ast'")" "$max_ast_clones" "AST clone groups"
+require_at_most "$(sql "SELECT count(*) AS v FROM clone_group WHERE tool = 'clones' AND engine = 'token'")" "$max_clones" "token clone groups"
+require_at_most "$(sql "SELECT duplication_percent AS v FROM clone_summary WHERE tool = 'clones'")" "$max_duplication" "duplicated-line percentage"
+map_locality=$(sql "SELECT locality_score AS v FROM locality WHERE tool = 'locality' AND module_key = 'producers::map'")
 require_at_most "$min_locality" "$map_locality" "map locality (minimum)"
-require_at_most 1 "$(sql "SELECT count(*) AS v FROM leverage")" "leverage rows (at least one)"
+require_at_most 1 "$(sql "SELECT count(*) AS v FROM leverage WHERE tool = 'leverage'")" "leverage rows (at least one)"
 # Observed reuse must reflect recorded consumers, not a positive isolation baseline.
-require_at_most "$(sql "SELECT count(*) AS v FROM leverage WHERE leverage_model != 'observed-reuse-v2' OR leverage_score != min(100.0, reach * 10.0)")" 0 "leverage rows outside observed reuse"
+require_at_most "$(sql "SELECT count(*) AS v FROM leverage WHERE tool = 'leverage' AND (leverage_model != 'observed-reuse-v2' OR leverage_score != min(100.0, reach * 10.0))")" 0 "leverage rows outside observed reuse"
 
 echo "Self metrics passed."
