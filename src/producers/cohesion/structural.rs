@@ -1,15 +1,30 @@
 //! Syntax-observed inherent-method relationships, not declaration-count cohesion.
+use crate::schema::{TypeCohesion, TypeCohesionMethod};
 use crate::{
     config::LensConfig,
     facts::RunContext,
     util::{project_relative_path, round2},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use syn::visit::{self, Visit};
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Value {
-    let mut records = Vec::new();
+/// One analysed struct with its receiver methods.
+pub(super) type Group = (TypeCohesion, Vec<TypeCohesionMethod>);
+
+/// Structural cohesion rows and the artifact-level confidence.
+pub(super) struct Structural {
+    pub(super) types: Vec<TypeCohesion>,
+    pub(super) methods: Vec<TypeCohesionMethod>,
+    pub(super) confidence: Value,
+}
+
+pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Structural {
+    let mut output = Structural {
+        types: Vec::new(),
+        methods: Vec::new(),
+        confidence: Value::Null,
+    };
     let mut reasons = Vec::new();
     for fact in context.source_facts.iter() {
         let path = project_relative_path(&config.project_root, &fact.path);
@@ -18,18 +33,22 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Value {
             .and_then(|text| syn::parse_file(&text).ok())
         {
             Some(file) => {
-                let (rows, limitations) = analyze(&file);
+                let (groups, limitations) = analyze(&file);
                 reasons.extend(
                     limitations
                         .into_iter()
                         .map(|reason| format!("{path}: {reason}")),
                 );
-                for mut row in rows {
-                    row["path"] = json!(path);
-                    row["module_id"] = json!(fact.module_id);
-                    row["package_name"] = json!(fact.package_name);
-                    row["target_name"] = json!(fact.target_name);
-                    records.push(row);
+                for (mut row, methods) in groups {
+                    row.path = path.clone();
+                    row.module_id = fact.module_id.clone();
+                    row.package_name = fact.package_name.clone();
+                    row.target_name = fact.target_name.clone();
+                    output.methods.extend(methods.into_iter().map(|mut method| {
+                        method.path = path.clone();
+                        method
+                    }));
+                    output.types.push(row);
                 }
             }
             None => reasons.push(format!("{path}: source unreadable or not fully parseable")),
@@ -38,10 +57,8 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Value {
     if context.source_confidence()["complete"] != true {
         reasons.push("source inventory is incomplete".into());
     }
-    json!({"model_version": 1, "calibration": "uncalibrated-advisory",
-        "scope": "receiver methods in same-file, same-lexical-module inherent impls of locally declared structs; excludes trait impls, generated methods and other files",
-        "compiler_verified": false, "records": records,
-        "measurement_confidence": confidence(&reasons)})
+    output.confidence = confidence(&reasons);
+    output
 }
 
 fn confidence(reasons: &[String]) -> Value {
@@ -54,7 +71,7 @@ fn confidence(reasons: &[String]) -> Value {
 }
 
 #[derive(Default)]
-struct Group {
+struct Methods {
     fields: BTreeSet<String>,
     declaration_count: usize,
     methods: Vec<Method>,
@@ -72,7 +89,7 @@ struct Method {
     reasons: BTreeSet<String>,
 }
 
-fn analyze(file: &syn::File) -> (Vec<Value>, Vec<String>) {
+fn analyze(file: &syn::File) -> (Vec<Group>, Vec<String>) {
     let mut groups = BTreeMap::new();
     let mut reasons = Vec::new();
     collect_items(
@@ -132,7 +149,7 @@ fn collect_items(
     items: &[syn::Item],
     module: &str,
     conditional_parent: bool,
-    groups: &mut BTreeMap<String, Group>,
+    groups: &mut BTreeMap<String, Methods>,
     reasons: &mut Vec<String>,
 ) {
     for item in items {
@@ -170,7 +187,7 @@ fn collect_items(
     }
 }
 
-impl Group {
+impl Methods {
     fn validate(&mut self) {
         if self.methods.is_empty() {
             return;
@@ -314,7 +331,7 @@ impl<'ast> Visit<'ast> for Method {
     fn visit_item(&mut self, _: &'ast syn::Item) {}
 }
 
-fn group_report(name: &str, group: &Group) -> Value {
+fn group_report(name: &str, group: &Methods) -> Group {
     let n = group.methods.len();
     let possible = n * n.saturating_sub(1) / 2;
     let mut shared_pairs = 0usize;
@@ -339,27 +356,56 @@ fn group_report(name: &str, group: &Group) -> Value {
     let has_state = group.methods.iter().any(|method| !method.fields.is_empty());
     let applicable = possible > 0 && has_state;
     let complete = group.reasons.is_empty();
-    let methods: Vec<_> = group.methods.iter().map(|method| json!({"name": method.name, "line": method.line,
-        "accessed_fields": method.fields, "receiver_calls": method.calls, "limitations": method.reasons})).collect();
-    let clusters: Vec<_> = components
-        .iter()
-        .map(|indices| {
-            indices
-                .iter()
-                .map(|index| group.methods[*index].name.as_str())
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    json!({"qualified_type_name": name, "receiver_method_count": n,
-        "excluded_static_method_count": group.excluded_static_methods, "excluded_trait_method_count": group.excluded_trait_methods,
-        "possible_method_pairs": possible, "observed_shared_field_pairs": shared_pairs,
-        "observed_connected_method_pairs": connected_pairs, "observed_components": clusters,
-        "field_sharing_percent": (complete && applicable).then(|| round2(100.0 * shared_pairs as f64 / possible as f64)),
-        "connected_pair_percent": (complete && applicable).then(|| round2(100.0 * connected_pairs as f64 / possible as f64)),
-        "component_count": (complete && applicable).then_some(components.len()),
-        "applicable": applicable, "not_applicable_reason": if possible == 0 { Some("fewer than two receiver methods") }
-            else if !has_state { Some("no directly observed receiver state") } else { None },
-        "methods": methods, "measurement_confidence": confidence(&group.reasons.iter().cloned().collect::<Vec<_>>())})
+    let join = |items: &BTreeSet<String>, separator: &str| {
+        items.iter().cloned().collect::<Vec<_>>().join(separator)
+    };
+    let mut methods = Vec::new();
+    for (component, indices) in components.iter().enumerate() {
+        for index in indices {
+            let method = &group.methods[*index];
+            methods.push(TypeCohesionMethod {
+                path: String::new(),
+                qualified_type_name: name.into(),
+                name: method.name.clone(),
+                line: method.line,
+                component,
+                accessed_fields: join(&method.fields, ","),
+                receiver_calls: join(&method.calls, ","),
+                limitations: join(&method.reasons, "; "),
+            });
+        }
+    }
+    methods.sort_by_key(|method| method.line);
+    let ratio = |pairs: usize| {
+        (complete && applicable).then(|| round2(100.0 * pairs as f64 / possible as f64))
+    };
+    let row = TypeCohesion {
+        path: String::new(),
+        module_id: String::new(),
+        package_name: String::new(),
+        target_name: String::new(),
+        qualified_type_name: name.into(),
+        receiver_method_count: n,
+        excluded_static_method_count: group.excluded_static_methods,
+        excluded_trait_method_count: group.excluded_trait_methods,
+        possible_method_pairs: possible,
+        observed_shared_field_pairs: shared_pairs,
+        observed_connected_method_pairs: connected_pairs,
+        field_sharing_percent: ratio(shared_pairs),
+        connected_pair_percent: ratio(connected_pairs),
+        component_count: (complete && applicable).then_some(components.len()),
+        applicable,
+        not_applicable_reason: if possible == 0 {
+            Some("fewer than two receiver methods".into())
+        } else if !has_state {
+            Some("no directly observed receiver state".into())
+        } else {
+            None
+        },
+        complete,
+        limitations: join(&group.reasons, "; "),
+    };
+    (row, methods)
 }
 
 fn components(adjacency: &[BTreeSet<usize>]) -> Vec<Vec<usize>> {
@@ -384,9 +430,8 @@ fn components(adjacency: &[BTreeSet<usize>]) -> Vec<Vec<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::analyze;
-    use serde_json::Value;
-    fn rows(source: &str) -> anyhow::Result<Vec<Value>> {
+    use super::{Group, analyze};
+    fn rows(source: &str) -> anyhow::Result<Vec<Group>> {
         Ok(analyze(&syn::parse_file(source)?).0)
     }
     #[test]
@@ -406,16 +451,16 @@ mod tests {
                 "struct S {{ x: i32 }} impl S {{ fn a(&self) -> i32 {{ {body} }} fn b(&self) -> i32 {{ self.x }} }}"
             );
             let records = rows(&source)?;
-            assert_eq!(records[0]["measurement_confidence"]["complete"], false);
-            assert!(records[0]["field_sharing_percent"].is_null());
+            assert!(!records[0].0.complete);
+            assert!(records[0].0.field_sharing_percent.is_none());
         }
         for source in [
             "struct S; impl S { fn a(&self) {} fn b(&self) {} }",
             "struct S(i32); impl S { fn a(&self) -> i32 { self.0 } }",
         ] {
             let records = rows(source)?;
-            assert_eq!(records[0]["applicable"], false);
-            assert!(records[0]["component_count"].is_null());
+            assert!(!records[0].0.applicable);
+            assert!(records[0].0.component_count.is_none());
         }
         Ok(())
     }
@@ -425,10 +470,10 @@ mod tests {
             impl S { fn b(&self) -> i32 { self.0 } } }
             mod b { struct S(i32); #[cfg(unix)] impl S { fn a(&self) -> i32 { self.0 } fn b(&self) -> i32 { self.0 } } }")?;
         assert_eq!(records.len(), 2);
-        assert_eq!(records[0]["qualified_type_name"], "a::S");
-        assert_eq!(records[0]["field_sharing_percent"], 100.0);
-        assert_eq!(records[1]["measurement_confidence"]["complete"], false);
-        assert!(records[1]["field_sharing_percent"].is_null());
+        assert_eq!(records[0].0.qualified_type_name, "a::S");
+        assert_eq!(records[0].0.field_sharing_percent, Some(100.0));
+        assert!(!records[1].0.complete);
+        assert!(records[1].0.field_sharing_percent.is_none());
         Ok(())
     }
 }

@@ -1,14 +1,18 @@
+//! Module cohesion: declaration diversity, change entropy, structural
+//! relationship cohesion and bounded Git maintenance evidence.
 use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::config::LensConfig;
 use crate::facts::RunContext;
+use crate::measurement::{Produced, Rows};
+use crate::schema::{CohesionSummary, ModuleCohesion};
 use crate::util::{project_relative_path, round2};
 
 mod maintenance;
 mod structural;
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
+pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produced> {
     let graph = context.module_graph();
     let changes = maintenance::churn(config, graph);
     let total_changes = changes
@@ -21,8 +25,12 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
         .filter(|fact| fact.source_metrics_available)
         .map(|fact| {
             let path = project_relative_path(&config.project_root, &fact.path);
-            let changed_lines = changes.as_ref().ok().map(|changes| changes.get(&path).copied().unwrap_or_default());
-            let change_share = changed_lines.zip(total_changes.filter(|total| *total > 0))
+            let changed_lines = changes
+                .as_ref()
+                .ok()
+                .map(|changes| changes.get(&path).copied().unwrap_or_default());
+            let change_share = changed_lines
+                .zip(total_changes.filter(|total| *total > 0))
                 .map(|(lines, total)| lines as f64 / total as f64);
             let (outbound, inbound) = graph.dependency_counts(&fact.module_id);
             let dimensions = [
@@ -34,21 +42,21 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
             .into_iter()
             .filter(|present| *present)
             .count();
-            json!({
-                "module_key": fact.module_key,
-                "module_id": fact.module_id,
-                "path": path,
-                "dimension_basis": "syntactic declaration categories, not inferred responsibilities",
-                "calibration": "uncalibrated-advisory",
-                "declaration_category_count": dimensions,
-                "responsibility_dimension_count": dimensions,
-                "responsibility_focus": round2((1.0 - dimensions.saturating_sub(1) as f64 / 3.0).max(0.0) * 100.0),
-                "outbound_dependencies": outbound,
-                "inbound_dependencies": inbound,
-                "changed_lines": changed_lines,
-                "change_share_percent": change_share.map(|share| round2(share * 100.0)),
-                "change_entropy_contribution": change_share.map(|share| round2(entropy_contribution(share))),
-            })
+            ModuleCohesion {
+                module_key: fact.module_key.clone(),
+                module_id: fact.module_id.clone(),
+                path,
+                declaration_category_count: dimensions,
+                responsibility_focus: round2(
+                    (1.0 - dimensions.saturating_sub(1) as f64 / 3.0).max(0.0) * 100.0,
+                ),
+                outbound_dependencies: outbound,
+                inbound_dependencies: inbound,
+                changed_lines,
+                change_share_percent: change_share.map(|share| round2(share * 100.0)),
+                change_entropy_contribution: change_share
+                    .map(|share| round2(entropy_contribution(share))),
+            }
         })
         .collect::<Vec<_>>();
     let git_available = changes.is_ok();
@@ -56,13 +64,19 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
     let structural = structural::produce(config, context);
     let mut confidence: crate::contracts::MeasurementConfidence =
         serde_json::from_value(cohesion_confidence(context, git_available)?)?;
-    if maintenance["measurement_confidence"]["complete"] != true {
-        confidence.mark_partial(
-            "maintenance history is incomplete; see maintenance.measurement_confidence",
-        );
-    }
-    if structural["measurement_confidence"]["complete"] != true {
-        confidence.mark_partial("structural cohesion has unsupported source relationships; see structural.measurement_confidence");
+    for (part, evidence) in [
+        ("maintenance history", &maintenance.confidence),
+        ("structural cohesion", &structural.confidence),
+    ] {
+        if evidence["complete"] != true {
+            confidence.mark_partial(&format!("{part} is incomplete"));
+            for reason in ["missing_input", "unsupported_pattern"]
+                .into_iter()
+                .flat_map(|key| evidence[key].as_array().cloned().unwrap_or_default())
+            {
+                confidence.mark_partial(reason.as_str().unwrap_or_default());
+            }
+        }
     }
     let entropy = changes
         .as_ref()
@@ -76,20 +90,27 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
                     .sum(),
             )
         });
-    Ok(json!({
-        "entropy_model_version": 2,
-        "entropy_scope": "unique current measured files; all Git history; renames not followed",
-        "history_error": changes.as_ref().err().map(ToString::to_string),
-        "summary": {
-            "module_count": records.len(),
-            "total_changed_lines": total_changes,
-            "change_entropy": entropy,
-        },
-        "records": records,
-        "maintenance": maintenance,
-        "structural": structural,
-        "measurement_confidence": confidence,
-    }))
+    let summary = CohesionSummary {
+        module_count: records.len(),
+        total_changed_lines: total_changes,
+        change_entropy: entropy,
+        entropy_model_version: 2,
+        history_error: changes.as_ref().err().map(ToString::to_string),
+    };
+    let mut rows = Rows::default();
+    rows.add(records)
+        .add(vec![summary])
+        .add(structural.types)
+        .add(structural.methods)
+        .add(maintenance.windows)
+        .add(maintenance.ownership)
+        .add(maintenance.authors)
+        .add(maintenance.pairs)
+        .add(maintenance.previous_owners);
+    Ok(Produced::rows_with_confidence(
+        rows,
+        serde_json::to_value(confidence)?,
+    ))
 }
 
 fn cohesion_confidence(context: &RunContext, git_available: bool) -> Result<Value> {

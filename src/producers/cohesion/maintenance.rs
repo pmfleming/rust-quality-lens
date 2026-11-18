@@ -3,21 +3,32 @@ use crate::{
     command_runner::checked_output,
     config::{HistoryConfig, LensConfig},
     facts::ModuleGraph,
+    schema::{CoChange, MaintenanceWindow, ModuleAuthor, ModuleOwnership, PreviousOwnerActivity},
     util::{project_relative_path, round2},
 };
 use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
 
-pub(super) fn produce(config: &LensConfig, graph: &ModuleGraph) -> Value {
-    match collect(config, graph) {
-        Ok(value) => value,
-        Err(error) => json!({"model_version": 1, "recent": null, "previous": null,
-            "measurement_confidence": confidence(&[error.to_string()])}),
-    }
+/// Bounded Git maintenance evidence for the current measured modules.
+#[derive(Default)]
+pub(super) struct Maintenance {
+    pub(super) windows: Vec<MaintenanceWindow>,
+    pub(super) ownership: Vec<ModuleOwnership>,
+    pub(super) authors: Vec<ModuleAuthor>,
+    pub(super) pairs: Vec<CoChange>,
+    pub(super) previous_owners: Vec<PreviousOwnerActivity>,
+    pub(super) confidence: Value,
+}
+
+pub(super) fn produce(config: &LensConfig, graph: &ModuleGraph) -> Maintenance {
+    collect(config, graph).unwrap_or_else(|error| Maintenance {
+        confidence: confidence(&[error.to_string()]),
+        ..Maintenance::default()
+    })
 }
 
 fn confidence(reasons: &[String]) -> Value {
@@ -75,7 +86,7 @@ fn measured_churn(text: &str, paths: &BTreeSet<String>) -> Result<BTreeMap<Strin
     Ok(changes)
 }
 
-fn collect(config: &LensConfig, graph: &ModuleGraph) -> Result<Value> {
+fn collect(config: &LensConfig, graph: &ModuleGraph) -> Result<Maintenance> {
     let head = git(
         config,
         &[
@@ -113,15 +124,17 @@ fn collect(config: &LensConfig, graph: &ModuleGraph) -> Result<Value> {
         &["rev-parse".into(), "--is-shallow-repository".into()],
     )?;
     let commits = parse_log(&text)?;
-    let mut value = analyze(&commits, graph, config, end);
+    let mut maintenance = analyze(&commits, graph, config, end);
     let reasons = if shallow.trim() == "true" {
         vec!["shallow Git history may omit observations".into()]
     } else {
         Vec::new()
     };
-    value["measurement_confidence"] = confidence(&reasons);
-    value["head"] = json!(revision);
-    Ok(value)
+    maintenance.confidence = confidence(&reasons);
+    for window in &mut maintenance.windows {
+        window.head = Some(revision.to_string());
+    }
+    Ok(maintenance)
 }
 
 #[derive(Debug)]
@@ -196,9 +209,8 @@ fn excluded(path: &str, config: &HistoryConfig) -> bool {
     })
 }
 
-fn analyze(commits: &[Commit], graph: &ModuleGraph, config: &LensConfig, end: i64) -> Value {
+fn analyze(commits: &[Commit], graph: &ModuleGraph, config: &LensConfig, end: i64) -> Maintenance {
     let seconds = i64::from(config.history.window_days) * 86400;
-    let boundary = end - seconds;
     let mut by_path: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for module in graph.modules.values() {
         by_path
@@ -207,27 +219,42 @@ fn analyze(commits: &[Commit], graph: &ModuleGraph, config: &LensConfig, end: i6
             .insert(module.id.clone());
     }
     let (recent, previous) = collect_windows(commits, config, &by_path, end);
-    let recent_report = window_report(&recent, graph);
-    let previous_report = window_report(&previous, graph);
-    let owner_activity: Vec<_> = previous
+    let mut maintenance = Maintenance::default();
+    for (name, window, start) in [
+        ("recent", &recent, end - seconds),
+        ("previous", &previous, end - 2 * seconds),
+    ] {
+        window_report(name, window, graph, &mut maintenance);
+        let mut sizes = window.changed_modules.clone();
+        sizes.sort();
+        maintenance.windows.push(MaintenanceWindow {
+            window: name.into(),
+            head: None,
+            start_timestamp: start,
+            end_timestamp: start + seconds,
+            days_per_window: u64::from(config.history.window_days),
+            eligible_commits: window.commits,
+            excluded_large_commits: window.excluded_large_commits,
+            mean_modules_per_commit: (!sizes.is_empty())
+                .then(|| round2(sizes.iter().sum::<usize>() as f64 / sizes.len() as f64)),
+            median_modules_per_commit: median(&sizes),
+            max_modules_per_commit: sizes.last().copied(),
+        });
+    }
+    maintenance.previous_owners = previous
         .module_authors
         .iter()
         .filter_map(|(module, authors)| {
             let (author, _) = primary_author(authors)?;
-            Some(
-                json!({"module_id": module, "previous_primary_author": author,
-            "observed_in_recent_measured_history": recent.author_last_seen.contains_key(author),
-            "last_recent_commit_timestamp": recent.author_last_seen.get(author)}),
-            )
+            Some(PreviousOwnerActivity {
+                module_id: module.clone(),
+                previous_primary_author: author.clone(),
+                observed_in_recent_measured_history: recent.author_last_seen.contains_key(author),
+                last_recent_commit_timestamp: recent.author_last_seen.get(author).copied(),
+            })
         })
         .collect();
-    json!({"model_version": 1, "calibration": "uncalibrated-advisory",
-        "scope": "non-merge commits touching current measured module paths; renames not followed; commit-touch ownership, not lines or reviews",
-        "window": {"anchor": "HEAD committer timestamp", "end_timestamp": end,
-            "boundary_timestamp": boundary, "start_timestamp": end - 2 * seconds, "interval": "(start, end]",
-            "days_per_window": config.history.window_days},
-        "filters": {"max_commit_files": config.history.max_commit_files, "exclude_paths": config.history.exclude_paths},
-        "recent": recent_report, "previous": previous_report, "previous_owner_activity": owner_activity})
+    maintenance
 }
 
 fn collect_windows(
@@ -300,51 +327,59 @@ fn primary_author(authors: &BTreeMap<String, usize>) -> Option<(&String, &usize)
         .max_by(|(a, ac), (b, bc)| ac.cmp(bc).then_with(|| b.cmp(a)))
 }
 
-fn window_report(window: &Window, graph: &ModuleGraph) -> Value {
+fn window_report(name: &str, window: &Window, graph: &ModuleGraph, output: &mut Maintenance) {
     let totals: BTreeMap<_, usize> = window
         .module_authors
         .iter()
         .map(|(module, authors)| (module, authors.values().sum()))
         .collect();
-    let ownership: Vec<_> = window.module_authors.iter().map(|(module, authors)| {
+    for (module, authors) in &window.module_authors {
         let total = totals[module];
-        let shares = authors.values().map(|count| *count as f64 / total as f64).collect::<Vec<_>>();
+        let shares = authors
+            .values()
+            .map(|count| *count as f64 / total as f64)
+            .collect::<Vec<_>>();
         let primary = primary_author(authors);
-        json!({"module_id": module, "commit_count": total, "contributor_count": authors.len(),
-            "primary_author": primary.map(|(author, _)| author),
-            "largest_contributor_share_percent": primary.map(|(_, count)| round2(100.0 * *count as f64 / total as f64)),
-            "concentration_hhi": round2(shares.iter().map(|p| p * p).sum()),
-            "contribution_entropy_bits": round2(shares.iter().map(|p| -p * p.log2()).sum()),
-            "authors": authors})
-    }).collect();
-    let pairs: Vec<_> = window
-        .pairs
-        .iter()
-        .map(|((a, b), count)| {
-            let a_count = totals[a];
-            let b_count = totals[b];
-            let dependency = graph
+        output.ownership.push(ModuleOwnership {
+            window: name.into(),
+            module_id: module.clone(),
+            commit_count: total,
+            contributor_count: authors.len(),
+            primary_author: primary.map(|(author, _)| author.clone()),
+            largest_contributor_share_percent: primary
+                .map(|(_, count)| round2(100.0 * *count as f64 / total as f64)),
+            concentration_hhi: round2(shares.iter().map(|p| p * p).sum()),
+            contribution_entropy_bits: round2(shares.iter().map(|p| -p * p.log2()).sum()),
+        });
+        output
+            .authors
+            .extend(authors.iter().map(|(author, commits)| ModuleAuthor {
+                window: name.into(),
+                module_id: module.clone(),
+                author: author.clone(),
+                commits: *commits,
+            }));
+    }
+    for ((a, b), count) in &window.pairs {
+        let (a_count, b_count) = (totals[a], totals[b]);
+        let depends = |from: &String, to: &String| {
+            graph
                 .dependencies
-                .get(a)
-                .is_some_and(|targets| targets.contains(b))
-                || graph
-                    .dependencies
-                    .get(b)
-                    .is_some_and(|targets| targets.contains(a));
-            json!({"module_a": a, "module_b": b, "cochange_commits": count,
-            "support_percent": round2(100.0 * *count as f64 / window.commits as f64),
-            "b_given_a_percent": round2(100.0 * *count as f64 / a_count as f64),
-            "a_given_b_percent": round2(100.0 * *count as f64 / b_count as f64),
-            "lift": round2(*count as f64 * window.commits as f64 / (a_count * b_count) as f64),
-            "observed_static_dependency": dependency})
-        })
-        .collect();
-    let mut sizes = window.changed_modules.clone();
-    sizes.sort();
-    json!({"eligible_commits": window.commits, "excluded_large_commits": window.excluded_large_commits,
-        "ownership": ownership, "pairs": pairs,
-        "change_amplification": {"mean_modules_per_commit": (!sizes.is_empty()).then(|| round2(sizes.iter().sum::<usize>() as f64 / sizes.len() as f64)),
-            "median_modules_per_commit": median(&sizes), "max_modules_per_commit": sizes.last()}})
+                .get(from)
+                .is_some_and(|targets| targets.contains(to))
+        };
+        output.pairs.push(CoChange {
+            window: name.into(),
+            module_a: a.clone(),
+            module_b: b.clone(),
+            cochange_commits: *count,
+            support_percent: round2(100.0 * *count as f64 / window.commits as f64),
+            b_given_a_percent: round2(100.0 * *count as f64 / a_count as f64),
+            a_given_b_percent: round2(100.0 * *count as f64 / b_count as f64),
+            lift: round2(*count as f64 * window.commits as f64 / (a_count * b_count) as f64),
+            observed_static_dependency: depends(a, b) || depends(b, a),
+        });
+    }
 }
 
 fn median(values: &[usize]) -> Option<f64> {
@@ -387,24 +422,21 @@ mod tests {
             commit("bulk", 199999, &["src/a.rs", "src/b.rs", "README.md"]),
         ];
         let report = analyze(&commits, &graph, &config, 200000);
-        let recent = &report["recent"];
-        assert_eq!(recent["eligible_commits"], 4);
-        assert_eq!(recent["excluded_large_commits"], 1);
+        let recent = &report.windows[0];
+        assert_eq!(recent.window, "recent");
+        assert_eq!(recent.eligible_commits, 4);
+        assert_eq!(recent.excluded_large_commits, 1);
+        assert_eq!(recent.median_modules_per_commit, Some(1.5));
         assert_eq!(
-            recent["ownership"][0]["largest_contributor_share_percent"],
-            66.67
+            report.ownership[0].largest_contributor_share_percent,
+            Some(66.67)
         );
-        assert_eq!(recent["pairs"][0]["support_percent"], 50.0);
-        assert_eq!(recent["pairs"][0]["b_given_a_percent"], 66.67);
-        assert_eq!(recent["pairs"][0]["lift"], 0.89);
-        assert_eq!(
-            recent["change_amplification"]["median_modules_per_commit"],
-            1.5
-        );
-        assert_eq!(
-            report["previous_owner_activity"][0]["observed_in_recent_measured_history"],
-            false
-        );
+        let pair = &report.pairs[0];
+        assert_eq!(pair.window, "recent");
+        assert_eq!(pair.support_percent, 50.0);
+        assert_eq!(pair.b_given_a_percent, 66.67);
+        assert_eq!(pair.lift, 0.89);
+        assert!(!report.previous_owners[0].observed_in_recent_measured_history);
         assert!(excluded("src/generated/x.rs", &config.history));
         assert!(!excluded("src/generated_extra/x.rs", &config.history));
     }
@@ -435,7 +467,7 @@ mod tests {
         assert!(parse_log("malformed").is_err());
         let config = LensConfig::test_config("empty", std::path::Path::new("/project"));
         let report = analyze(&[], &module_graph(&[]), &config, 200000);
-        assert!(report["recent"]["change_amplification"]["mean_modules_per_commit"].is_null());
+        assert!(report.windows[0].mean_modules_per_commit.is_none());
         Ok(())
     }
     #[test]
@@ -466,17 +498,11 @@ mod tests {
             "a",
         )]);
         let report = produce(&config, &graph);
-        assert_eq!(
-            report["measurement_confidence"]["complete"], true,
-            "{report:#}"
-        );
-        assert_eq!(report["recent"]["eligible_commits"], 1);
+        assert_eq!(report.confidence["complete"], true, "{}", report.confidence);
+        assert_eq!(report.windows[0].eligible_commits, 1);
         let head = git(&config, &["rev-parse".into(), "HEAD".into()])?;
         std::fs::write(root.path().join(".git/shallow"), head)?;
-        assert_eq!(
-            produce(&config, &graph)["measurement_confidence"]["complete"],
-            false
-        );
+        assert_eq!(produce(&config, &graph).confidence["complete"], false);
         Ok(())
     }
 }

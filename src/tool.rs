@@ -78,6 +78,13 @@ impl MeasureTool {
                 | Self::Clones
                 | Self::EscapeHatches
                 | Self::TypeHealth
+                | Self::Coverage
+                | Self::FunctionRisk
+                | Self::Correctness
+                | Self::CorrectnessRun
+                | Self::Locality
+                | Self::Leverage
+                | Self::ModuleCohesion
         )
     }
 

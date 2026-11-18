@@ -1,5 +1,6 @@
 //! Every evidence table, declared once. `TABLES` is the complete schema.
 mod clones;
+mod cohesion;
 mod coverage;
 mod hotspots;
 mod tests;
@@ -7,6 +8,10 @@ mod topology;
 mod types;
 pub(crate) use clones::{
     CloneGroup, CloneInstance, CloneSummary, EscapeCount, EscapeHatch, EscapeLocation,
+};
+pub(crate) use cohesion::{
+    CoChange, CohesionSummary, MaintenanceWindow, ModuleAuthor, ModuleCohesion, ModuleOwnership,
+    PreviousOwnerActivity, TypeCohesion, TypeCohesionMethod,
 };
 pub(crate) use coverage::{CoverageLine, CoverageMetric, FunctionRisk};
 pub(crate) use hotspots::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
@@ -191,6 +196,15 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<TestRun>(),
     TableSpec::of::<Locality>(),
     TableSpec::of::<Leverage>(),
+    TableSpec::of::<ModuleCohesion>(),
+    TableSpec::of::<CohesionSummary>(),
+    TableSpec::of::<TypeCohesion>(),
+    TableSpec::of::<TypeCohesionMethod>(),
+    TableSpec::of::<MaintenanceWindow>(),
+    TableSpec::of::<ModuleOwnership>(),
+    TableSpec::of::<ModuleAuthor>(),
+    TableSpec::of::<CoChange>(),
+    TableSpec::of::<PreviousOwnerActivity>(),
 ];
 
 /// Header rows describing one published artifact.

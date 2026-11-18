@@ -590,20 +590,28 @@ fn structural_cohesion_is_published_with_explicit_scope() -> anyhow::Result<()> 
         "--config",
         config.to_str().context("fixture value")?,
     ])?;
-    let report = read_json(root.path().join("target/analysis/module_cohesion.json"))?;
-    assert_eq!(report["entropy_model_version"], 2);
-    assert!(report["summary"]["total_changed_lines"].is_null());
-    assert!(report["summary"]["change_entropy"].is_null());
-    assert!(report["records"][0]["changed_lines"].is_null());
-    assert!(report["history_error"].is_string());
-    assert_eq!(report["structural"]["model_version"], 1);
-    let row = &report["structural"]["records"][0];
+    let analysis = root.path().join("target/analysis");
+    let summary = query_one(&analysis, "SELECT * FROM cohesion_summary")?;
+    assert_eq!(summary["entropy_model_version"], 2);
+    assert!(summary["total_changed_lines"].is_null());
+    assert!(summary["change_entropy"].is_null());
+    assert!(summary["history_error"].is_string());
+    assert!(
+        query_one(&analysis, "SELECT changed_lines FROM module_cohesion")?["changed_lines"]
+            .is_null()
+    );
+    let row = query_one(&analysis, "SELECT * FROM type_cohesion")?;
     assert_eq!(row["field_sharing_percent"], 0.0);
     assert_eq!(row["component_count"], 2);
-    assert_eq!(row["measurement_confidence"]["complete"], true);
+    assert_eq!(row["complete"], 1);
+    // Without Git history the maintenance part, and so the artifact, is partial.
+    assert!(query(&analysis, "SELECT * FROM maintenance_window")?.is_empty());
     assert_eq!(
-        report["maintenance"]["measurement_confidence"]["complete"],
-        false
+        query_one(
+            &analysis,
+            "SELECT complete FROM artifact WHERE tool = 'module-cohesion'"
+        )?["complete"],
+        0
     );
 
     Ok(())

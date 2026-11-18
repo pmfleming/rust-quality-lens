@@ -251,7 +251,7 @@ fn project_report(
         "semantic_identity": context.identity_resolution.to_json(),
         "unknown_module_count": unknown_modules,
         "unknown_module_percent": percent(unknown_modules, module_count),
-        "change_entropy": cohesion["summary"]["change_entropy"],
+        "change_entropy": cohesion["cohesion_summary"][0]["change_entropy"],
         "distributions": {
             "function_hotspot_score": distribution(function_scores),
             "module_hotspot_score": distribution(module_scores),
