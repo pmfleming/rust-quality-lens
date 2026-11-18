@@ -17,7 +17,7 @@ mod escape_hatches;
 mod function_risk;
 mod hotspots;
 mod map;
-mod practices;
+pub(crate) mod practices;
 mod reliability;
 pub(crate) mod semantic_api;
 mod test_quality;
@@ -80,6 +80,7 @@ pub(crate) fn produce_measurement(
         MeasureTool::ModuleCohesion => cohesion::produce(config, context)?,
         MeasureTool::Map => map::produce(config, context, evidence)?,
         MeasureTool::Practices => document(practices::produce(config, context))?,
+        MeasureTool::SlowPractices => document(practices::produce_slow(config, context))?,
         MeasureTool::All => unreachable!("measure all expands to individual tools"),
     })
 }

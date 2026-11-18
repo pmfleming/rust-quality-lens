@@ -8,13 +8,14 @@ use crate::schema::{Artifact, ArtifactGap, Finding, PracticeCheck};
 use crate::store::{Store, Table};
 
 /// Tools whose rows include findings, in report order.
-pub(crate) const FINDING_TOOLS: [&str; 6] = [
+pub(crate) const FINDING_TOOLS: [&str; 7] = [
     "balance-risk",
     "api-health",
     "reliability",
     "architecture-rules",
     "test-quality",
     "practices",
+    "practices-slow",
 ];
 
 pub(crate) struct Evidence {
@@ -63,8 +64,11 @@ impl Evidence {
         self.store.rows(tool)
     }
 
+    /// Practice checks of both tiers.
     pub(crate) fn checks(&self) -> Result<Vec<PracticeCheck>> {
-        self.store.rows("practices")
+        let mut checks = self.store.rows("practices")?;
+        checks.extend(self.store.rows("practices-slow")?);
+        Ok(checks)
     }
 }
 

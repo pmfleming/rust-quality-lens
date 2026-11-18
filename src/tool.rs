@@ -37,6 +37,9 @@ pub(crate) enum MeasureTool {
     #[value(name = "function-risk")]
     FunctionRisk,
     Practices,
+    /// Periodic, expensive practice checks: mutation, repeated runs, Miri, fuzz, sanitizers.
+    #[value(name = "practices-slow")]
+    SlowPractices,
 }
 
 impl MeasureTool {
@@ -64,6 +67,7 @@ impl MeasureTool {
     pub(crate) fn schema_tools() -> Vec<Self> {
         let mut tools = Self::all_tools();
         tools.push(Self::Practices);
+        tools.push(Self::SlowPractices);
         tools.push(Self::BalanceRisk);
         tools.push(Self::SourceExpansion);
         tools
@@ -99,7 +103,11 @@ impl MeasureTool {
     pub(crate) fn requires_source_facts(&self) -> bool {
         !matches!(
             self,
-            Self::All | Self::Practices | Self::SemanticApi | Self::BalanceRisk
+            Self::All
+                | Self::Practices
+                | Self::SlowPractices
+                | Self::SemanticApi
+                | Self::BalanceRisk
         )
     }
 
@@ -154,7 +162,7 @@ impl MeasureTool {
             Self::Map => "map.json",
             Self::Coverage => "coverage.json",
             Self::FunctionRisk => "function_risk.json",
-            Self::Practices => "rust_practices.json",
+            Self::Practices | Self::SlowPractices => "rust_practices.json",
             Self::All => unreachable!("all has no direct output file"),
         }
     }

@@ -27,7 +27,8 @@ pub(crate) fn validate_artifact(file: &str, value: &Value) -> Result<super::Arti
     );
     ensure!(
         Some(header.tool.as_str()) == expected_tool
-            || (file == "correctness_review.json" && header.tool == "correctness"),
+            || (file == "correctness_review.json" && header.tool == "correctness")
+            || (file == "rust_practices.json" && header.tool == "practices-slow"),
         "artifact tool does not match {file}"
     );
     if auxiliary.is_none() {

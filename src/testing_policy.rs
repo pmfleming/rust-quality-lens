@@ -113,7 +113,7 @@ pub(crate) fn review(
                     tests,
                     findings,
                 );
-                review.contextual_evidence = contextual_evidence(config, fingerprint, evidence);
+                review.contextual_evidence = contextual_evidence(fingerprint, evidence);
                 review.sensitivity = sensitivity::review(config, &review.behaviors, confidence);
                 findings.extend(sensitivity::advice(
                     &settings.manifest,
@@ -157,51 +157,34 @@ pub(super) fn finding(manifest: &str, behavior: &Behavior, rule: &str, message: 
 }
 
 fn contextual_evidence(
-    config: &LensConfig,
     fingerprint: &Value,
     evidence: &crate::store::Transaction<'_>,
 ) -> Vec<Value> {
     [
         (
-            "clones.json",
+            "clones",
             "Text/AST similarity is not equivalent behavioral protection.",
         ),
         (
-            "coverage.json",
+            "coverage",
             "Aggregate execution reach does not identify owners or assertion sensitivity.",
         ),
         (
-            "rust_practices.json",
+            "practices-slow",
             "rust.tests.mutation metrics are bounded aggregate observations, not owner-specific sensitivity.",
         ),
     ]
     .into_iter()
-    .map(|(file, limitation)| {
-        let stored = crate::tool::MeasureTool::schema_tools()
-            .into_iter()
-            .find(|tool| tool.output_file() == file && tool.stores_rows());
-        if let Some(tool) = stored {
-            use crate::contracts::InputStatus;
-            let digest = fingerprint["digest"].as_str().unwrap_or_default();
-            let status = match crate::evidence::state_in(evidence, &tool.name(), digest).status {
-                InputStatus::Available => "current",
-                InputStatus::Stale => "stale",
-                InputStatus::Missing => "unavailable",
-                _ => "partial",
-            };
-            return json!({"artifact": tool.name(), "status": status, "limitation": limitation});
-        }
-        let status = match crate::contracts::read_current(
-            &config.output_dir.join(file),
-            file,
-            fingerprint,
-        ) {
-            Ok(artifact) if artifact.current && artifact.complete => "current",
-            Ok(artifact) if !artifact.current => "stale",
-            Ok(_) => "partial",
-            Err(_) => "unavailable",
+    .map(|(tool, limitation)| {
+        use crate::contracts::InputStatus;
+        let digest = fingerprint["digest"].as_str().unwrap_or_default();
+        let status = match crate::evidence::state_in(evidence, tool, digest).status {
+            InputStatus::Available => "current",
+            InputStatus::Stale => "stale",
+            InputStatus::Missing => "unavailable",
+            InputStatus::Partial => "partial",
         };
-        json!({"artifact": file, "status": status, "limitation": limitation})
+        json!({"artifact": tool, "status": status, "limitation": limitation})
     })
     .collect()
 }

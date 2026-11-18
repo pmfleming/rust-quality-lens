@@ -79,6 +79,7 @@ impl TaskDefinition {
             MeasureTool::SemanticApi
                 | MeasureTool::SourceExpansion
                 | MeasureTool::Practices
+                | MeasureTool::SlowPractices
                 | MeasureTool::CorrectnessRun
                 | MeasureTool::Coverage
         )
@@ -194,6 +195,15 @@ fn task_definitions() -> Vec<TaskDefinition> {
             subcategory: "standards",
             title: "Rust Practices",
             description: "Runs official gates and opt-in Clippy profiles; finite stable API aliases require explicit executed capabilities, not arbitrary diagnostic absence.",
+        },
+        TaskDefinition {
+            tool: MeasureTool::SlowPractices,
+            id: "quality.rust_practices_slow",
+            aliases: vec![],
+            category: "quality",
+            subcategory: "standards",
+            title: "Slow Rust Practices",
+            description: "Runs periodic expensive checks (mutation, repeated runs, Miri, fuzz, sanitizers); adoption tracks how much the project changed since.",
         },
         TaskDefinition {
             tool: MeasureTool::Locality,

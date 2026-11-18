@@ -111,6 +111,13 @@ impl Inputs {
         let Some(tool) = family
             .and_then(|name| contracts["families"][name]["artifact"].as_str())
             .and_then(tool_for_file)
+            .map(|tool| {
+                if tool == "practices" && crate::producers::practices::is_slow_rule(rule) {
+                    "practices-slow".to_string()
+                } else {
+                    tool
+                }
+            })
         else {
             return Some("No supported per-rule evaluation coverage; finding absence is not a negative result".into());
         };
@@ -130,7 +137,7 @@ impl Inputs {
                 &behaviors,
             );
         }
-        if tool == "practices" {
+        if tool.starts_with("practices") {
             let checks = evidence.checks().unwrap_or_default();
             let matching = checks
                 .iter()

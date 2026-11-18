@@ -30,7 +30,7 @@ pub(crate) enum Commands {
     /// Print the evidence database schema (every table and column).
     Schema,
     /// Produce practice evidence only; failed child checks do not fail report publication.
-    Verify(ConfigArgs),
+    Verify(VerifyArgs),
     /// Produce fresh evidence and enforce policy (unlike report-only verify).
     Enforce(EnforceArgs),
     Sarif(SarifArgs),
@@ -75,6 +75,15 @@ pub(crate) struct LintProfileArgs {
 pub(crate) struct ConfigArgs {
     #[arg(long)]
     pub(crate) config: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct VerifyArgs {
+    #[arg(long)]
+    pub(crate) config: Option<PathBuf>,
+    /// Also run the slow tier (mutation, repeated runs, Miri, fuzz, sanitizers).
+    #[arg(long)]
+    pub(crate) slow: bool,
 }
 
 #[derive(Args)]

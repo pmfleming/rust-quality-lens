@@ -22,22 +22,58 @@ fn behavior_confidence(scope: &str, reasons: &[String]) -> Value {
     )
 }
 
+/// Rules run only by the slow tier (`verify --slow`), never on every run.
+pub(crate) fn is_slow_rule(rule: &str) -> bool {
+    matches!(
+        rule,
+        "rust.tests.mutation" | "rust.tests.flaky-repeat" | "rust.safety.miri" | "rust.safety.fuzz"
+    ) || rule.starts_with("rust.safety.sanitizer")
+}
+
+/// The fast tier, run by every `verify` and `enforce`.
 pub(super) fn produce(config: &LensConfig, context: &crate::facts::RunContext) -> Result<Value> {
-    let toolchain = &context.snapshot.toolchain;
     let mut checks = official_checks(config, context)?;
     checks.extend(supply_chain_checks(config));
     checks.extend([
         unused_dependencies_check(config),
         semver_check(config),
         feature_matrix_check(config),
+    ]);
+    checks.extend(project_evidence(config));
+    checks.extend(crate::toolchain::quality_checks(
+        &context.snapshot.toolchain,
+    ));
+    report(context, checks, "verified_practices", None)
+}
+
+/// The slow tier. Records the Git revision it ran at, so adoption can
+/// measure how much the project has changed since.
+pub(super) fn produce_slow(
+    config: &LensConfig,
+    context: &crate::facts::RunContext,
+) -> Result<Value> {
+    let mut checks = vec![
         mutation::check(config),
         flakiness::check(config),
         miri_check(config),
-    ]);
+    ];
     checks.extend(fuzz_checks(config));
     checks.extend(sanitizer_checks(config));
-    checks.extend(project_evidence(config));
-    checks.extend(crate::toolchain::quality_checks(toolchain));
+    report(
+        context,
+        checks,
+        "verified_slow_practices",
+        crate::adoption::git_revision(&config.project_root),
+    )
+}
+
+fn report(
+    context: &crate::facts::RunContext,
+    checks: Vec<Value>,
+    scope: &str,
+    revision: Option<String>,
+) -> Result<Value> {
+    let toolchain = &context.snapshot.toolchain;
     let diagnostic_count = checks
         .iter()
         .flat_map(|check| check["diagnostics"].as_array().into_iter().flatten())
@@ -71,7 +107,7 @@ pub(super) fn produce(config: &LensConfig, context: &crate::facts::RunContext) -
         .iter()
         .filter(|check| check["status"] == "skipped")
         .count();
-    Ok(json!({
+    let mut report = json!({
         "version": 2,
         "profile": "baseline",
         "lint_profile": checks.iter().find_map(|check| check.get("lint_profile").map(|profile| profile["identity"].clone())),
@@ -90,14 +126,18 @@ pub(super) fn produce(config: &LensConfig, context: &crate::facts::RunContext) -
         "measurement_confidence": {
             "complete": unavailable == 0 && incomplete_metrics == 0,
             "partial": unavailable > 0 || incomplete_metrics > 0,
-            "confidence_scope": "verified_practices",
+            "confidence_scope": scope,
             "required_inputs": ["cargo", "rustfmt", "clippy", "rustdoc"],
             "observed_inputs": {"completed_checks": passed + failed_errors + failed_warnings},
             "missing_input": checks.iter().filter(|check| check["status"] == "unavailable" || check["metrics"]["measurement_confidence"]["complete"] == false).filter_map(|check| check["rule_id"].as_str()).collect::<Vec<_>>(),
             "stale_input": [],
             "unsupported_pattern": checks.iter().filter(|check| check["status"] == "timed-out").filter_map(|check| check["rule_id"].as_str()).collect::<Vec<_>>(),
         }
-    }))
+    });
+    if let Some(revision) = revision {
+        report["measurement_confidence"]["observed_inputs"]["git_revision"] = json!(revision);
+    }
+    Ok(report)
 }
 
 fn official_checks(config: &LensConfig, context: &crate::facts::RunContext) -> Result<Vec<Value>> {

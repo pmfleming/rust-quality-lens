@@ -36,10 +36,11 @@ pub(super) fn run(command: Commands) -> Result<()> {
     match command {
         Commands::Measure(args) => measure::run(args.tool, LensConfig::load(args.config)?),
         Commands::Verify(args) => {
-            let result = measure::run(
-                crate::tool::MeasureTool::Practices,
-                LensConfig::load(args.config)?,
-            );
+            let config = LensConfig::load(args.config)?;
+            let mut result = measure::run(crate::tool::MeasureTool::Practices, config.clone());
+            if result.is_ok() && args.slow {
+                result = measure::run(crate::tool::MeasureTool::SlowPractices, config);
+            }
             if result.is_ok() {
                 eprintln!(
                     "Evidence only: child check failures do not fail verify. Use rqlens enforce to produce and enforce evidence."

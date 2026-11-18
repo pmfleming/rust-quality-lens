@@ -10,8 +10,6 @@ pub(crate) use evidence::{
     ArtifactHeader, CoveragePayload, InputState, InputStatus, MeasurementConfidence,
     benchmark_records,
 };
-mod current;
-pub(crate) use current::read_current;
 mod validation;
 pub(crate) use validation::{validate_artifact, validate_diagnostics};
 pub(crate) mod schema;
@@ -323,7 +321,7 @@ fn other_payload_schema(tool: &MeasureTool) -> Value {
                 "measurement_confidence": measurement_confidence_schema(),
             }),
         ),
-        MeasureTool::Practices => practices_schema(),
+        MeasureTool::Practices | MeasureTool::SlowPractices => practices_schema(),
         MeasureTool::Hotspots | MeasureTool::All => unreachable!(),
     }
 }
