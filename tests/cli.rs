@@ -513,13 +513,18 @@ fn init_writes_default_config() -> anyhow::Result<()> {
 
 #[test]
 fn review_uses_diff_file_scope() -> anyhow::Result<()> {
-    let diff_file = repo_root()
-        .join("target")
-        .join("test-fixtures")
-        .join("review.diff");
-    if let Some(parent) = diff_file.parent() {
-        fs::create_dir_all(parent).context("review fixture dir should be created")?;
+    // A private copy: review rows share tables with the fixture's evidence.
+    let project = tempfile::tempdir()?;
+    fs::create_dir(project.path().join("src"))?;
+    for file in ["Cargo.toml", "rqlens.toml", "src/lib.rs", "src/math.rs"] {
+        fs::copy(
+            repo_root()
+                .join("tests/fixtures/mini_rust_project")
+                .join(file),
+            project.path().join(file),
+        )?;
     }
+    let diff_file = project.path().join("review.diff");
     fs::write(
         &diff_file,
         "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n",
@@ -530,9 +535,9 @@ fn review_uses_diff_file_scope() -> anyhow::Result<()> {
         "--diff-file",
         &diff_file.to_string_lossy(),
         "--config",
-        "tests/fixtures/mini_rust_project/rqlens.toml",
+        &project.path().join("rqlens.toml").to_string_lossy(),
     ])?;
-    let analysis = repo_root().join("tests/fixtures/mini_rust_project/target/analysis");
+    let analysis = project.path().join("target/analysis");
     let run = query_one(&analysis, "SELECT * FROM review_run")?;
     assert!(run["analysis_identity"].is_string());
     assert!(run["coverage_status"].is_string());
@@ -633,13 +638,19 @@ fn measurement_bundle_preserves_contracts_scores_and_attribution() -> anyhow::Re
 }
 
 fn generated_artifacts_keep_expected_top_level_shapes(analysis: &Path) -> anyhow::Result<()> {
-    let function = query_one(analysis, "SELECT * FROM function_hotspot LIMIT 1")?;
+    let function = query_one(
+        analysis,
+        "SELECT * FROM function_hotspot WHERE tool = 'hotspots' LIMIT 1",
+    )?;
     for key in ["module_key", "qualified_name", "score", "risk_level"] {
         assert!(function.get(key).is_some(), "missing function column {key}");
     }
     assert!(function["cyclomatic_complexity"].as_u64().is_some());
     assert!(function["cognitive_complexity"].as_u64().is_some());
-    let module = query_one(analysis, "SELECT * FROM module_hotspot LIMIT 1")?;
+    let module = query_one(
+        analysis,
+        "SELECT * FROM module_hotspot WHERE tool = 'hotspots' LIMIT 1",
+    )?;
     assert!(module["cyclomatic_sum"].as_u64().is_some());
     assert!(module["cognitive_sum"].as_u64().is_some());
     for (kind, subject) in [
@@ -649,14 +660,14 @@ fn generated_artifacts_keep_expected_top_level_shapes(analysis: &Path) -> anyhow
         let components = query(
             analysis,
             &format!(
-                "SELECT signal FROM score_component WHERE kind = '{kind}' AND subject = {subject}"
+                "SELECT signal FROM score_component WHERE tool = 'hotspots' AND kind = '{kind}' AND subject = {subject}"
             ),
         )?;
         assert_eq!(components.len(), 4, "{kind} score components");
         let halstead = query_one(
             analysis,
             &format!(
-                "SELECT total_operators, effort FROM halstead WHERE kind = '{kind}' AND subject = {subject}"
+                "SELECT total_operators, effort FROM halstead WHERE tool = 'hotspots' AND kind = '{kind}' AND subject = {subject}"
             ),
         )?;
         assert!(halstead["total_operators"].as_u64().is_some());

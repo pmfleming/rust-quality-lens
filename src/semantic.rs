@@ -105,13 +105,12 @@ impl IdentityResolutionSummary {
     }
 }
 
-#[derive(Deserialize, Serialize)]
 struct IdentityCache {
-    cache_version: u64,
-    fingerprint: String,
     summary: IdentityResolutionSummary,
     resolved_by_path: BTreeMap<String, Vec<ResolvedDependencyFact>>,
 }
+
+const CACHE_TOOL: &str = "semantic-identity";
 
 pub(crate) fn resolve(
     config: &LensConfig,
@@ -397,13 +396,40 @@ fn fingerprint(
 }
 
 fn cache_path(config: &LensConfig) -> PathBuf {
-    config.output_dir.join("semantic_identity_cache.json")
+    config.output_dir.join(CACHE_TOOL)
 }
 
 fn read_cache(config: &LensConfig, fingerprint: &str) -> Option<IdentityCache> {
-    let cache: IdentityCache =
-        serde_json::from_str(&fs::read_to_string(cache_path(config)).ok()?).ok()?;
-    (cache.cache_version == CACHE_VERSION && cache.fingerprint == fingerprint).then_some(cache)
+    let store = crate::store::Store::open(&config.output_dir).ok()?;
+    let entry = store
+        .rows::<crate::schema::IdentityCache>(CACHE_TOOL)
+        .ok()?
+        .pop()
+        .filter(|entry| entry.cache_version == CACHE_VERSION && entry.fingerprint == fingerprint)?;
+    let mut resolved_by_path = BTreeMap::<String, Vec<ResolvedDependencyFact>>::new();
+    for row in store
+        .rows::<crate::schema::ResolvedReference>(CACHE_TOOL)
+        .ok()?
+    {
+        resolved_by_path
+            .entry(row.path)
+            .or_default()
+            .push(ResolvedDependencyFact {
+                raw_path: row.raw_path,
+                line: row.line as usize,
+                column: row.column as usize,
+                status: row.status,
+                backend: row.backend,
+                target_path: row.target_path,
+                target_module_id: row.target_module_id,
+                target_module_key: row.target_module_key,
+                symbol_identity: row.symbol_identity,
+            });
+    }
+    Some(IdentityCache {
+        summary: serde_json::from_str(&entry.summary).ok()?,
+        resolved_by_path,
+    })
 }
 
 fn write_cache(
@@ -412,24 +438,37 @@ fn write_cache(
     fingerprint: &str,
     summary: &IdentityResolutionSummary,
 ) -> Result<()> {
-    let resolved_by_path = facts
+    let references = facts
         .iter()
-        .map(|fact| {
-            (
-                normalize_slashes(&fact.path),
-                fact.graph.resolved_dependencies.clone(),
-            )
+        .flat_map(|fact| {
+            let path = normalize_slashes(&fact.path);
+            fact.graph
+                .resolved_dependencies
+                .iter()
+                .map(move |resolved| crate::schema::ResolvedReference {
+                    path: path.clone(),
+                    raw_path: resolved.raw_path.clone(),
+                    line: resolved.line as u64,
+                    column: resolved.column as u64,
+                    status: resolved.status.clone(),
+                    backend: resolved.backend.clone(),
+                    target_path: resolved.target_path.clone(),
+                    target_module_id: resolved.target_module_id.clone(),
+                    target_module_key: resolved.target_module_key.clone(),
+                    symbol_identity: resolved.symbol_identity.clone(),
+                })
         })
-        .collect();
-    write_json(
-        &cache_path(config),
-        &serde_json::to_value(IdentityCache {
-            cache_version: CACHE_VERSION,
-            fingerprint: fingerprint.to_string(),
-            summary: summary.clone(),
-            resolved_by_path,
-        })?,
-    )
+        .collect::<Vec<_>>();
+    let entry = crate::schema::IdentityCache {
+        cache_version: CACHE_VERSION,
+        fingerprint: fingerprint.to_string(),
+        summary: serde_json::to_string(summary)?,
+    };
+    crate::store::Store::open(&config.output_dir)?.transaction(|transaction| {
+        transaction.clear(CACHE_TOOL)?;
+        transaction.insert(CACHE_TOOL, std::slice::from_ref(&entry))?;
+        transaction.insert(CACHE_TOOL, &references)
+    })
 }
 
 fn absolute_path(config: &LensConfig, path: impl AsRef<Path>) -> PathBuf {
