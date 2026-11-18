@@ -6,6 +6,7 @@ mod coverage;
 mod hotspots;
 mod map;
 mod practices;
+mod research;
 mod semantic;
 mod side;
 mod testing;
@@ -26,6 +27,10 @@ pub(crate) use map::{MapEdge, MapInput, MapNode};
 pub(crate) use practices::{
     ApiCoverageFile, ApiDocumentation, ApiRuleCoverage, LintOverride, LintSelected, LintSelection,
     PracticeMetric, PracticeSummary,
+};
+pub(crate) use research::{
+    CalibrationDistribution, CalibrationHotspot, CalibrationProject, CalibrationThreshold,
+    ValidationProject,
 };
 pub(crate) use semantic::{
     ApiContext, ApiDependency, ApiExport, ApiInventory, ApiItem, ApiRelationship, ExpansionSummary,
@@ -268,6 +273,11 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<RepositoryOutcome>(),
     TableSpec::of::<ExternalReport>(),
     TableSpec::of::<ExternalMetric>(),
+    TableSpec::of::<CalibrationProject>(),
+    TableSpec::of::<CalibrationDistribution>(),
+    TableSpec::of::<CalibrationThreshold>(),
+    TableSpec::of::<CalibrationHotspot>(),
+    TableSpec::of::<ValidationProject>(),
 ];
 
 /// Header rows describing one published artifact.

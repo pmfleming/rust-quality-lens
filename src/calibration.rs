@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,9 +7,12 @@ use std::process::Command;
 
 use crate::config::LensConfig;
 use crate::facts::RunContext;
-use crate::measurement::{MODEL_ID, MODEL_VERSION};
+use crate::measurement::Rows;
+use crate::schema::{
+    CalibrationDistribution, CalibrationHotspot, CalibrationProject, CalibrationThreshold,
+};
 use crate::tool::MeasureTool;
-use crate::util::{bundled_helper_manifest, round2, write_json};
+use crate::util::{bundled_helper_manifest, round2};
 
 const CALIBRATION_TOOLS: [MeasureTool; 6] = [
     MeasureTool::Hotspots,
@@ -36,33 +39,36 @@ pub(crate) fn run(project_specs: &[String], output_dir: PathBuf) -> Result<PathB
             &helper_manifest,
         )?);
     }
-    let report_path = output_dir.join("calibration_report.json");
-    write_json(&report_path, &pool.report())?;
-    Ok(report_path)
+    let rows = pool.rows();
+    let store = crate::store::Store::open(&output_dir)?;
+    store.transaction(|transaction| {
+        transaction.clear("calibration")?;
+        rows.insert(transaction, "calibration")
+    })?;
+    Ok(store.path().to_path_buf())
 }
 
 struct ProjectCalibration {
-    report: Value,
+    project: CalibrationProject,
+    distributions: Vec<CalibrationDistribution>,
+    hotspots: Vec<CalibrationHotspot>,
     function_scores: Vec<f64>,
     module_scores: Vec<f64>,
     total_scores: Vec<f64>,
     cyclomatic_complexities: Vec<f64>,
     cognitive_complexities: Vec<f64>,
-    semantic: crate::semantic::IdentityResolutionSummary,
 }
 
 #[derive(Default)]
 struct CalibrationPool {
-    projects: Vec<Value>,
+    projects: Vec<CalibrationProject>,
+    distributions: Vec<CalibrationDistribution>,
+    hotspots: Vec<CalibrationHotspot>,
     function_scores: Vec<f64>,
     module_scores: Vec<f64>,
     total_scores: Vec<f64>,
     cyclomatic_complexities: Vec<f64>,
     cognitive_complexities: Vec<f64>,
-    references: usize,
-    resolved: usize,
-    local: usize,
-    unresolved: usize,
 }
 
 impl CalibrationPool {
@@ -74,57 +80,34 @@ impl CalibrationPool {
             .extend(project.cyclomatic_complexities);
         self.cognitive_complexities
             .extend(project.cognitive_complexities);
-        self.references += project.semantic.reference_count;
-        self.resolved += project.semantic.resolved_count;
-        self.local += project.semantic.local_definition_count;
-        self.unresolved += project.semantic.unresolved_count;
-        self.projects.push(project.report);
+        self.projects.push(project.project);
+        self.distributions.extend(project.distributions);
+        self.hotspots.extend(project.hotspots);
     }
 
-    fn report(&self) -> Value {
-        json!({
-            "schema_version": 1,
-            "generated_from": "rqlens calibrate",
-            "generated_at": chrono::Utc::now().to_rfc3339(),
-            "risk_model_id": MODEL_ID,
-            "risk_model_version": MODEL_VERSION,
-            "project_count": self.projects.len(),
-            "projects": self.projects,
-            "pooled_distributions": {
-                "function_hotspot_score": distribution(&self.function_scores),
-                "module_hotspot_score": distribution(&self.module_scores),
-                "total_score": distribution(&self.total_scores),
-                "cyclomatic_complexity": distribution(&self.cyclomatic_complexities),
-                "cognitive_complexity": distribution(&self.cognitive_complexities),
-            },
-            "semantic_identity": {
-                "reference_count": self.references,
-                "resolved_count": self.resolved,
-                "local_definition_count": self.local,
-                "unresolved_count": self.unresolved,
-                "resolution_percent": percent(self.resolved, self.references),
-            },
-            "exploratory_thresholds": {
-                "function_hotspot": thresholds(&self.function_scores),
-                "module_hotspot": thresholds(&self.module_scores),
-                "total_score": thresholds(&self.total_scores),
-            },
-            "risk_model_v5_candidate": {
-                "status": "deferred",
-                "reason": "New CRAP, architecture-rule, and cohesion evidence has not yet been validated against held-out reviewed outcomes.",
-                "required_before_activation": [
-                    "fresh function coverage across the calibration corpus",
-                    "project-specific architecture rules for each corpus project",
-                    "held-out reviewed outcome labels",
-                    "risk-ranking lift without degrading identity confidence"
-                ]
-            },
-            "limitations": [
-                "Percentile thresholds are empirical triage bands, not defect probabilities.",
-                "Static correctness catalogs leave unexecuted tests unknown; run and coverage evidence should be added for release gates.",
-                "The sample is intentionally heterogeneous but too small to establish ecosystem-wide norms."
-            ],
-        })
+    /// Per-project rows plus pooled distributions (`project` empty) and
+    /// exploratory thresholds. Pooled identity totals are a SQL sum away.
+    fn rows(self) -> Rows {
+        let mut distributions = self.distributions;
+        let mut thresholds = Vec::new();
+        for (metric, values) in [
+            ("function_hotspot_score", &self.function_scores),
+            ("module_hotspot_score", &self.module_scores),
+            ("total_score", &self.total_scores),
+            ("cyclomatic_complexity", &self.cyclomatic_complexities),
+            ("cognitive_complexity", &self.cognitive_complexities),
+        ] {
+            distributions.push(distribution("", metric, values));
+            if !metric.ends_with("complexity") {
+                thresholds.push(threshold(metric, values));
+            }
+        }
+        let mut rows = Rows::default();
+        rows.add(self.projects)
+            .add(distributions)
+            .add(thresholds)
+            .add(self.hotspots);
+        rows
     }
 }
 
@@ -146,22 +129,32 @@ fn calibrate_project(
     let total_scores = map_scores(map, "total_score");
     let cyclomatic_complexities = scores_where(hotspots, "function", "cyclomatic_complexity");
     let cognitive_complexities = scores_where(hotspots, "function", "cognitive_complexity");
-    let report = project_report(
-        name,
-        root,
-        &config,
-        &context,
-        (hotspots, map, cohesion),
-        (&function_scores, &module_scores, &total_scores),
-    );
+    let project = project_row(&name, &root, &config, &context, map, cohesion);
+    let mut distributions = vec![
+        distribution(&name, "function_hotspot_score", &function_scores),
+        distribution(&name, "module_hotspot_score", &module_scores),
+    ];
+    for metric in [
+        "maintainability_risk",
+        "change_risk",
+        "correctness_risk",
+        "architectural_risk",
+        "quality_risk",
+    ] {
+        distributions.push(distribution(&name, metric, &map_scores(map, metric)));
+    }
+    distributions.push(distribution(&name, "total_score", &total_scores));
+    let mut top = top_hotspots(&name, hotspots, "function", 10);
+    top.extend(top_hotspots(&name, hotspots, "module", 10));
     Ok(ProjectCalibration {
-        report,
+        project,
+        distributions,
+        hotspots: top,
         function_scores,
         module_scores,
         total_scores,
         cyclomatic_complexities,
         cognitive_complexities,
-        semantic: context.identity_resolution.clone(),
     })
 }
 
@@ -205,16 +198,14 @@ fn calibration_payloads(
         .collect())
 }
 
-fn project_report(
-    name: String,
-    root: PathBuf,
+fn project_row(
+    name: &str,
+    root: &Path,
     config: &LensConfig,
     context: &RunContext,
-    evidence: (&Value, &Value, &Value),
-    scores: (&[f64], &[f64], &[f64]),
-) -> Value {
-    let (hotspots, map, cohesion) = evidence;
-    let (function_scores, module_scores, total_scores) = scores;
+    map: &Value,
+    cohesion: &Value,
+) -> CalibrationProject {
     let identity_backends =
         context
             .source_facts
@@ -240,33 +231,29 @@ fn project_report(
             .filter(|node| node["unknown_metrics"] != "")
             .count()
     });
-    json!({
-        "name": name,
-        "path": root,
-        "git_revision": git_revision(&config.project_root),
-        "rust_file_count": context.source_facts.len(),
-        "function_count": function_count,
-        "module_count": module_count,
-        "source_nonblank_lines": sloc,
-        "identity_backends": identity_backends,
-        "cargo_identity_percent": percent(*identity_backends.get("cargo_metadata").unwrap_or(&0), context.source_facts.len()),
-        "semantic_identity": context.identity_resolution.to_json(),
-        "unknown_module_count": unknown_modules,
-        "unknown_module_percent": percent(unknown_modules, module_count),
-        "change_entropy": cohesion["cohesion_summary"][0]["change_entropy"],
-        "distributions": {
-            "function_hotspot_score": distribution(function_scores),
-            "module_hotspot_score": distribution(module_scores),
-            "maintainability_risk": distribution(&map_scores(map, "maintainability_risk")),
-            "change_risk": distribution(&map_scores(map, "change_risk")),
-            "correctness_risk": distribution(&map_scores(map, "correctness_risk")),
-            "architectural_risk": distribution(&map_scores(map, "architectural_risk")),
-            "quality_risk": distribution(&map_scores(map, "quality_risk")),
-            "total_score": distribution(total_scores),
-        },
-        "top_function_hotspots": top_hotspots(hotspots, "function", 10),
-        "top_module_hotspots": top_hotspots(hotspots, "module", 10),
-    })
+    let identity = &context.identity_resolution;
+    CalibrationProject {
+        name: name.into(),
+        path: crate::util::normalize_slashes(root),
+        git_revision: git_revision(&config.project_root),
+        rust_file_count: context.source_facts.len() as u64,
+        function_count: function_count as u64,
+        module_count: module_count as u64,
+        source_nonblank_lines: sloc as u64,
+        cargo_identity_percent: percent(
+            *identity_backends.get("cargo_metadata").unwrap_or(&0),
+            context.source_facts.len(),
+        ),
+        unknown_module_count: unknown_modules as u64,
+        unknown_module_percent: percent(unknown_modules, module_count),
+        change_entropy: cohesion["cohesion_summary"][0]["change_entropy"].as_f64(),
+        identity_backend: identity.backend.clone(),
+        identity_complete: identity.complete,
+        reference_count: identity.reference_count as u64,
+        resolved_count: identity.resolved_count as u64,
+        local_definition_count: identity.local_definition_count as u64,
+        unresolved_count: identity.unresolved_count as u64,
+    }
 }
 
 fn parse_project(spec: &str) -> Result<(String, PathBuf)> {
@@ -359,26 +346,33 @@ fn map_scores(map: &Value, field: &str) -> Vec<f64> {
         .collect()
 }
 
-fn top_hotspots(rows: &Value, kind: &str, limit: usize) -> Vec<Value> {
+fn top_hotspots(project: &str, rows: &Value, kind: &str, limit: usize) -> Vec<CalibrationHotspot> {
     let mut rows = hotspot_rows(rows, kind)
         .filter_map(|row| Some((row["score"].as_f64()?, row)))
         .collect::<Vec<_>>();
     rows.sort_by(|left, right| right.0.total_cmp(&left.0));
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     rows.into_iter()
         .take(limit)
-        .map(|(score, row)| {
-            json!({
-                "name": if kind == "function" { &row["qualified_name"] } else { &row["path"] },
-                "module_key": row["module_key"],
-                "path": row["path"],
-                "start_line": row.get("start_line").cloned().unwrap_or(json!(1)),
-                "score": score,
-            })
+        .enumerate()
+        .map(|(rank, (score, row))| CalibrationHotspot {
+            project: project.into(),
+            kind: kind.into(),
+            rank: rank as u64 + 1,
+            name: text(if kind == "function" {
+                &row["qualified_name"]
+            } else {
+                &row["path"]
+            }),
+            module_key: text(&row["module_key"]),
+            path: text(&row["path"]),
+            start_line: row["start_line"].as_u64().unwrap_or(1),
+            score,
         })
         .collect()
 }
 
-fn distribution(values: &[f64]) -> Value {
+fn distribution(project: &str, metric: &str, values: &[f64]) -> CalibrationDistribution {
     let mut sorted = values.to_vec();
     sorted.sort_by(f64::total_cmp);
     let mean = if sorted.is_empty() {
@@ -386,26 +380,29 @@ fn distribution(values: &[f64]) -> Value {
     } else {
         sorted.iter().sum::<f64>() / sorted.len() as f64
     };
-    json!({
-        "count": sorted.len(),
-        "mean": round2(mean),
-        "p50": percentile(&sorted, 0.50),
-        "p75": percentile(&sorted, 0.75),
-        "p90": percentile(&sorted, 0.90),
-        "p95": percentile(&sorted, 0.95),
-        "p99": percentile(&sorted, 0.99),
-        "max": sorted.last().copied().map(round2).unwrap_or_default(),
-    })
+    CalibrationDistribution {
+        project: project.into(),
+        metric: metric.into(),
+        count: sorted.len() as u64,
+        mean: round2(mean),
+        p50: percentile(&sorted, 0.50),
+        p75: percentile(&sorted, 0.75),
+        p90: percentile(&sorted, 0.90),
+        p95: percentile(&sorted, 0.95),
+        p99: percentile(&sorted, 0.99),
+        max: sorted.last().copied().map(round2).unwrap_or_default(),
+    }
 }
 
-fn thresholds(values: &[f64]) -> Value {
+fn threshold(metric: &str, values: &[f64]) -> CalibrationThreshold {
     let mut sorted = values.to_vec();
     sorted.sort_by(f64::total_cmp);
-    json!({
-        "watch_at_p90": percentile(&sorted, 0.90),
-        "high_at_p95": percentile(&sorted, 0.95),
-        "extreme_at_p99": percentile(&sorted, 0.99),
-    })
+    CalibrationThreshold {
+        metric: metric.into(),
+        watch_at_p90: percentile(&sorted, 0.90),
+        high_at_p95: percentile(&sorted, 0.95),
+        extreme_at_p99: percentile(&sorted, 0.99),
+    }
 }
 
 fn percentile(sorted: &[f64], quantile: f64) -> f64 {
@@ -420,7 +417,7 @@ fn percent(part: usize, whole: usize) -> f64 {
     }
 }
 
-fn git_revision(root: &Path) -> Value {
+fn git_revision(root: &Path) -> Option<String> {
     crate::command_runner::checked_output(
         Command::new("git")
             .args(["rev-parse", "HEAD"])
@@ -429,41 +426,35 @@ fn git_revision(root: &Path) -> Value {
     )
     .ok()
     .map(|output| output.stdout)
-    .map(|revision| Value::from(revision.trim().to_string()))
-    .unwrap_or(Value::Null)
+    .map(|revision| revision.trim().to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{distribution, thresholds};
-    use serde_json::json;
+    use super::{distribution, threshold};
 
     #[test]
     fn calibration_statistics_use_empirical_percentiles() {
         let values = [1.0, 2.0, 3.0, 10.0];
         assert_eq!(crate::measurement::percentile(&[], 0.95), 0.0);
         assert_eq!(crate::measurement::percentile(&[1.234], 0.5), 1.234);
-        assert_eq!(distribution(&[1.234])["p95"], 1.23);
+        assert_eq!(distribution("", "m", &[1.234]).p95, 1.23);
+        let pooled = distribution("", "m", &values);
         assert_eq!(
-            distribution(&values),
-            json!({
-                "count": 4,
-                "mean": 4.0,
-                "p50": 3.0,
-                "p75": 10.0,
-                "p90": 10.0,
-                "p95": 10.0,
-                "p99": 10.0,
-                "max": 10.0,
-            })
+            (
+                pooled.count,
+                pooled.mean,
+                pooled.p50,
+                pooled.p75,
+                pooled.p99,
+                pooled.max
+            ),
+            (4, 4.0, 3.0, 10.0, 10.0, 10.0)
         );
+        let bands = threshold("m", &values);
         assert_eq!(
-            thresholds(&values),
-            json!({
-                "watch_at_p90": 10.0,
-                "high_at_p95": 10.0,
-                "extreme_at_p99": 10.0,
-            })
+            (bands.watch_at_p90, bands.high_at_p95, bands.extreme_at_p99),
+            (10.0, 10.0, 10.0)
         );
     }
 }

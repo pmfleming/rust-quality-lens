@@ -379,13 +379,13 @@ fn calibration_publishes_real_corpus_evidence_without_overwriting_colliding_proj
         "--output-dir",
         output_arg,
     ])?;
-    let report = read_document(output.join("calibration_report.json"))?;
-    assert_eq!(report["project_count"], 2);
-    assert_eq!(
-        report["pooled_distributions"]["function_hotspot_score"]["count"],
-        3
-    );
-    assert_eq!(report["risk_model_v5_candidate"]["status"], "deferred");
+    let report = query(&output, "SELECT * FROM calibration_project")?;
+    assert_eq!(report.len(), 2);
+    let pooled = query_one(
+        &output,
+        "SELECT count FROM calibration_distribution WHERE project = '' AND metric = 'function_hotspot_score'",
+    )?;
+    assert_eq!(pooled["count"], 3);
     for name in ["single", "workspace_core_v1"] {
         let measured = query_one(
             &output.join(name),
@@ -393,13 +393,13 @@ fn calibration_publishes_real_corpus_evidence_without_overwriting_colliding_proj
         )?;
         assert_eq!(measured["complete"], 1);
     }
-    rejected_calibration_preserves_report(&root, output_arg, &report)
+    rejected_calibration_preserves_report(&root, &output, &report)
 }
 
 fn rejected_calibration_preserves_report(
     root: &Path,
-    output: &str,
-    report: &Value,
+    output: &Path,
+    report: &[Value],
 ) -> anyhow::Result<()> {
     for specs in [
         vec!["missing-separator".to_string()],
@@ -410,15 +410,12 @@ fn rejected_calibration_preserves_report(
         ],
     ] {
         let mut command = Command::new(rqlens());
-        command.args(["calibrate", "--output-dir", output]);
+        command.args(["calibrate", "--output-dir"]).arg(output);
         for spec in specs {
             command.args(["--project", &spec]);
         }
         assert!(!command.output()?.status.success());
-        assert_eq!(
-            read_document(Path::new(output).join("calibration_report.json"))?,
-            *report
-        );
+        assert_eq!(query(output, "SELECT * FROM calibration_project")?, report);
     }
     Ok(())
 }
