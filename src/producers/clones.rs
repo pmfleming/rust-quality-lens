@@ -1,12 +1,12 @@
 use anyhow::Result;
 use regex::Regex;
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 
 use crate::config::LensConfig;
 use crate::facts::{AstCloneFact, FileFacts, RunContext, ast_clone_facts_for_files};
-use crate::measurement::{MODEL_ID, MODEL_VERSION, source_scan_confidence_with_errors};
+use crate::measurement::{Produced, Rows, source_scan_confidence_with_errors};
+use crate::schema::{CloneGroup, CloneInstance as InstanceRow, CloneSummary, ScoreComponent};
 use crate::util::{normalize_slashes, project_relative_path, round2, stable_hash};
 
 struct CloneInstance {
@@ -19,9 +19,85 @@ struct CloneInstance {
 const CLONE_WINDOW_TOKENS: usize = 50;
 const MIN_CLONE_LINE_SPAN: usize = 5;
 const MIN_RESPONSIBILITY_LINES: usize = 8;
+const DUPLICATION_MODEL_VERSION: usize = 2;
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
-    let mut rows = token_clone_rows(&context.source_files, &context.source_facts)?;
+/// Clone groups with their members and score components.
+#[derive(Default)]
+struct Groups {
+    groups: Vec<CloneGroup>,
+    instances: Vec<InstanceRow>,
+    components: Vec<ScoreComponent>,
+}
+
+impl Groups {
+    fn component(&mut self, group: &CloneGroup, signal: &str, raw: f64, contribution: f64) {
+        self.components.push(ScoreComponent {
+            kind: format!("clone:{}", group.engine),
+            path: String::new(),
+            subject: group.hash.clone(),
+            signal: signal.into(),
+            raw,
+            contribution,
+        });
+    }
+}
+
+fn group(
+    engine: &str,
+    hash: String,
+    score: f64,
+    instances: usize,
+    files: usize,
+    signals: String,
+) -> CloneGroup {
+    CloneGroup {
+        engine: engine.into(),
+        hash,
+        score,
+        instance_count: instances,
+        file_count: files,
+        max_line_span: None,
+        token_count: None,
+        node_count: None,
+        signals,
+        signature: None,
+        target_kind: None,
+        entrypoint_kind: None,
+        is_entrypoint: None,
+        max_public_api_count: None,
+        max_function_count: None,
+    }
+}
+
+fn instance(group: &CloneGroup, path: String) -> InstanceRow {
+    InstanceRow {
+        engine: group.engine.clone(),
+        hash: group.hash.clone(),
+        path,
+        start_line: None,
+        end_line: None,
+        name: None,
+        qualified_name: None,
+        module_path: None,
+        module_key: None,
+        node_count: None,
+        snippet: None,
+        target_kind: None,
+        entrypoint_kind: None,
+        is_entrypoint: None,
+        public_api_count: None,
+        function_count: None,
+        sloc: None,
+        type_shapes: None,
+        impl_shapes: None,
+        dependencies: None,
+    }
+}
+
+pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produced> {
+    let mut groups = Groups::default();
+    let token_confidence =
+        token_clone_rows(&mut groups, &context.source_files, &context.source_facts)?;
     let all_ast_facts = ast_clone_facts_for_files(config, &context.correctness_files)?;
     let source_files = context
         .source_files
@@ -31,38 +107,85 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
     let source_ast_facts = all_ast_facts
         .iter()
         .filter(|fact| source_files.contains(&normalize_slashes(&fact.file)));
-    let source_fact_confidence = context.source_confidence();
-    rows.extend(ast_clone_rows(
-        config,
-        source_ast_facts,
-        source_fact_confidence.clone(),
-        false,
-    ));
-    rows.extend(module_responsibility_rows(
-        &context.source_facts,
-        source_fact_confidence,
-    ));
-    rows.extend(test_ast_clone_rows(
+    ast_clone_rows(&mut groups, config, source_ast_facts, false);
+    module_responsibility_rows(&mut groups, &context.source_facts);
+    test_ast_clone_rows(
+        &mut groups,
         config,
         &context.correctness_facts,
         &all_ast_facts,
-        context.correctness_confidence(),
-    ));
-    rows.sort_by(|a, b| super::json_f64(b, "score").total_cmp(&super::json_f64(a, "score")));
-    Ok(Value::Array(rows))
+    );
+    groups
+        .groups
+        .sort_by(|left, right| right.score.total_cmp(&left.score));
+    let summary = duplication_summary(&groups.instances, &context.source_facts);
+    let mut rows = Rows::default();
+    rows.add(groups.groups)
+        .add(groups.instances)
+        .add(groups.components)
+        .add(vec![summary]);
+    // Unreadable files make the token scan, and so the artifact, partial.
+    Ok(if token_confidence["complete"] == true {
+        Produced::rows(rows)
+    } else {
+        Produced::rows_with_confidence(rows, token_confidence)
+    })
 }
 
-fn token_clone_rows(files: &[std::path::PathBuf], facts: &[FileFacts]) -> Result<Vec<Value>> {
+/// Nonblank token-clone lines over measured nonblank source lines.
+fn duplication_summary(instances: &[InstanceRow], facts: &[FileFacts]) -> CloneSummary {
+    let mut duplicate_lines = BTreeSet::new();
+    for instance in instances
+        .iter()
+        .filter(|instance| instance.engine == "token")
+    {
+        let (Some(start), Some(end)) = (instance.start_line, instance.end_line) else {
+            continue;
+        };
+        // Clone spans include whitespace; the denominator counts nonblank lines.
+        for (offset, text) in instance
+            .snippet
+            .as_deref()
+            .unwrap_or_default()
+            .lines()
+            .enumerate()
+        {
+            let line = start + offset;
+            if line <= end && !text.trim().is_empty() {
+                duplicate_lines.insert((instance.path.as_str(), line));
+            }
+        }
+    }
+    let source_lines = facts
+        .iter()
+        .map(|fact| fact.source.source_nonblank_line_count)
+        .sum::<usize>();
+    CloneSummary {
+        duplicated_line_count: duplicate_lines.len(),
+        source_nonblank_line_count: source_lines,
+        duplication_percent: if source_lines == 0 {
+            0.0
+        } else {
+            round2(duplicate_lines.len() as f64 / source_lines as f64 * 100.0)
+        },
+        duplication_model_version: DUPLICATION_MODEL_VERSION,
+    }
+}
+
+fn token_clone_rows(
+    groups: &mut Groups,
+    files: &[std::path::PathBuf],
+    facts: &[FileFacts],
+) -> Result<serde_json::Value> {
     let token_re = Regex::new(
         r"[A-Za-z_][A-Za-z0-9_]*|\d+|::|->|=>|==|!=|<=|>=|&&|\|\||[{}\(\)\[\];,.:+\-*/%&|^!<>=?]",
     )?;
     let function_ranges = function_ranges_by_path(facts);
     let (windows, read_errors) = collect_clone_windows(files, &token_re, &function_ranges);
-    let confidence = source_scan_confidence_with_errors(files, read_errors);
-    Ok(coalesce_clone_groups(windows)
-        .into_iter()
-        .filter_map(|(key, instances)| token_clone_row(&key, instances, &confidence))
-        .collect())
+    for (key, instances) in coalesce_clone_groups(windows) {
+        token_clone_row(groups, &key, instances);
+    }
+    Ok(source_scan_confidence_with_errors(files, read_errors))
 }
 
 fn function_ranges_by_path(facts: &[FileFacts]) -> HashMap<String, Vec<(usize, usize)>> {
@@ -221,13 +344,13 @@ fn merge_clone_instances(existing: &mut [CloneInstance], incoming: Vec<CloneInst
     }
 }
 
-fn token_clone_row(key: &str, instances: Vec<CloneInstance>, confidence: &Value) -> Option<Value> {
+fn token_clone_row(groups: &mut Groups, key: &str, instances: Vec<CloneInstance>) {
     let instances = instances
         .into_iter()
         .filter(|instance| !declaration_only_instance(instance))
         .collect::<Vec<_>>();
     if instances.len() < 2 {
-        return None;
+        return;
     }
     let file_count = instances
         .iter()
@@ -240,30 +363,33 @@ fn token_clone_row(key: &str, instances: Vec<CloneInstance>, confidence: &Value)
         .max()
         .unwrap_or_default();
     if max_line_span < MIN_CLONE_LINE_SPAN {
-        return None;
+        return;
     }
     let score = round2(instances.len() as f64 * 5.0);
-    Some(json!({
-        "engine": "token",
-        "hash": stable_hash(key),
-        "token_count": CLONE_WINDOW_TOKENS,
-        "instance_count": instances.len(),
-        "file_count": file_count,
-        "max_line_span": max_line_span,
-        "score": score,
-        "signals": if file_count >= 2 { format!("cross-file x{file_count}") } else { "same-file repeat".to_string() },
-        "score_components": [{"signal": "instances", "raw": instances.len(), "weight": 5.0, "contribution": score}],
-        "risk_model_id": MODEL_ID,
-        "risk_model_version": MODEL_VERSION,
-        "risk_calibration": "clones_token",
-        "instances": instances.into_iter().map(|instance| json!({
-            "file_path": instance.file_path,
-            "start_line": instance.start_line,
-            "end_line": instance.end_line,
-            "snippet": instance.snippet,
-        })).collect::<Vec<_>>(),
-        "measurement_confidence": confidence,
-    }))
+    let signals = if file_count >= 2 {
+        format!("cross-file x{file_count}")
+    } else {
+        "same-file repeat".to_string()
+    };
+    let mut row = group(
+        "token",
+        stable_hash(key),
+        score,
+        instances.len(),
+        file_count,
+        signals,
+    );
+    row.max_line_span = Some(max_line_span);
+    row.token_count = Some(CLONE_WINDOW_TOKENS);
+    groups.component(&row, "instances", instances.len() as f64, score);
+    for member in instances {
+        let mut member_row = instance(&row, member.file_path);
+        member_row.start_line = Some(member.start_line);
+        member_row.end_line = Some(member.end_line);
+        member_row.snippet = Some(member.snippet);
+        groups.instances.push(member_row);
+    }
+    groups.groups.push(row);
 }
 
 fn declaration_only_instance(instance: &CloneInstance) -> bool {
@@ -283,30 +409,29 @@ fn declaration_only_instance(instance: &CloneInstance) -> bool {
 }
 
 fn ast_clone_rows<'a>(
+    groups: &mut Groups,
     config: &LensConfig,
     facts: impl Iterator<Item = &'a AstCloneFact>,
-    confidence: Value,
     is_test: bool,
-) -> Vec<Value> {
-    let mut groups: BTreeMap<String, Vec<&AstCloneFact>> = BTreeMap::new();
+) {
+    let mut by_hash: BTreeMap<String, Vec<&AstCloneFact>> = BTreeMap::new();
     for fact in facts {
-        groups.entry(fact.ast_hash.clone()).or_default().push(fact);
+        by_hash.entry(fact.ast_hash.clone()).or_default().push(fact);
     }
-    groups
-        .into_iter()
-        .filter_map(|(hash, facts)| ast_clone_row(config, hash, facts, &confidence, is_test))
-        .collect()
+    for (hash, facts) in by_hash {
+        ast_clone_row(groups, config, hash, facts, is_test);
+    }
 }
 
 fn ast_clone_row(
+    groups: &mut Groups,
     config: &LensConfig,
     hash: String,
     facts: Vec<&AstCloneFact>,
-    confidence: &Value,
     is_test: bool,
-) -> Option<Value> {
+) {
     if facts.len() < 2 {
-        return None;
+        return;
     }
     let file_count = facts
         .iter()
@@ -319,83 +444,75 @@ fn ast_clone_row(
         .max()
         .unwrap_or(0);
     if max_line_span < MIN_CLONE_LINE_SPAN {
-        return None;
+        return;
     }
-    let max_node_count = facts.iter().map(|fact| fact.node_count).max().unwrap_or(0);
     let base = facts.len() as f64 * max_line_span as f64;
-    let (engine, score, signals, components, calibration) = if is_test {
-        let score = round2(base * 2.0);
-        (
-            "test-ast",
-            score,
-            if file_count >= 2 {
-                format!("duplicated test body shape x{file_count}")
-            } else {
-                "same-file duplicated test body shape".to_string()
-            },
-            json!([{"signal": "test_instances_x_span", "raw": {"instances": facts.len(), "max_line_span": max_line_span}, "weight": 2.0, "contribution": score}]),
-            "clones_test_ast",
-        )
+    let (engine, score, signals) = if is_test {
+        let signals = if file_count >= 2 {
+            format!("duplicated test body shape x{file_count}")
+        } else {
+            "same-file duplicated test body shape".to_string()
+        };
+        ("test-ast", round2(base * 2.0), signals)
     } else {
-        let score = round2(base * ast_cross_file_factor(file_count));
+        let signals = if file_count >= 2 {
+            format!("ast cross-file x{file_count}")
+        } else {
+            "ast same-file repeat".to_string()
+        };
         (
             "ast",
-            score,
-            if file_count >= 2 {
-                format!("ast cross-file x{file_count}")
-            } else {
-                "ast same-file repeat".to_string()
-            },
-            json!([
-                {"signal": "instances_x_span", "raw": {"instances": facts.len(), "max_line_span": max_line_span}, "contribution": round2(base)},
-                {"signal": "cross_file_factor", "raw": file_count, "contribution": round2(score - base)},
-            ]),
-            "clones_ast",
+            round2(base * ast_cross_file_factor(file_count)),
+            signals,
         )
     };
-    Some(json!({
-        "engine": engine,
-        "hash": hash,
-        "node_count": max_node_count,
-        "instance_count": facts.len(),
-        "file_count": file_count,
-        "max_line_span": max_line_span,
-        "score": score,
-        "signals": signals,
-        "score_components": components,
-        "risk_model_id": MODEL_ID,
-        "risk_model_version": MODEL_VERSION,
-        "risk_calibration": calibration,
-        "instances": facts.into_iter().map(|fact| json!({
-            "file_path": normalize_slashes(&fact.file),
-            "module_path": project_relative_path(&config.project_root, &fact.file),
-            "name": fact.name,
-            "qualified_name": fact.qualified_name,
-            "start_line": fact.start_line,
-            "end_line": fact.end_line,
-            "node_count": fact.node_count,
-            "snippet": snippet_for_range(&fact.file, fact.start_line, fact.end_line),
-        })).collect::<Vec<_>>(),
-        "measurement_confidence": confidence,
-    }))
+    let mut row = group(engine, hash, score, facts.len(), file_count, signals);
+    row.max_line_span = Some(max_line_span);
+    row.node_count = facts.iter().map(|fact| fact.node_count).max();
+    if is_test {
+        groups.component(&row, "test_instances_x_span", base, score);
+    } else {
+        groups.component(&row, "instances_x_span", base, round2(base));
+        groups.component(
+            &row,
+            "cross_file_factor",
+            file_count as f64,
+            round2(score - base),
+        );
+    }
+    for fact in facts {
+        let mut member = instance(&row, normalize_slashes(&fact.file));
+        member.module_path = Some(project_relative_path(&config.project_root, &fact.file));
+        member.name = Some(fact.name.clone());
+        member.qualified_name = Some(fact.qualified_name.clone());
+        member.start_line = Some(fact.start_line);
+        member.end_line = Some(fact.end_line);
+        member.node_count = Some(fact.node_count);
+        member.snippet = Some(snippet_for_range(
+            &fact.file,
+            fact.start_line,
+            fact.end_line,
+        ));
+        groups.instances.push(member);
+    }
+    groups.groups.push(row);
 }
 
 fn ast_cross_file_factor(file_count: usize) -> f64 {
     if file_count >= 2 { 1.5 } else { 1.0 }
 }
 
-fn module_responsibility_rows(facts: &[FileFacts], confidence: Value) -> Vec<Value> {
-    let mut groups: BTreeMap<String, Vec<&FileFacts>> = BTreeMap::new();
+fn module_responsibility_rows(groups: &mut Groups, facts: &[FileFacts]) {
+    let mut by_signature: BTreeMap<String, Vec<&FileFacts>> = BTreeMap::new();
     for fact in facts.iter().filter(|fact| responsibility_candidate(fact)) {
-        groups
+        by_signature
             .entry(module_responsibility_signature(fact))
             .or_default()
             .push(fact);
     }
-    groups
-        .into_iter()
-        .filter_map(|(signature, facts)| module_responsibility_row(signature, facts, &confidence))
-        .collect()
+    for (signature, facts) in by_signature {
+        module_responsibility_row(groups, signature, facts);
+    }
 }
 
 fn responsibility_candidate(fact: &FileFacts) -> bool {
@@ -477,13 +594,9 @@ fn bucket_count(value: usize) -> &'static str {
     }
 }
 
-fn module_responsibility_row(
-    signature: String,
-    facts: Vec<&FileFacts>,
-    confidence: &Value,
-) -> Option<Value> {
+fn module_responsibility_row(groups: &mut Groups, signature: String, facts: Vec<&FileFacts>) {
     if facts.len() < 2 {
-        return None;
+        return;
     }
     let file_count = facts
         .iter()
@@ -503,46 +616,49 @@ fn module_responsibility_row(
     let score = round2(
         facts.len() as f64 * (8.0 + max_public_api_count as f64 + max_function_count as f64 * 1.5),
     );
-    Some(json!({
-        "engine": "module-responsibility",
-        "hash": stable_hash(&signature),
-        "signature": signature,
-        "instance_count": facts.len(),
-        "file_count": file_count,
-        "target_kind": facts[0].target_kind,
-        "entrypoint_kind": facts[0].entrypoint_kind,
-        "is_entrypoint": facts.iter().any(|fact| fact.is_entrypoint),
-        "max_public_api_count": max_public_api_count,
-        "max_function_count": max_function_count,
-        "score": score,
-        "signals": if file_count >= 2 { format!("similar module responsibility x{file_count}") } else { "same-file module responsibility repeat".to_string() },
-        "score_components": [{"signal": "responsibility_instances", "raw": {"instances": facts.len(), "max_public_api_count": max_public_api_count, "max_function_count": max_function_count}, "contribution": score}],
-        "risk_model_id": MODEL_ID,
-        "risk_model_version": MODEL_VERSION,
-        "risk_calibration": "clones_module_responsibility",
-        "instances": facts.into_iter().map(|fact| super::with_fact_identity(fact, json!({
-            "file_path": normalize_slashes(&fact.path),
-            "module_key": fact.module_key,
-            "target_kind": fact.target_kind,
-            "entrypoint_kind": fact.entrypoint_kind,
-            "is_entrypoint": fact.is_entrypoint,
-            "public_api_count": fact.graph.public_api_count,
-            "function_count": fact.source.function_count,
-            "type_shapes": type_shape_signature(fact),
-            "impl_shapes": impl_shape_signature(fact),
-            "dependencies": dependency_signature(fact),
-            "source_nonblank_line_count": fact.source.source_nonblank_line_count,
-        }))).collect::<Vec<_>>(),
-        "measurement_confidence": confidence,
-    }))
+    let signals = if file_count >= 2 {
+        format!("similar module responsibility x{file_count}")
+    } else {
+        "same-file module responsibility repeat".to_string()
+    };
+    let mut row = group(
+        "module-responsibility",
+        stable_hash(&signature),
+        score,
+        facts.len(),
+        file_count,
+        signals,
+    );
+    row.signature = Some(signature);
+    row.target_kind = Some(facts[0].target_kind.clone());
+    row.entrypoint_kind = facts[0].entrypoint_kind.clone();
+    row.is_entrypoint = Some(facts.iter().any(|fact| fact.is_entrypoint));
+    row.max_public_api_count = Some(max_public_api_count);
+    row.max_function_count = Some(max_function_count);
+    groups.component(&row, "responsibility_instances", facts.len() as f64, score);
+    for fact in facts {
+        let mut member = instance(&row, normalize_slashes(&fact.path));
+        member.module_key = Some(fact.module_key.clone());
+        member.target_kind = Some(fact.target_kind.clone());
+        member.entrypoint_kind = fact.entrypoint_kind.clone();
+        member.is_entrypoint = Some(fact.is_entrypoint);
+        member.public_api_count = Some(fact.graph.public_api_count);
+        member.function_count = Some(fact.source.function_count);
+        member.sloc = Some(fact.source.source_nonblank_line_count);
+        member.type_shapes = Some(type_shape_signature(fact));
+        member.impl_shapes = Some(impl_shape_signature(fact));
+        member.dependencies = Some(dependency_signature(fact));
+        groups.instances.push(member);
+    }
+    groups.groups.push(row);
 }
 
 fn test_ast_clone_rows(
+    groups: &mut Groups,
     config: &LensConfig,
     facts: &[FileFacts],
     ast_facts: &[AstCloneFact],
-    confidence: Value,
-) -> Vec<Value> {
+) {
     let mut tests = HashSet::new();
     for fact in facts {
         for test in &fact.items.tests {
@@ -550,13 +666,13 @@ fn test_ast_clone_rows(
         }
     }
     ast_clone_rows(
+        groups,
         config,
         ast_facts
             .iter()
             .filter(|fact| tests.contains(&(normalize_slashes(&fact.file), fact.name.clone()))),
-        confidence,
         true,
-    )
+    );
 }
 
 fn snippet_for_range(path: &str, start_line: usize, end_line: usize) -> String {
@@ -596,8 +712,38 @@ fn non_overlapping_clone_instances(mut instances: Vec<CloneInstance>) -> Vec<Clo
 #[cfg(test)]
 mod tests {
     use super::{CloneInstance, add_file_windows, declaration_only_instance};
+    use crate::{facts::RunContext, test_support::source_project, tool::MeasureTool};
     use regex::Regex;
     use std::{collections::HashMap, path::Path};
+
+    #[test]
+    fn duplication_counts_unique_nonblank_token_clone_lines() -> anyhow::Result<()> {
+        let source = "fn one() {\n\n    \n    run();\n}\nfn two() {\n\n    run();\n}\n";
+        let (_root, config) = source_project(Some(source))?;
+        let context = RunContext::new(&config, &[MeasureTool::Hotspots])?;
+        let group = super::group("token", "h".into(), 10.0, 2, 1, String::new());
+        let mut member = super::instance(
+            &group,
+            crate::util::normalize_slashes(&context.source_files[0]),
+        );
+        member.start_line = Some(1);
+        member.end_line = Some(9);
+        member.snippet = Some(source.into());
+        let ast = super::instance(
+            &super::group("ast", "a".into(), 1.0, 1, 1, String::new()),
+            member.path.clone(),
+        );
+        let summary =
+            super::duplication_summary(&[member.clone(), member, ast], &context.source_facts);
+        assert_eq!(summary.duplicated_line_count, 6);
+        assert_eq!(summary.source_nonblank_line_count, 6);
+        assert_eq!(summary.duplication_percent, 100.0);
+        assert_eq!(
+            super::duplication_summary(&[], &[]).duplication_percent,
+            0.0
+        );
+        Ok(())
+    }
 
     #[test]
     fn token_clones_require_executable_function_spans() -> anyhow::Result<()> {

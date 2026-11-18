@@ -1,5 +1,9 @@
 //! Every evidence table, declared once. `TABLES` is the complete schema.
+mod clones;
 mod hotspots;
+pub(crate) use clones::{
+    CloneGroup, CloneInstance, CloneSummary, EscapeCount, EscapeHatch, EscapeLocation,
+};
 pub(crate) use hotspots::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
 
 use crate::store::{Table, TableSpec};
@@ -164,6 +168,12 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<FunctionHotspot>(),
     TableSpec::of::<ScoreComponent>(),
     TableSpec::of::<Halstead>(),
+    TableSpec::of::<CloneGroup>(),
+    TableSpec::of::<CloneInstance>(),
+    TableSpec::of::<CloneSummary>(),
+    TableSpec::of::<EscapeHatch>(),
+    TableSpec::of::<EscapeCount>(),
+    TableSpec::of::<EscapeLocation>(),
 ];
 
 /// Header rows describing one published artifact.

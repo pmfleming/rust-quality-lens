@@ -36,10 +36,6 @@ fn produce_semantic(
     }
 }
 
-fn json_f64(row: &Value, key: &str) -> f64 {
-    row[key].as_f64().unwrap_or(f64::NEG_INFINITY)
-}
-
 fn with_fact_identity(fact: &crate::facts::FileFacts, mut record: Value) -> Value {
     if let Some(object) = record.as_object_mut() {
         object.insert("module_id".to_string(), json!(fact.module_id));
@@ -61,16 +57,21 @@ pub(crate) fn produce_measurement(
     match tool {
         MeasureTool::Hotspots => return Ok(hotspots::produce(context)),
         MeasureTool::Reliability => return Ok(reliability::produce(config, context)),
+        MeasureTool::Clones => return clones::produce(config, context),
+        MeasureTool::EscapeHatches => return Ok(escape_hatches::produce(context)),
         _ => {}
     }
     document(match tool {
-        MeasureTool::Hotspots | MeasureTool::Reliability => unreachable!("typed above"),
-        MeasureTool::Clones => clones::produce(config, context),
-        MeasureTool::EscapeHatches => escape_hatches::produce(config, context),
+        MeasureTool::Hotspots
+        | MeasureTool::Reliability
+        | MeasureTool::Clones
+        | MeasureTool::EscapeHatches => {
+            unreachable!("typed above")
+        }
         MeasureTool::TypeHealth => type_health::produce(config, context),
         MeasureTool::BalanceRisk => crate::balance_risk::produce(config, context),
         MeasureTool::ArchitectureRules => architecture_rules::produce(config, context),
-        MeasureTool::TestQuality => test_quality::produce(config, context),
+        MeasureTool::TestQuality => test_quality::produce(config, context, evidence),
         MeasureTool::ApiHealth => api_health::produce(config, context),
         MeasureTool::SemanticApi | MeasureTool::SourceExpansion => {
             produce_semantic(tool, config, context)

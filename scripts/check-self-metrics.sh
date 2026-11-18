@@ -36,17 +36,10 @@ require_at_most "$(sql "SELECT max(score) AS v FROM function_hotspot")" "$max_ho
 require_at_most "$(sql "SELECT max(cyclomatic_complexity) AS v FROM function_hotspot")" "$max_cyclomatic" "function cyclomatic complexity"
 require_at_most "$(sql "SELECT max(cognitive_complexity) AS v FROM function_hotspot")" "$max_cognitive" "function cognitive complexity"
 require_at_most "$(sql "SELECT sum(sloc) AS v FROM module_hotspot")" "$max_source_lines" "source nonblank line count"
-require "$analysis/rust_escape_hatches.json" \
-  '.summary.record_count == 0' 'escape hatch detected'
-require "$analysis/clones.json" \
-  "[.records[] | select(.engine == \"ast\")] | length <= $max_ast_clones" \
-  "AST clone count exceeds $max_ast_clones"
-require "$analysis/clones.json" \
-  "[.records[] | select(.engine == \"token\")] | length <= $max_clones" \
-  "token clone count exceeds $max_clones"
-require "$analysis/clones.json" \
-  ".summary.duplication_percent <= $max_duplication" \
-  "duplicated-line percentage exceeds $max_duplication"
+require_at_most "$(sql "SELECT count(*) AS v FROM escape_hatch")" 0 "escape hatch files"
+require_at_most "$(sql "SELECT count(*) AS v FROM clone_group WHERE engine = 'ast'")" "$max_ast_clones" "AST clone groups"
+require_at_most "$(sql "SELECT count(*) AS v FROM clone_group WHERE engine = 'token'")" "$max_clones" "token clone groups"
+require_at_most "$(sql "SELECT duplication_percent AS v FROM clone_summary")" "$max_duplication" "duplicated-line percentage"
 require "$analysis/locality_metrics.json" \
   "[.records[] | select(.module_key == \"producers::map\") | .locality_score][0] >= $min_locality" \
   "map locality fell below $min_locality"

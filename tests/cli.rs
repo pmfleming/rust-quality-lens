@@ -544,9 +544,7 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
     let payload: Value = serde_json::from_slice(&output.stdout)?;
     let properties = payload["properties"].as_object().context("fixture value")?;
     for file in [
-        "clones.json",
         "api_health.json",
-        "rust_escape_hatches.json",
         "type_health.json",
         "correctness_review.json",
         "coverage.json",
@@ -1007,25 +1005,24 @@ fn validate_entrypoint_topology(analysis: &Path) -> anyhow::Result<()> {
 }
 
 fn validate_entrypoint_clones(analysis: &Path) -> anyhow::Result<()> {
-    let clones = read_json(analysis.join("clones.json"))?;
-    let entrypoint_clone = json_array(&clones)?
-        .iter()
-        .find(|row| {
-            row["engine"] == "module-responsibility"
-                && row["is_entrypoint"] == true
-                && row["target_kind"] == "bin"
-        })
-        .context("entrypoint responsibility duplication should be surfaced")?;
-    assert!(
-        json_array(&entrypoint_clone["instances"])?
-            .iter()
-            .any(|instance| instance["module_key"] == "main")
-    );
-    assert!(
-        json_array(&entrypoint_clone["instances"])?
-            .iter()
-            .any(|instance| instance["module_key"] == "custom")
-    );
+    let group = query_one(
+        analysis,
+        "SELECT hash FROM clone_group WHERE engine = 'module-responsibility' AND is_entrypoint = 1 AND target_kind = 'bin'",
+    )
+    .context("entrypoint responsibility duplication should be surfaced")?;
+    let members = query(
+        analysis,
+        &format!(
+            "SELECT module_key FROM clone_instance WHERE engine = 'module-responsibility' AND hash = '{}'",
+            group["hash"].as_str().context("clone hash")?
+        ),
+    )?;
+    for module in ["main", "custom"] {
+        assert!(
+            members.contains(&serde_json::json!({"module_key": module})),
+            "{module}"
+        );
+    }
 
     Ok(())
 }
@@ -1245,69 +1242,42 @@ fn validate_halstead_report(root: &Path, expected: &Value) -> anyhow::Result<()>
 }
 
 #[test]
-fn clones_report_source_scan_confidence_without_syntax_fact_requirements() -> anyhow::Result<()> {
+fn clones_report_every_engine_with_source_scan_completeness() -> anyhow::Result<()> {
     let fixture = write_clone_fixture("clone-confidence")?;
     let config = fixture.join("rqlens.toml").to_string_lossy().to_string();
     run(&["measure", "clones", "--config", &config])?;
-    let payload = read_json(fixture.join("target/analysis/clones.json"))?;
-    let rows = json_array(&payload)?;
-    assert!(!rows.is_empty());
-    let token_row = rows
-        .iter()
-        .find(|row| row["engine"] == "token")
-        .context("token clone rows should be emitted")?;
-    let token_confidence = &token_row["measurement_confidence"];
-    assert_eq!(token_confidence["complete"], true);
-    assert_eq!(token_confidence["partial"], false);
-    assert_eq!(token_confidence["confidence_scope"], "source_scan");
-    assert_eq!(
-        token_confidence["required_inputs"],
-        serde_json::json!(["rust_source_files"])
-    );
-    assert!(json_array(&token_confidence["missing_input"])?.is_empty());
-    let ast_row = rows
-        .iter()
-        .find(|row| row["engine"] == "ast")
-        .context("AST clone rows should be emitted")?;
-    assert_eq!(
-        ast_row["measurement_confidence"]["confidence_scope"],
-        "syntax_facts"
-    );
-    let module_rows = rows
-        .iter()
-        .filter(|row| row["engine"] == "module-responsibility")
-        .map(|row| {
-            Ok((
-                row,
-                row["instances"]
-                    .as_array()
-                    .context("module clone instances")?,
-            ))
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    let module_row = module_rows
-        .into_iter()
-        .find(|(_, instances)| {
-            ["alpha", "beta"].iter().all(|name| {
-                instances
-                    .iter()
-                    .any(|instance| instance["module_key"] == *name)
-            })
-        })
-        .map(|(row, _)| row)
-        .context("module responsibility duplication rows should be emitted")?;
-    assert_eq!(
-        module_row["risk_calibration"],
-        "clones_module_responsibility"
-    );
-    let test_row = rows
-        .iter()
-        .find(|row| row["engine"] == "test-ast")
-        .context("duplicated test body rows should be emitted")?;
-    assert_eq!(test_row["risk_calibration"], "clones_test_ast");
-    assert_eq!(
-        test_row["measurement_confidence"]["confidence_scope"],
-        "syntax_facts"
+    let analysis = fixture.join("target/analysis");
+    let artifact = query_one(
+        &analysis,
+        "SELECT complete FROM artifact WHERE tool = 'clones'",
+    )?;
+    assert_eq!(artifact["complete"], 1);
+    let engines = query(
+        &analysis,
+        "SELECT DISTINCT engine FROM clone_group ORDER BY engine",
+    )?;
+    for engine in ["ast", "module-responsibility", "test-ast", "token"] {
+        assert!(
+            engines.contains(&serde_json::json!({"engine": engine})),
+            "{engine}: {engines:?}"
+        );
+    }
+    let responsibility = query(
+        &analysis,
+        "SELECT g.hash, i.module_key FROM clone_group g JOIN clone_instance i ON i.hash = g.hash AND i.engine = g.engine WHERE g.engine = 'module-responsibility'",
+    )?;
+    for module in ["alpha", "beta"] {
+        assert!(
+            responsibility.iter().any(|row| row["module_key"] == module),
+            "{module}: {responsibility:?}"
+        );
+    }
+    let summary = query_one(&analysis, "SELECT * FROM clone_summary")?;
+    assert!(summary["duplication_percent"].as_f64().is_some());
+    assert!(
+        summary["source_nonblank_line_count"]
+            .as_u64()
+            .is_some_and(|lines| lines > 0)
     );
 
     Ok(())

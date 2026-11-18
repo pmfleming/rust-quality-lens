@@ -12,8 +12,6 @@ mod helpers;
 mod test_runner;
 mod type_identity;
 pub(crate) use type_identity::TypeImplIndex;
-#[cfg(test)]
-mod tests;
 
 #[cfg(test)]
 pub(crate) use graph::module_graph;

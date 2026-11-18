@@ -60,6 +60,7 @@ pub(crate) struct Review {
 pub(crate) fn review(
     config: &LensConfig,
     fingerprint: &Value,
+    evidence: &crate::store::Transaction<'_>,
     tests: &[Value],
     confidence: &mut MeasurementConfidence,
     findings: &mut Vec<Value>,
@@ -111,7 +112,7 @@ pub(crate) fn review(
                     tests,
                     findings,
                 );
-                review.contextual_evidence = contextual_evidence(config, fingerprint);
+                review.contextual_evidence = contextual_evidence(config, fingerprint, evidence);
                 review.sensitivity = sensitivity::review(config, &review.behaviors, confidence);
                 findings.extend(sensitivity::advice(
                     &settings.manifest,
@@ -154,7 +155,11 @@ pub(super) fn finding(manifest: &str, behavior: &Behavior, rule: &str, message: 
     })
 }
 
-fn contextual_evidence(config: &LensConfig, fingerprint: &Value) -> Vec<Value> {
+fn contextual_evidence(
+    config: &LensConfig,
+    fingerprint: &Value,
+    evidence: &crate::store::Transaction<'_>,
+) -> Vec<Value> {
     [
         (
             "clones.json",
@@ -171,6 +176,20 @@ fn contextual_evidence(config: &LensConfig, fingerprint: &Value) -> Vec<Value> {
     ]
     .into_iter()
     .map(|(file, limitation)| {
+        let stored = crate::tool::MeasureTool::schema_tools()
+            .into_iter()
+            .find(|tool| tool.output_file() == file && tool.stores_rows());
+        if let Some(tool) = stored {
+            use crate::contracts::InputStatus;
+            let digest = fingerprint["digest"].as_str().unwrap_or_default();
+            let status = match crate::evidence::state_in(evidence, &tool.name(), digest).status {
+                InputStatus::Available => "current",
+                InputStatus::Stale => "stale",
+                InputStatus::Missing => "unavailable",
+                _ => "partial",
+            };
+            return json!({"artifact": tool.name(), "status": status, "limitation": limitation});
+        }
         let status = match crate::contracts::read_current(
             &config.output_dir.join(file),
             file,

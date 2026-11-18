@@ -1,101 +1,103 @@
-use anyhow::Result;
-use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use super::json_f64;
-use crate::config::LensConfig;
 use crate::facts::{FileFacts, RunContext};
-use crate::measurement::{escape_labels, escape_weights, provenance, tool_score_metadata};
-use crate::util::round2;
+use crate::measurement::{Produced, Rows, escape_labels, escape_weights};
+use crate::schema::{EscapeCount, EscapeHatch, EscapeLocation, ScoreComponent};
+use crate::util::{normalize_slashes, round2};
 
-pub(super) fn produce(_config: &LensConfig, context: &RunContext) -> Result<Value> {
-    let facts = &context.source_facts;
-    let confidence = context.source_confidence();
-    let weights = escape_weights();
-    let labels = escape_labels();
-    let metadata = tool_score_metadata("escape_hatches");
-    let provenance = provenance();
-    let mut rows = facts
-        .iter()
-        .filter_map(|fact| escape_row(fact, &weights, &labels, &metadata, &provenance, &confidence))
-        .collect::<Vec<_>>();
-
-    rows.sort_by(|a, b| {
-        json_f64(b, "escape_hatch_score")
-            .total_cmp(&json_f64(a, "escape_hatch_score"))
-            .then_with(|| b["total_count"].as_u64().cmp(&a["total_count"].as_u64()))
-            .then_with(|| a["module_key"].as_str().cmp(&b["module_key"].as_str()))
-    });
-    Ok(Value::Array(rows))
+#[derive(Default)]
+struct EscapeRows {
+    files: Vec<EscapeHatch>,
+    counts: Vec<EscapeCount>,
+    locations: Vec<EscapeLocation>,
+    components: Vec<ScoreComponent>,
 }
 
-fn escape_row(
+pub(super) fn produce(context: &RunContext) -> Produced {
+    let weights = escape_weights();
+    let labels = escape_labels();
+    let mut rows = EscapeRows::default();
+    for fact in context.source_facts.iter() {
+        escape_rows(fact, &weights, &labels, &mut rows);
+    }
+    rows.files.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| b.total_count.cmp(&a.total_count))
+            .then_with(|| a.module_key.cmp(&b.module_key))
+    });
+    let mut output = Rows::default();
+    output
+        .add(rows.files)
+        .add(rows.counts)
+        .add(rows.locations)
+        .add(rows.components);
+    Produced::rows(output)
+}
+
+fn escape_rows(
     fact: &FileFacts,
     weights: &BTreeMap<&'static str, f64>,
     labels: &BTreeMap<&'static str, &'static str>,
-    metadata: &crate::measurement::ToolScoreMetadata,
-    provenance: &crate::measurement::Provenance,
-    confidence: &Value,
-) -> Option<Value> {
+    rows: &mut EscapeRows,
+) {
     let counts = normalized_escape_counts(fact, weights);
     let total_count: usize = counts.values().sum();
     if total_count == 0 {
-        return None;
+        return;
     }
-
+    let path = normalize_slashes(&fact.path);
     let scoring_counts = scoring_escape_counts(&counts);
     let grouped = grouped_counts(&counts);
-    let locations = escape_locations(fact, labels);
-    let allow_count = grouped.allow_count;
-    let score_components = scoring_counts
-        .iter()
-        .filter(|(_, count)| **count > 0)
-        .map(|(kind, count)| {
-            json!({
-                "signal": kind,
-                "raw": count,
-                "weight": weights[kind.as_str()],
-                "contribution": round2(*count as f64 * weights[kind.as_str()]),
-            })
-        })
-        .collect::<Vec<_>>();
-    Some(super::with_fact_identity(
-        fact,
-        json!({
-            "module_name": fact.module_key,
-            "module_key": fact.module_key,
-            "path": fact.path,
-            "escape_hatch_score": escape_score(&scoring_counts, weights),
-            "total_count": total_count,
-            "unsafe_count": grouped.unsafe_count,
-            "ffi_count": grouped.ffi_count,
-            "global_mutability_count": count(&counts, "static_mut"),
-            "raw_memory_count": grouped.raw_memory_count,
-            "deref_coercion_count": grouped.deref_count,
-            "glob_import_count": count(&counts, "glob_import"),
-            "container_ref_return_count": count(&counts, "container_ref_return"),
-            "layout_linkage_count": grouped.layout_linkage_count,
-            "clippy_suppression_count": count(&counts, "clippy_suppression"),
-            "lint_suppression_count": count(&counts, "lint_suppression"),
-            "allow_attribute_count": allow_count,
-            "clippy_allow_count": count(&counts, "clippy_suppression"),
-            "counts": counts,
-            "scoring_counts": scoring_counts,
-            "locations": locations,
-            "allow_locations": locations.iter().filter(|item| matches!(item["kind"].as_str(), Some("lint_suppression" | "clippy_suppression"))).collect::<Vec<_>>(),
-            "signals": escape_signals(&counts, labels, allow_count),
-            "score_components": score_components,
-            "measured_at": provenance.measured_at,
-            "command": provenance.command,
-            "host": provenance.host,
-            "measurement_confidence": confidence,
-            "source": "static_rust_escape_hatches",
-            "mock": false,
-            "risk_model_id": metadata.risk_model_id,
-            "risk_model_version": metadata.risk_model_version,
-            "risk_calibration": metadata.risk_calibration,
-        }),
-    ))
+    for (kind, count) in &counts {
+        rows.counts.push(EscapeCount {
+            path: path.clone(),
+            kind: kind.clone(),
+            count: *count,
+            scoring: scoring_counts.get(kind).is_some_and(|scored| *scored > 0),
+        });
+    }
+    for location in &fact.escapes.escape_locations {
+        if let Some(label) = labels.get(location.kind.as_str()) {
+            rows.locations.push(EscapeLocation {
+                path: path.clone(),
+                kind: location.kind.clone(),
+                label: (*label).into(),
+                line: location.line,
+            });
+        }
+    }
+    for (kind, count) in scoring_counts.iter().filter(|(_, count)| **count > 0) {
+        rows.components.push(ScoreComponent {
+            kind: "escape".into(),
+            path: path.clone(),
+            subject: path.clone(),
+            signal: kind.clone(),
+            raw: *count as f64,
+            contribution: round2(*count as f64 * weights[kind.as_str()]),
+        });
+    }
+    rows.files.push(EscapeHatch {
+        path,
+        module_key: fact.module_key.clone(),
+        module_id: fact.module_id.clone(),
+        package_name: fact.package_name.clone(),
+        target_name: fact.target_name.clone(),
+        score: escape_score(&scoring_counts, weights),
+        total_count,
+        unsafe_count: grouped.unsafe_count,
+        ffi_count: grouped.ffi_count,
+        global_mutability_count: count(&counts, "static_mut"),
+        raw_memory_count: grouped.raw_memory_count,
+        deref_coercion_count: grouped.deref_count,
+        glob_import_count: count(&counts, "glob_import"),
+        container_ref_return_count: count(&counts, "container_ref_return"),
+        layout_linkage_count: grouped.layout_linkage_count,
+        clippy_suppression_count: count(&counts, "clippy_suppression"),
+        lint_suppression_count: count(&counts, "lint_suppression"),
+        allow_attribute_count: grouped.allow_count,
+        signals: escape_signals(&counts, labels, grouped.allow_count).join(","),
+    });
 }
 
 fn normalized_escape_counts(
@@ -161,18 +163,6 @@ fn grouped_counts(counts: &BTreeMap<String, usize>) -> GroupedCounts {
         layout_linkage_count: count(counts, "repr_escape") + count(counts, "linkage_escape"),
         allow_count: count(counts, "lint_suppression") + count(counts, "clippy_suppression"),
     }
-}
-
-fn escape_locations(fact: &FileFacts, labels: &BTreeMap<&'static str, &'static str>) -> Vec<Value> {
-    fact.escapes
-        .escape_locations
-        .iter()
-        .filter_map(|loc| {
-            labels
-                .get(loc.kind.as_str())
-                .map(|label| json!({"kind": loc.kind, "label": label, "line": loc.line}))
-        })
-        .collect()
 }
 
 fn escape_signals(

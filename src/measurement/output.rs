@@ -77,6 +77,14 @@ impl Produced {
         })
     }
 
+    /// Typed rows whose completeness differs from the tool's default inputs.
+    pub(crate) fn rows_with_confidence(rows: Rows, confidence: Value) -> Self {
+        Self::Rows(Output {
+            confidence: Some(confidence),
+            rows,
+        })
+    }
+
     /// JSON view: the document itself, or rows keyed by table.
     pub(crate) fn json(&self) -> Value {
         match self {

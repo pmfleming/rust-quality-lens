@@ -5,7 +5,11 @@ use std::collections::BTreeSet;
 use crate::config::LensConfig;
 use crate::facts::{FileFacts, RunContext, TestFact};
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
+pub(super) fn produce(
+    config: &LensConfig,
+    context: &RunContext,
+    evidence: &crate::store::Transaction<'_>,
+) -> Result<Value> {
     let facts = selected_facts(context);
     let confidence = if context.correctness_paths.is_empty() {
         context.source_confidence()
@@ -31,6 +35,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
     let testing_policy = crate::testing_policy::review(
         config,
         &context.snapshot.fingerprint,
+        evidence,
         &tests,
         &mut confidence,
         &mut findings,
