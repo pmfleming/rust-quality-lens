@@ -28,6 +28,32 @@ impl Publication {
         }
     }
 
+    /// What `measure` publishes for a producer's output: typed rows with the
+    /// tool's final confidence, or a document view to project rows from.
+    pub(crate) fn from_produced(
+        tool: &crate::tool::MeasureTool,
+        config: &LensConfig,
+        context: &crate::facts::RunContext,
+        produced: super::Produced,
+    ) -> Result<Self> {
+        Ok(match produced {
+            super::Produced::Document(payload) => Self::new(
+                tool.name(),
+                tool.output_file(),
+                crate::contracts::artifact_document(tool, config, context, payload)?,
+            ),
+            super::Produced::Rows(output) => Self::rows(
+                tool.name(),
+                serde_json::to_value(crate::contracts::tool_confidence(
+                    tool,
+                    context,
+                    output.confidence,
+                )?)?,
+                output.rows,
+            ),
+        })
+    }
+
     /// Typed rows with the artifact's final confidence.
     pub(crate) fn rows(tool: String, confidence: Value, rows: Rows) -> Self {
         Self {

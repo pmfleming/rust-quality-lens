@@ -2,9 +2,8 @@ use anyhow::Result;
 use serde_json::Value;
 
 use crate::config::LensConfig;
-use crate::contracts::{artifact_document, tool_confidence};
 use crate::facts::RunContext;
-use crate::measurement::{Produced, Publication, publish_in};
+use crate::measurement::{Publication, publish_in};
 use crate::producers;
 use crate::store::{Store, Transaction};
 use crate::tool::MeasureTool;
@@ -58,34 +57,9 @@ pub(crate) fn measure_into(
     for tool in tools {
         let produced = producers::produce_measurement(tool, config, context, transaction)?;
         let view = produced.json();
-        for publication in publications(tool, config, context, produced)? {
-            publish_in(transaction, config, &context.snapshot, &publication)?;
-        }
+        let publication = Publication::from_produced(tool, config, context, produced)?;
+        publish_in(transaction, config, &context.snapshot, &publication)?;
         views.push((tool.clone(), view));
     }
     Ok(views)
-}
-
-pub(crate) fn publications(
-    tool: &MeasureTool,
-    config: &LensConfig,
-    context: &RunContext,
-    produced: Produced,
-) -> Result<Vec<Publication>> {
-    match produced {
-        Produced::Document(payload) => {
-            let mut publications = Vec::new();
-            let document = artifact_document(tool, config, context, payload)?;
-            publications.push(Publication::new(tool.name(), tool.output_file(), document));
-            Ok(publications)
-        }
-        Produced::Rows(output) => {
-            let confidence = tool_confidence(tool, context, output.confidence)?;
-            Ok(vec![Publication::rows(
-                tool.name(),
-                serde_json::to_value(confidence)?,
-                output.rows,
-            )])
-        }
-    }
 }

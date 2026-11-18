@@ -150,25 +150,22 @@ fn measure_tools(
     };
     for tool in REVIEW_TOOLS {
         let produced = produce_measurement(tool, config, context, transaction)?;
-        for publication in
-            crate::commands::project::measure::publications(tool, config, context, produced)?
-        {
-            let confidence = publication.confidence.clone().unwrap_or_default();
-            measured.complete &= confidence["complete"] != false;
-            let mut rows = publication.rows;
-            if let Some((file, document)) = &publication.document {
-                rows.extend(crate::findings::rows::projected_rows(
-                    config, file, document,
-                ));
-            }
-            comparison::collect_ids(&rows.json(), &mut measured.finding_ids);
-            rows.retain(&|row| row_matches_changed_file(&config.project_root, row, changed_keys));
-            measured.publications.push(Publication::rows(
-                format!("review:{}", tool.name()),
-                confidence,
-                rows,
+        let publication = Publication::from_produced(tool, config, context, produced)?;
+        let confidence = publication.confidence.clone().unwrap_or_default();
+        measured.complete &= confidence["complete"] != false;
+        let mut rows = publication.rows;
+        if let Some((file, document)) = &publication.document {
+            rows.extend(crate::findings::rows::projected_rows(
+                config, file, document,
             ));
         }
+        comparison::collect_ids(&rows.json(), &mut measured.finding_ids);
+        rows.retain(&|row| row_matches_changed_file(&config.project_root, row, changed_keys));
+        measured.publications.push(Publication::rows(
+            format!("review:{}", tool.name()),
+            confidence,
+            rows,
+        ));
     }
     Ok(measured)
 }
