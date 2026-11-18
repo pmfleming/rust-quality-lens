@@ -210,7 +210,6 @@ impl FactVisitor {
             source_nonblank_line_count,
             source_comment_line_count,
             source_lines: content.lines().map(str::to_string).collect(),
-            local_macros: rust_quality_lens_helpers::expansion::local_macro_names(content),
             ..Self::default()
         }
     }
@@ -761,6 +760,7 @@ impl<'ast> Visit<'ast> for FactVisitor {
     }
 
     fn visit_file(&mut self, file: &'ast syn::File) {
+        self.local_macros = rust_quality_lens_helpers::expansion::local_macro_names(file);
         let docs = Inventory::collect(file);
         self.documentation_public_api_count = docs.public_api_count;
         self.documentation_documented_public_api_count = docs.documented_public_api_count;
@@ -2084,7 +2084,7 @@ mod tests {
     #[test]
     fn ordinary_derives_and_formatting_keep_the_type_inventory_complete() {
         let ordinary = facts(
-            "#[derive(Debug, Clone, serde::Serialize)]\n#[serde(rename_all = \"snake_case\")]\npub struct A { x: u8 }\nfn f() -> String { format!(\"{}\", vec![1].len()) }\n#[cfg(test)]\nmod tests { #[test] fn t() { assert_eq!(1, 1); } }\n",
+            "#[derive(Debug, Clone, serde::Serialize)]\n#[serde(rename_all = \"snake_case\")]\npub struct A { x: u8 }\nfn f() -> String { format!(\"{}\", vec![1].len()) }\n#[cfg(test)]\nmod tests { #[test] fn t() { assert_eq!(1, 1); } }\n// Text is not a definition:\nconst NOTE: &str = \"macro_rules! format { () => {} }\";\n",
         );
         assert!(
             ordinary.type_identity_limitations.is_empty(),

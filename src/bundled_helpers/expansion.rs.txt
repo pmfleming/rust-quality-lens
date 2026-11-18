@@ -146,20 +146,25 @@ pub fn test_cfg(attr: &syn::Attribute) -> bool {
             .is_ok_and(|ident| ident == "test")
 }
 
-/// Names this source defines with `macro_rules!`, which shadow trusted names.
+/// Names this file defines with `macro_rules!` items, which shadow trusted
+/// names. Taken from syntax, so macro text inside strings does not count.
 #[must_use]
-pub fn local_macro_names(source: &str) -> std::collections::HashSet<String> {
-    source
-        .split("macro_rules!")
-        .skip(1)
-        .filter_map(|rest| {
-            let name = rest
-                .trim_start()
-                .split(|character: char| !character.is_alphanumeric() && character != '_')
-                .next()?;
-            (!name.is_empty()).then(|| name.to_string())
-        })
-        .collect()
+pub fn local_macro_names(file: &syn::File) -> std::collections::HashSet<String> {
+    use syn::visit::Visit;
+    #[derive(Default)]
+    struct Definitions(std::collections::HashSet<String>);
+    impl<'ast> Visit<'ast> for Definitions {
+        fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+            if item.mac.path.is_ident("macro_rules")
+                && let Some(name) = &item.ident
+            {
+                self.0.insert(name.to_string());
+            }
+        }
+    }
+    let mut definitions = Definitions::default();
+    definitions.visit_file(file);
+    definitions.0
 }
 
 /// A trusted macro (see [`generates_no_items`]) not shadowed locally.
