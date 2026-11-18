@@ -326,7 +326,11 @@ impl Inventory {
 use syn::spanned::Spanned;
 impl<'ast> Visit<'ast> for Inventory {
     fn visit_attribute(&mut self, attr: &'ast Attribute) {
-        if !inert_attribute(attr) {
+        let helper = attr
+            .path()
+            .get_ident()
+            .is_some_and(|name| crate::expansion::inert_helper(&name.to_string()));
+        if !inert_attribute(attr) && !helper && !crate::expansion::known_derive(attr) {
             self.limit(format!(
                 "line {}: attribute/derive expansion may generate documentation or public items",
                 attr.span().start().line
@@ -419,7 +423,14 @@ impl<'ast> Visit<'ast> for Inventory {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        if !mac.path.is_ident("macro_rules") {
+        let path = mac
+            .path
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect::<Vec<_>>()
+            .join("::");
+        if !mac.path.is_ident("macro_rules") && !crate::expansion::generates_no_items(&path) {
             self.limit(format!(
                 "line {}: unexpanded macro may generate documentation or public items",
                 mac.path.span().start().line
@@ -428,9 +439,11 @@ impl<'ast> Visit<'ast> for Inventory {
         // Bodies of expression macros are opaque too, but are not API declarations.
     }
 
-    fn visit_expr_macro(&mut self, mac: &'ast syn::ExprMacro) {
-        self.visit_macro(&mac.mac);
-    }
+    // Expression and statement macros expand inside a block: whatever they
+    // generate is block-scoped, never documentation or public API.
+    fn visit_expr_macro(&mut self, _: &'ast syn::ExprMacro) {}
+
+    fn visit_stmt_macro(&mut self, _: &'ast syn::StmtMacro) {}
 }
 
 /// Whether conditional/nonliteral docs or attribute expansion can change scope.

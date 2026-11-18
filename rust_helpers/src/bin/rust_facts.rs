@@ -138,6 +138,9 @@ struct FactVisitor {
     module_files: Vec<ModuleFileFact>,
     unsupported_patterns: Vec<String>,
     type_identity_limitations: Vec<String>,
+    /// Local `macro_rules!` names, which shadow trusted macro names.
+    #[serde(skip)]
+    local_macros: HashSet<String>,
     #[serde(flatten)]
     lexical: rust_quality_lens_helpers::lexical::Scopes,
     macro_invocations: Vec<MacroInvocation>,
@@ -207,6 +210,7 @@ impl FactVisitor {
             source_nonblank_line_count,
             source_comment_line_count,
             source_lines: content.lines().map(str::to_string).collect(),
+            local_macros: rust_quality_lens_helpers::expansion::local_macro_names(content),
             ..Self::default()
         }
     }
@@ -300,11 +304,21 @@ impl FactVisitor {
         }
     }
 
-    fn has_safety_rationale(&self, span: Span) -> bool {
+    fn has_safety_rationale(&mut self, span: Span) -> bool {
         // Unavailable comment extraction is partial evidence, not a proven defect.
-        self.rationales
-            .as_ref()
-            .is_none_or(|comments| comments.has_rationale(span))
+        // It only matters where an unsafe operation needs a rationale.
+        let Some(comments) = &self.rationales else {
+            const REASON: &str = "Rust comment tokenizer unavailable or syntax unsupported; safety rationale association is unknown";
+            if !self
+                .safety_comment_limitations
+                .iter()
+                .any(|known| known == REASON)
+            {
+                self.safety_comment_limitations.push(REASON.into());
+            }
+            return true;
+        };
+        comments.has_rationale(span)
     }
 
     fn add_dependency_at(&mut self, path: String, span: Span) {
@@ -340,7 +354,9 @@ impl FactVisitor {
     }
 
     fn note_type_macro(&mut self, path: &str, span: Span) {
-        if path != "macro_rules" {
+        if path != "macro_rules"
+            && !rust_quality_lens_helpers::expansion::trusted_macro(path, &self.local_macros)
+        {
             self.type_identity_limitations.push(format!(
                 "{}:{}: unexpanded macro {path}! may generate types or non-local implementations",
                 self.path,
@@ -350,7 +366,14 @@ impl FactVisitor {
     }
 
     fn note_type_attribute(&mut self, attr: &Attribute) {
+        use rust_quality_lens_helpers::expansion;
         let path = path_to_string(attr.path());
+        if expansion::known_derive(attr)
+            || expansion::test_cfg(attr)
+            || expansion::inert_helper(&path)
+        {
+            return;
+        }
         let reason = match path.as_str() {
             "cfg" | "cfg_attr" => Some("conditional type/impl scope requires cfg evaluation"),
             // Inert built-in attributes do not expand the item inventory. Do not
@@ -375,6 +398,7 @@ impl FactVisitor {
             | "path"
             | "macro_use"
             | "macro_export"
+            | "recursion_limit"
             | "automatically_derived" => None,
             _ => Some("attribute/derive expansion is not included in the type inventory"),
         };
@@ -751,9 +775,6 @@ impl<'ast> Visit<'ast> for FactVisitor {
         self.documentation_hidden = docs.documentation_hidden;
         self.crate_documentation_unknown = docs.crate_documentation_unknown;
         self.documentation_limitations = docs.documentation_limitations;
-        if self.rationales.is_none() {
-            self.safety_comment_limitations.push("Rust comment tokenizer unavailable or syntax unsupported; safety rationale association is unknown".into());
-        }
         self.halstead = Some(halstead::measure(file));
         self.lexical.enter(
             "module",
@@ -2058,6 +2079,25 @@ mod tests {
         let mut visitor = FactVisitor::new("src/lib.rs", source);
         visitor.visit_file(&file);
         visitor.into_facts()
+    }
+
+    #[test]
+    fn ordinary_derives_and_formatting_keep_the_type_inventory_complete() {
+        let ordinary = facts(
+            "#[derive(Debug, Clone, serde::Serialize)]\n#[serde(rename_all = \"snake_case\")]\npub struct A { x: u8 }\nfn f() -> String { format!(\"{}\", vec![1].len()) }\n#[cfg(test)]\nmod tests { #[test] fn t() { assert_eq!(1, 1); } }\n",
+        );
+        assert!(
+            ordinary.type_identity_limitations.is_empty(),
+            "{:?}",
+            ordinary.type_identity_limitations
+        );
+        let opaque = facts(
+            "#[derive(Builder)] struct B;\nmake!();\nmacro_rules! format { () => {} }\nfn g() { format!(); }\n",
+        );
+        let limits = opaque.type_identity_limitations.join("\n");
+        for expected in ["#[derive]", "make!", "format!"] {
+            assert!(limits.contains(expected), "{expected}: {limits}");
+        }
     }
 
     #[test]

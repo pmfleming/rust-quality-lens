@@ -2,6 +2,8 @@
 
 /// Authored documentation inventory with explicit hidden/generated-scope limits.
 pub mod documentation;
+/// Which unexpanded macros and attributes can change a syntax inventory.
+pub mod expansion;
 /// Syntax-token Halstead counts; not a prediction of implementation time.
 pub mod halstead;
 /// Snapshot-local type bindings; not compiler or external API reachability.

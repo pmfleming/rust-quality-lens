@@ -63,6 +63,10 @@ pub(crate) fn bundled_helper_manifest() -> Result<PathBuf> {
             include_str!("bundled_helpers/documentation.rs.txt"),
         ),
         (
+            "src/expansion.rs",
+            include_str!("bundled_helpers/expansion.rs.txt"),
+        ),
+        (
             "src/safety_comments.rs",
             include_str!("bundled_helpers/safety_comments.rs.txt"),
         ),
