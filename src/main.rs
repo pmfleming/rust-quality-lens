@@ -33,7 +33,9 @@ mod profiles;
 mod review;
 mod risk_model;
 mod sarif;
+mod schema;
 mod semantic;
+mod store;
 mod telemetry;
 #[cfg(test)]
 mod test_support;

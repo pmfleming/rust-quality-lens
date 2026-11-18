@@ -1,38 +1,54 @@
 use anyhow::Result;
-use std::fs;
 
 use crate::config::LensConfig;
 use crate::contracts::artifact_document;
 use crate::facts::RunContext;
-use crate::measurement::ArtifactBatch;
+use crate::measurement::{Publication, publish};
 use crate::producers;
 use crate::tool::MeasureTool;
 
 pub(super) fn run(tool: MeasureTool, config: LensConfig) -> Result<()> {
-    fs::create_dir_all(&config.output_dir)?;
-    let _output_lock = crate::util::lock_file(&config.output_dir.join("rqlens"))?;
     let tools = if matches!(tool, MeasureTool::All) {
         MeasureTool::all_tools()
     } else {
         vec![tool]
     };
     let context = RunContext::new(&config, &tools)?;
-    let mut batch = ArtifactBatch::new(&config)?;
+    let mut publications = Vec::new();
     for tool in &tools {
-        let payload = producers::produce_measurement(tool, &batch.config, &context)?;
+        let payload = producers::produce_measurement(tool, &config, &context)?;
         if matches!(tool, MeasureTool::Correctness | MeasureTool::CorrectnessRun) {
-            batch.write("test_catalog.json", &payload["tests"])?;
+            publications.push(Publication::new(
+                "test-catalog".into(),
+                "test_catalog.json",
+                payload["tests"].clone(),
+            ));
         }
         let document = artifact_document(tool, &config, &context, payload)?;
-        batch.write(tool.output_file(), &document)?;
+        publications.push(Publication::new(tool.name(), tool.output_file(), document));
     }
-    batch.publish(&context.snapshot, &config)?;
+    publish(&config, &context.snapshot, &publications)?;
+    let store = crate::store::Store::open(&config.output_dir)?;
     for tool in tools {
+        let gaps = store
+            .rows::<crate::schema::ArtifactGap>(&tool.name())?
+            .into_iter()
+            .filter(|gap| gap.kind != "required")
+            .count();
+        let complete = store
+            .rows::<crate::schema::Artifact>(&tool.name())?
+            .first()
+            .is_some_and(|artifact| artifact.complete);
         println!(
-            "Wrote {} visibility data to {}",
+            "{}: {}",
             tool.name(),
-            config.output_dir.join(tool.output_file()).display()
+            if complete {
+                "complete".to_string()
+            } else {
+                format!("partial ({gaps} gaps)")
+            }
         );
     }
+    println!("Evidence written to {}", store.path().display());
     Ok(())
 }

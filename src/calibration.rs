@@ -191,19 +191,18 @@ fn calibration_payloads(
     config: &LensConfig,
     context: &RunContext,
 ) -> Result<BTreeMap<String, Value>> {
-    fs::create_dir_all(&config.output_dir)?;
-    let _lock = crate::util::lock_file(&config.output_dir.join("rqlens"))?;
-    let mut batch = crate::measurement::ArtifactBatch::new(config)?;
     let mut payloads = BTreeMap::new();
+    let mut publications = Vec::new();
     for tool in &CALIBRATION_TOOLS {
-        let payload = producers::produce_measurement(tool, &batch.config, context)?;
-        batch.write(
+        let payload = producers::produce_measurement(tool, config, context)?;
+        publications.push(crate::measurement::Publication::new(
+            tool.name(),
             tool.output_file(),
-            &artifact_document(tool, config, context, payload.clone())?,
-        )?;
+            artifact_document(tool, config, context, payload.clone())?,
+        ));
         payloads.insert(tool.name(), payload);
     }
-    batch.publish(&context.snapshot, config)?;
+    crate::measurement::publish(config, &context.snapshot, &publications)?;
     Ok(payloads)
 }
 

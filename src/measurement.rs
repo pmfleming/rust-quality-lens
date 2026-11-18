@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-mod batch;
-pub(crate) use batch::ArtifactBatch;
+mod publish;
+pub(crate) use publish::{Publication, publish};
 mod confidence;
 mod paths;
 mod provenance;
