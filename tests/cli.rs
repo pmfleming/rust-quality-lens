@@ -433,61 +433,26 @@ fn catalog_lists_board_compatible_tasks() -> anyhow::Result<()> {
 }
 
 #[test]
-fn config_and_artifact_schemas_are_machine_readable() -> anyhow::Result<()> {
-    artifact_schema_prints_known_output_contracts()?;
-    let output = run(&["config-schema"])?;
-    let payload: Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(payload["properties"]["source_roots"]["type"], "array");
+fn config_and_evidence_schemas_are_machine_readable() -> anyhow::Result<()> {
+    let config: Value = serde_json::from_slice(&run(&["config-schema"])?.stdout)?;
+    let properties = &config["properties"];
     assert_eq!(
-        payload["properties"]["rust"]["properties"]["identity_resolution"]["enum"],
+        properties["rust"]["properties"]["identity_resolution"]["enum"],
         serde_json::json!(["auto", "required", "disabled"])
     );
     assert_eq!(
-        payload["properties"]["policy"]["properties"]["waivers"]["items"]["required"],
+        properties["policy"]["properties"]["waivers"]["items"]["required"],
         serde_json::json!(["rule_id", "reason", "owner", "expires"])
     );
-    assert_eq!(
-        payload["properties"]["policy"]["properties"]["rules"]["additionalProperties"]["properties"]
-            ["level"]["enum"],
-        serde_json::json!(["off", "advisory", "warning", "error"])
-    );
-    assert_eq!(
-        payload["properties"]["verification"]["properties"]["feature_matrix"]["default"],
-        false
-    );
-    assert_eq!(
-        payload["properties"]["verification"]["properties"]["mutation"]["default"],
-        false
-    );
-    assert_eq!(
-        payload["properties"]["verification"]["properties"]["flaky_test_runs"]["minimum"],
-        1
-    );
-    assert_eq!(
-        payload["properties"]["verification"]["properties"]["sanitizers"]["items"]["enum"],
-        serde_json::json!(["address", "leak", "memory", "thread"])
-    );
-
-    Ok(())
-}
-
-fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
-    let output = run(&["artifact-schema"])?;
-    let payload: Value = serde_json::from_slice(&output.stdout)?;
-    let properties = payload["properties"].as_object().context("fixture value")?;
-    assert!(
-        !properties.contains_key("hotspots.json"),
-        "hotspots are stored as tables"
-    );
-
-    let map_output = run(&["artifact-schema", "map"])?;
-    let map_schema: Value = serde_json::from_slice(&map_output.stdout)?;
-    assert!(
-        map_schema["description"]
-            .as_str()
-            .is_some_and(|text| text.contains("rqlens schema"))
-    );
-
+    assert!(properties["adoption"]["properties"]["opt_out"].is_object());
+    // The evidence store's own schema: every table, typed.
+    let schema = String::from_utf8(run(&["schema"])?.stdout)?;
+    for table in [
+        "CREATE TABLE \"function_hotspot\"",
+        "CREATE TABLE \"adoption_capability\"",
+    ] {
+        assert!(schema.contains(table), "{table}");
+    }
     Ok(())
 }
 

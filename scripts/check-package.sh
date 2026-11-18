@@ -36,6 +36,7 @@ identity_resolution = "disabled"
 TOML
 
 "$scratch/target/debug/rqlens" measure reliability --config "$fixture/rqlens.toml"
-test -f "$fixture/target/analysis/reliability_findings.json"
-grep -q '"tool": "reliability"' "$fixture/target/analysis/reliability_findings.json"
+test -f "$fixture/target/analysis/lens.db"
+"$scratch/target/debug/rqlens" query --config "$fixture/rqlens.toml" \
+  "SELECT complete FROM artifact WHERE tool = 'reliability'" | grep -q '"complete": 1'
 echo "Packaged rqlens analyzed an external fixture successfully."

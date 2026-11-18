@@ -23,8 +23,6 @@ pub(crate) enum Commands {
     LintProfiles(LintProfileArgs),
     /// Read-only source-linked human review schema/rubric/fingerprint/draft/inspection.
     DesignReview(DesignReviewArgs),
-    #[command(name = "artifact-schema")]
-    ArtifactSchema(ArtifactSchemaArgs),
     /// Run a read-only SQL query against the evidence database; prints JSON rows.
     Query(QueryArgs),
     /// Print the evidence database schema (every table and column).
@@ -115,12 +113,6 @@ pub(crate) struct InitArgs {
     /// Also write a GitHub Actions workflow: enforce on changes, the slow tier weekly.
     #[arg(long)]
     pub(crate) ci: bool,
-}
-
-#[derive(Args)]
-pub(crate) struct ArtifactSchemaArgs {
-    #[arg(default_value = "all")]
-    pub(crate) tool: MeasureTool,
 }
 
 #[derive(Args)]

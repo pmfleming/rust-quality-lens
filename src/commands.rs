@@ -21,7 +21,6 @@ pub(crate) fn run(command: Commands) -> Result<()> {
         | Commands::ConfigSchema
         | Commands::LintProfiles(_)
         | Commands::DesignReview(_)
-        | Commands::ArtifactSchema(_)
         | Commands::Query(_)
         | Commands::Schema => inspect::run(command),
         _ => project::run(command),

@@ -1,9 +1,7 @@
 //! Typed boundaries for evidence consumed by policy. JSON remains the public
 //! wire format; missing fields and invalid states must not become empty evidence.
-use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ConfidenceState {
@@ -73,83 +71,6 @@ impl MeasurementConfidence {
 
     pub(crate) fn insert(&mut self, key: &str, value: Value) {
         self.details.insert(key.to_string(), value);
-    }
-}
-
-#[derive(Deserialize)]
-pub(crate) struct ArtifactHeader {
-    pub(crate) schema_version: u64,
-    pub(crate) tool: String,
-    pub(crate) risk_model_version: Option<u64>,
-    pub(crate) measurement_confidence: MeasurementConfidence,
-    pub(crate) input_fingerprint: FingerprintHeader,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct FingerprintHeader {
-    pub(crate) digest: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct BenchmarkRecord {
-    pub(crate) id: String,
-    pub(crate) estimate_nanoseconds: f64,
-    #[serde(flatten)]
-    pub(crate) details: Map<String, Value>,
-}
-
-pub(crate) fn benchmark_records(value: &Value) -> Result<Vec<BenchmarkRecord>> {
-    let records: Vec<BenchmarkRecord> =
-        serde_json::from_value(value.clone()).context("invalid benchmark records")?;
-    benchmark_index(&records)?;
-    Ok(records)
-}
-
-pub(crate) fn benchmark_index(records: &[BenchmarkRecord]) -> Result<BTreeMap<String, f64>> {
-    let mut index = BTreeMap::new();
-    for record in records {
-        ensure!(
-            !record.id.trim().is_empty(),
-            "benchmark requires a nonempty ID"
-        );
-        ensure!(
-            record.estimate_nanoseconds.is_finite() && record.estimate_nanoseconds > 0.0,
-            "benchmark estimate must be a positive finite number"
-        );
-        ensure!(
-            index
-                .insert(record.id.clone(), record.estimate_nanoseconds)
-                .is_none(),
-            "duplicate benchmark ID {}",
-            record.id
-        );
-    }
-    Ok(index)
-}
-
-#[derive(Deserialize)]
-pub(crate) struct CoveragePayload {
-    summary: CoverageSummary,
-}
-
-#[derive(Deserialize)]
-struct CoverageSummary {
-    lines: CoverageMetric,
-}
-
-#[derive(Deserialize)]
-struct CoverageMetric {
-    percent: f64,
-}
-
-impl CoveragePayload {
-    pub(crate) fn line_percent(&self) -> Result<f64> {
-        let percent = self.summary.lines.percent;
-        ensure!(
-            percent.is_finite() && (0.0..=100.0).contains(&percent),
-            "invalid line coverage percentage"
-        );
-        Ok(percent)
     }
 }
 

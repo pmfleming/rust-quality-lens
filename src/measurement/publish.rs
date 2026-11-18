@@ -7,19 +7,18 @@ use super::{InputSnapshot, Rows};
 use crate::config::LensConfig;
 use crate::schema::Header;
 use crate::store::Transaction;
-use crate::util::write_json;
 
 /// One tool's finished evidence awaiting publication.
 pub(crate) struct Publication {
     pub(crate) tool: String,
     pub(crate) confidence: Option<Value>,
     pub(crate) rows: Rows,
-    /// Legacy JSON artifact still written for producers not yet on tables.
+    /// A document producer's in-memory output, projected to rows on publish.
     pub(crate) document: Option<(String, Value)>,
 }
 
 impl Publication {
-    /// A legacy JSON document; its findings and checks are also stored as rows.
+    /// A document producer's output, stored as the rows projected from it.
     pub(crate) fn new(tool: String, file: &str, document: Value) -> Self {
         Self {
             tool,
@@ -60,9 +59,6 @@ pub(crate) fn publish_in(
             "artifact must be a JSON basename"
         );
         crate::findings::rows::projected_rows(config, file, document).insert(transaction, tool)?;
-        if !crate::findings::rows::PROJECTED_FILES.contains(&file.as_str()) {
-            write_json(&config.output_dir.join(file), document)?;
-        }
     }
     Ok(())
 }

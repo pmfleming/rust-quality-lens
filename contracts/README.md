@@ -1,17 +1,22 @@
-# Cross-lens capability evidence v1
+# Contracts
 
-`capability-cases.json` is the same conformance corpus in all three lens repositories. Native implementations must accept and reject the same cases.
+Versioned registries and boundary notes that the lens reads or that its
+behavior is held to. Evidence itself is stored as typed tables in
+`target/analysis/lens.db`; `rqlens schema` prints them.
 
-Fields: `schema_version: 1`, nonempty `capability` and `scope`, `status`, nonnegative safe-integer `evaluated`/`skipped` counts, and nonempty-string `reasons`.
+- `blocking-rules.json`: the blocking-rule inventory, exposed by `catalog`
+  and used to map configured policy rules to the evidence that evaluates
+  them. `blocking-rule-coverage.md` documents its incompleteness boundary.
+- `lint-profiles.json`: the versioned opt-in Clippy profiles
+  (`rqlens lint-profiles`).
+- `design-review-topics.json`: the human design-review rubric.
+- `reporting-cases.json`: shared report cases for SARIF disposition and waivers.
+- `practice-projection.md`, `source-projection.md`: how practice and
+  source/imported findings are projected into reports with explicit scope.
+- `semantic-abstention.md`, `determinism.md`, `operational-scope.md`,
+  `calibration-design.md`: boundaries of semantic identity, determinism,
+  operational evidence and calibration.
 
-- `completed`: no skipped targets or incomplete reasons. It does not mean defect-free.
-- `partial`: useful observations with explicit limitations.
-- `unavailable`, `disabled`, `not_applicable`, `failed_execution`: no evaluated targets and an explicit reason.
-
-Quality verdict, severity and policy disposition remain distinct from capability status. A crashing runner cannot become a successful empty finding set. Tool identity belongs in run provenance, not the capability name.
-
-The capability contract is additive to existing artifact envelopes. Existing native contracts still carry run identities, findings and measurements; they are not asserted to be wire-compatible across languages. Consumers must check native schema/version and input freshness before interpreting findings.
-
-Rust's initial blocking-rule inventory and configured-policy incompleteness boundary are documented in `blocking-rule-coverage.md`; `blocking-rules.json` is exposed by `catalog`. E2/E3 remain open pending exhaustive per-rule and consumer cases. `practice-projection.md` repairs the practice-specific reporter counterexample while preserving explicit unknown scope; `source-projection.md` extends agreement and evidence retention to source/imported findings, with explicit selection and strict import admission. Product-wide E4/E6 remain open.
-
-Current granularity: TS/Rust expose project-input capabilities; QML additionally exposes per-rule evaluation. Fine-grained applicability for every TS/Rust rule family is still an explicit follow-up, not implied by a project-input result.
+Capability status (complete, partial, unavailable) stays distinct from
+quality verdicts and policy disposition: a crashing runner never becomes a
+successful empty finding set.

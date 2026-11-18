@@ -10,7 +10,6 @@ mod architecture;
 mod artifacts;
 mod balance_risk;
 mod calibration;
-mod capability_evidence;
 mod catalog;
 mod cli;
 mod clock;
@@ -24,8 +23,6 @@ mod external;
 mod facts;
 mod findings;
 mod fingerprint;
-#[cfg(test)]
-mod labeled_evaluation;
 mod lint_profiles;
 mod measurement;
 mod outcomes;
@@ -47,7 +44,6 @@ mod tool;
 mod toolchain;
 mod util;
 mod validation;
-mod wire_evidence;
 
 use cli::Cli;
 

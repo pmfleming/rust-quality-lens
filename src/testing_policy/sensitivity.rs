@@ -152,37 +152,6 @@ pub(super) fn advice(path: &str, behaviors: &[BehaviorReview], evidence: &Value)
     .collect()
 }
 
-pub(super) fn validate_output(evidence: &Value, behaviors: &[BehaviorReview]) -> Result<()> {
-    if evidence.is_null() {
-        return Ok(());
-    } // Older optional extension.
-    let records = evidence["records"]
-        .as_array()
-        .context("missing sensitivity records")?;
-    match evidence["status"].as_str() {
-        Some("not_configured" | "unavailable") => ensure!(
-            records.is_empty(),
-            "unavailable sensitivity contains observations"
-        ),
-        Some("current_import") => {
-            ensure!(
-                evidence["authority"] == "imported_observations_not_independently_verified",
-                "invalid sensitivity authority"
-            );
-            for row in records {
-                let record: Experiment = serde_json::from_value(row["observation"].clone())?;
-                validate_experiment(&record, behaviors)?;
-                ensure!(
-                    row["status"] == classification(&record),
-                    "sensitivity status disagrees with experiment"
-                );
-            }
-        }
-        _ => anyhow::bail!("invalid sensitivity status"),
-    }
-    Ok(())
-}
-
 fn classification(record: &Experiment) -> &'static str {
     if record.injected.status == RunStatus::NotRun {
         return "not_run";

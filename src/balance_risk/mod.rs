@@ -91,47 +91,6 @@ pub(crate) fn config_schema() -> Value {
     }}}})
 }
 
-pub(crate) fn validate_report(payload: &Value) -> Result<()> {
-    ensure!(
-        payload["model_version"] == 1,
-        "unsupported balance risk model"
-    );
-    ensure!(
-        matches!(
-            payload["status"].as_str(),
-            Some("disabled" | "evaluated" | "partial")
-        ),
-        "invalid balance risk status"
-    );
-    ensure!(
-        payload["pairs"].is_array()
-            && payload["findings"].is_array()
-            && payload["limitations"].is_array()
-            && payload["summary"].is_object(),
-        "invalid balance risk payload"
-    );
-    for finding in payload["findings"].as_array().into_iter().flatten() {
-        ensure!(
-            matches!(
-                finding["rule_id"].as_str(),
-                Some(
-                    "rust.balance.potential-imbalance"
-                        | "rust.balance.manual-sites-increase"
-                        | "rust.balance.unknown"
-                )
-            ),
-            "unknown balance signal"
-        );
-        ensure!(
-            finding["pair_id"].is_string()
-                && finding["path"].is_string()
-                && finding["line"].as_u64().is_some_and(|line| line > 0),
-            "balance signal lacks location/selection"
-        );
-    }
-    Ok(())
-}
-
 pub(crate) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
     let mut pairs = Vec::new();
     let mut findings = Vec::new();

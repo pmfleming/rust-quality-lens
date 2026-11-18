@@ -6,16 +6,14 @@ mod requirements;
 pub(crate) mod rows;
 mod schema;
 mod sensitivity;
-mod validation;
 
 pub(crate) use requirements::{
     RULE as REQUIRED_OWNER_RULE, unavailability as required_owner_unavailability,
 };
-pub(crate) use validation::validate_report;
 
 use anyhow::{Context, Result};
 pub(crate) use model::Config;
-pub(crate) use schema::{config_schema, report_schema};
+pub(crate) use schema::config_schema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;

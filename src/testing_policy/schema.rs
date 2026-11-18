@@ -13,37 +13,6 @@ pub(crate) fn config_schema() -> Value {
     })
 }
 
-pub(crate) fn report_schema() -> Value {
-    json!({
-        "type": "object", "additionalProperties": false,
-        "required": ["version", "status", "manifest", "execution_evidence", "behaviors", "limitations"],
-        "properties": {
-            "version": {"const": 1},
-            "status": {"enum": ["not_configured", "unavailable", "reviewed"]},
-            "manifest": {"type": ["string", "null"]},
-            "execution_evidence": {"type": "string"},
-            "execution_context": {"type": ["object", "null"]},
-            "limitations": strings(),
-            "candidates": {"type": "array", "items": {"type": "object", "required": ["candidate_id", "candidate_status", "declared"], "properties": {"declared": disposition_schema()}}},
-            "contextual_evidence": {"type": "array", "items": {"type": "object"}},
-            "sensitivity": {"type": ["object", "null"], "properties": {"status": {"enum": ["not_configured", "unavailable", "current_import"]}, "records": {"type": "array", "items": {"type": "object"}}}},
-            "behaviors": {"type": "array", "items": {
-                "type": "object", "additionalProperties": false,
-                "required": ["declared", "observed", "status"],
-                "properties": {
-                    "declared": behavior_schema(),
-                    "status": {"enum": ["unresolved", "observed_failure", "observed_pass", "unknown"]},
-                    "observed": {"type": "array", "items": {
-                        "type": "object", "additionalProperties": false,
-                        "required": ["test", "resolution", "execution"],
-                        "properties": {"test": selector_schema(), "resolution": {"enum": ["unresolved", "resolved", "ambiguous"]}, "execution": {"type": "string"}}
-                    }}
-                }
-            }}
-        }
-    })
-}
-
 fn fault_schema() -> Value {
     let run = json!({"type": "object", "additionalProperties": false, "required": ["command", "status", "output"],
         "properties": {"command": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},

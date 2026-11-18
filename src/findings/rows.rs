@@ -173,15 +173,6 @@ impl PracticeCheck {
 }
 
 /// Legacy documents projected entirely into rows; no JSON file is written.
-pub(crate) const PROJECTED_FILES: [&str; 6] = [
-    "semantic_api.json",
-    "source_expansion.json",
-    "api_health.json",
-    "rust_practices.json",
-    "test_quality.json",
-    "balance_risk.json",
-];
-
 /// Typed rows for a document produced by a not-yet-typed producer: its
 /// findings, and for practices and API health the full evidence.
 pub(crate) fn projected_rows(config: &LensConfig, file: &str, document: &Value) -> Rows {

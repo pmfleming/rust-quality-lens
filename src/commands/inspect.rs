@@ -4,7 +4,6 @@ use super::{print_json, write_report};
 use crate::catalog::print_catalog;
 use crate::cli::Commands;
 use crate::config::{LensConfig, config_schema, write_default_config};
-use crate::contracts::artifact_schemas;
 
 pub(super) fn run(command: Commands) -> Result<()> {
     match command {
@@ -20,7 +19,6 @@ pub(super) fn run(command: Commands) -> Result<()> {
         Commands::DesignReview(args) => {
             print_json(&crate::design_review::inspect(args.action, args.config)?)
         }
-        Commands::ArtifactSchema(args) => print_json(&artifact_schemas(&args.tool)),
         Commands::Query(args) => {
             let directory = match args.output_dir {
                 Some(directory) => directory,

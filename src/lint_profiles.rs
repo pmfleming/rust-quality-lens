@@ -283,15 +283,6 @@ pub(crate) fn validate_selection(id: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn evidence_schema() -> Value {
-    json!({"type": "object", "required": ["identity", "profile", "selected_lints", "backend", "execution_attempted", "planned_command", "scope", "local_overrides", "execution_context"],
-        "properties": {"identity": {"type": "object", "required": ["id", "version", "registry_id", "registry_version", "registry_digest"]},
-            "execution_attempted": {"type": "boolean"}, "planned_command": {"type": "array", "items": {"type": "string"}},
-            "selected_lints": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["name", "registry_entry", "default_level_observed", "requested_level", "local_override_possible"],
-                "properties": {"requested_level": {"const": "warn"}, "default_level_observed": {"type": ["string", "null"]}, "local_override_possible": {"type": "boolean"}}}},
-            "scope": {"type": "object"}, "local_overrides": {"type": "object"}, "execution_context": {"type": "object"}}})
-}
-
 pub(crate) fn selection_schema() -> Result<Value> {
     let registry = registry()?;
     Ok(

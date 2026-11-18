@@ -113,7 +113,47 @@ fn validate(adapter: &str, document: &Value) -> Result<()> {
             .all(|field| document[*field].is_object()),
         "external evidence requires scope and confidence objects"
     );
-    crate::contracts::validate_diagnostics(&document["findings"])
+    validate_findings(&document["findings"])
+}
+
+/// Imported findings need a rule, a severity, a message and valid locations.
+fn validate_findings(values: &Value) -> Result<()> {
+    let values = values
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("external evidence findings must be an array"))?;
+    for value in values {
+        ensure!(
+            value["rule_id"]
+                .as_str()
+                .is_some_and(|rule| !rule.trim().is_empty())
+                && matches!(
+                    value["severity"].as_str(),
+                    Some("error" | "warning" | "advisory")
+                )
+                && value["message"].is_string(),
+            "external finding requires a rule ID, a valid severity and a message"
+        );
+        if let Some(disposition) = value.get("disposition") {
+            ensure!(
+                matches!(
+                    disposition.as_str(),
+                    Some("block" | "warn" | "review" | "info")
+                ),
+                "invalid finding disposition"
+            );
+        }
+        for field in ["line", "column"] {
+            ensure!(
+                value[field].is_null() || value[field].as_u64().is_some_and(|number| number > 0),
+                "invalid finding {field}"
+            );
+        }
+        ensure!(
+            value["path"].is_null() || value["path"].is_string(),
+            "invalid finding path"
+        );
+    }
+    Ok(())
 }
 
 #[derive(Default)]
