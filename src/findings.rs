@@ -14,10 +14,9 @@ pub(crate) fn counting_unit(rule: &str) -> Option<String> {
     }
 }
 
-pub(crate) const SOURCE_FILES: [(&str, &str); 4] = [
+pub(crate) const SOURCE_FILES: [(&str, &str); 3] = [
     ("balance_risk.json", "/data/findings"),
     ("api_health.json", "/records"),
-    ("architecture_rules.json", "/data/violations"),
     ("test_quality.json", "/data/findings"),
 ];
 

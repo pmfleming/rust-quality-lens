@@ -1,10 +1,13 @@
+//! Configured module-boundary rules evaluated over the dependency graph.
 use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::config::LensConfig;
 use crate::facts::RunContext;
+use crate::measurement::{Produced, Rows};
+use crate::schema::Finding;
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
+pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produced> {
     let graph = context.module_graph();
     let evaluation = config.architecture.evaluate(graph);
     let mut confidence = context.semantic_confidence(context.source_confidence())?;
@@ -25,34 +28,41 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
             )));
         }
     }
-    let violations = evaluation
+    let mut findings = evaluation
         .violations
         .into_iter()
         .map(|violation| {
             let source = graph.modules.get(&violation.source_module_id);
-            json!({
-                "rule_id": violation.rule_id,
-                "category": "static-finding",
-                "kind": "architecture-boundary",
-                "severity": violation.level.as_str(),
+            let detail = json!({
                 "source_module_id": violation.source_module_id,
                 "target_module_id": violation.target_module_id,
-                "module_key": source.map(|module| module.module_key.as_str()),
-                "package_name": source.map(|module| module.package_name.as_str()),
-                "path": source.map(|module| module.path.to_string_lossy().to_string()),
-                "message": violation.message,
-                "source": "configured_architecture_rule",
-            })
+            });
+            Finding {
+                id: String::new(),
+                identity_version: String::new(),
+                rule_id: violation.rule_id.clone(),
+                message: violation.message.clone(),
+                severity: violation.level.as_str().into(),
+                disposition: None,
+                status: None,
+                category: Some("static-finding".into()),
+                kind: Some("architecture-boundary".into()),
+                scope: None,
+                path: source.map(|module| module.path.to_string_lossy().to_string()),
+                line: None,
+                column: None,
+                package_name: source.map(|module| module.package_name.clone()),
+                target_name: source.map(|module| module.target_name.clone()),
+                module_key: source.map(|module| module.module_key.clone()),
+                help_uri: Some("configured_architecture_rule".into()),
+                counting_unit: None,
+                policy_selected: true,
+                detail: Some(detail.to_string()),
+            }
         })
         .collect::<Vec<_>>();
-    Ok(json!({
-        "backend": "syntax", "architecture_model_version": 1,
-        "summary": {
-            "configured_rule_count": config.architecture.rules.len(),
-            "violation_count": violations.len(),
-            "unresolved_reference_count": evaluation.unresolved_references,
-        },
-        "violations": violations,
-        "measurement_confidence": confidence,
-    }))
+    crate::findings::identify(config, &mut findings);
+    let mut rows = Rows::default();
+    rows.add(findings);
+    Ok(Produced::rows_with_confidence(rows, confidence))
 }

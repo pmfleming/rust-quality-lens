@@ -63,7 +63,7 @@ pub(crate) fn produce_measurement(
         MeasureTool::Coverage => coverage::produce(config, context)?,
         MeasureTool::FunctionRisk => function_risk::produce(config, context, evidence),
         MeasureTool::BalanceRisk => document(crate::balance_risk::produce(config, context))?,
-        MeasureTool::ArchitectureRules => document(architecture_rules::produce(config, context))?,
+        MeasureTool::ArchitectureRules => architecture_rules::produce(config, context)?,
         MeasureTool::TestQuality => document(test_quality::produce(config, context, evidence))?,
         MeasureTool::ApiHealth => document(api_health::produce(config, context))?,
         MeasureTool::SemanticApi | MeasureTool::SourceExpansion => {

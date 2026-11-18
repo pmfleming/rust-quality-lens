@@ -77,10 +77,11 @@ fn only_required_sources_allow_a_complete_gate(root: &Path) -> Result<()> {
     assert_eq!(document(root, "policy_report.json")?["passed"], true);
     // An unrelated partial producer is diagnostic, not this rule's prerequisite.
     run(root, &["measure", "architecture-rules"])?;
-    assert_eq!(
-        document(root, "architecture_rules.json")?["measurement_confidence"]["complete"],
-        false
-    );
+    let architecture = super::evidence::query(
+        &root.join("rqlens.toml"),
+        "SELECT complete FROM artifact WHERE tool = 'architecture-rules'",
+    )?;
+    assert_eq!(architecture[0]["complete"], 0);
     run(root, &["check"])?;
     assert!(
         !invoke(root, &["check", "--fail-on", "partial"])?

@@ -86,6 +86,7 @@ impl MeasureTool {
                 | Self::Leverage
                 | Self::ModuleCohesion
                 | Self::Map
+                | Self::ArchitectureRules
         )
     }
 
