@@ -547,7 +547,6 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
         "clones.json",
         "api_health.json",
         "rust_escape_hatches.json",
-        "reliability_findings.json",
         "type_health.json",
         "correctness_review.json",
         "coverage.json",

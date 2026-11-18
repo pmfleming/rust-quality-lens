@@ -7,6 +7,5 @@
   "locality_metrics.json": ["capabilities", "generated_at", "generated_from", "generator_version", "input_fingerprint", "measurement_confidence", "records", "risk_model_id", "risk_model_version", "schema_version", "summary", "tool", "toolchain"],
   "map.json": ["capabilities", "data", "generated_at", "generated_from", "generator_version", "input_fingerprint", "measurement_confidence", "risk_model_id", "risk_model_version", "schema_version", "summary", "tool", "toolchain"],
   "rust_escape_hatches.json": ["capabilities", "generated_at", "generated_from", "generator_version", "input_fingerprint", "measurement_confidence", "records", "risk_model_id", "risk_model_version", "schema_version", "summary", "tool", "toolchain"],
-  "reliability_findings.json": ["capabilities", "generated_at", "generated_from", "generator_version", "input_fingerprint", "measurement_confidence", "records", "risk_model_id", "risk_model_version", "schema_version", "summary", "tool", "toolchain"],
   "type_health.json": ["capabilities", "generated_at", "generated_from", "generator_version", "input_fingerprint", "measurement_confidence", "records", "risk_model_id", "risk_model_version", "schema_version", "summary", "tool", "toolchain"]
 }

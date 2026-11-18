@@ -14,10 +14,9 @@ pub(crate) fn counting_unit(rule: &str) -> Option<String> {
     }
 }
 
-pub(crate) const SOURCE_FILES: [(&str, &str); 5] = [
+pub(crate) const SOURCE_FILES: [(&str, &str); 4] = [
     ("balance_risk.json", "/data/findings"),
     ("api_health.json", "/records"),
-    ("reliability_findings.json", "/records"),
     ("architecture_rules.json", "/data/violations"),
     ("test_quality.json", "/data/findings"),
 ];
@@ -45,10 +44,6 @@ pub(crate) fn source(config: &LensConfig, file: &str, document: Option<&Value>) 
         if file != "api_health.json" {
             row["origin"] = json!({"artifact": file, "record_index": index});
         }
-        row["policy_selected"] = json!(
-            file != "reliability_findings.json"
-                || (row["severity"] != "advisory" && row["scope"] == "production")
-        );
     }
     rows
 }
@@ -127,6 +122,38 @@ fn visit(config: &LensConfig, value: &mut Value, occurrences: &mut BTreeMap<Stri
             }
         }
         _ => {}
+    }
+}
+
+/// Assigns stable source-anchor identities to typed findings: the rule, path
+/// and the text of the reported line (or the message), plus an occurrence
+/// counter, so identities survive line shifts.
+pub(crate) fn identify(config: &LensConfig, findings: &mut [crate::schema::Finding]) {
+    let mut occurrences = BTreeMap::<String, u64>::new();
+    let mut files = BTreeMap::<String, Option<String>>::new();
+    for finding in findings {
+        let path = finding.path.clone().unwrap_or_default();
+        let line_text = finding
+            .line
+            .and_then(|line| usize::try_from(line).ok())
+            .and_then(|line| {
+                files
+                    .entry(path.clone())
+                    .or_insert_with(|| fs::read_to_string(config.project_root.join(&path)).ok())
+                    .as_deref()
+                    .and_then(|text| text.lines().nth(line.saturating_sub(1)).map(str::to_string))
+            });
+        let anchor = line_text.unwrap_or_else(|| finding.message.clone());
+        let anchor = anchor.split_whitespace().collect::<Vec<_>>().join(" ");
+        let subject = format!("rust-quality-lens\0{}\0{path}\0{anchor}", finding.rule_id);
+        let occurrence = occurrences.entry(subject.clone()).or_default();
+        *occurrence += 1;
+        finding.id = format!(
+            "rqlens:{}:{}",
+            crate::util::stable_hash(&subject),
+            occurrence
+        );
+        finding.identity_version = "source-anchor-v1".into();
     }
 }
 

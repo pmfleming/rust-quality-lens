@@ -42,6 +42,41 @@ fn measure(root: &Path, tool: &str, file: &str) -> Result<Value> {
     )?)?)
 }
 
+/// Measures a row-backed tool; returns whether it is complete and its findings.
+fn measure_findings(root: &Path, tool: &str) -> Result<(bool, Vec<Value>)> {
+    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .args(["measure", tool, "--config"])
+        .arg(root.join("rqlens.toml"))
+        .current_dir(root)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let query = |sql: String| -> Result<Vec<Value>> {
+        let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+            .args(["query", "--config"])
+            .arg(root.join("rqlens.toml"))
+            .arg(sql)
+            .output()?;
+        anyhow::ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let complete = query(format!(
+        "SELECT complete FROM artifact WHERE tool = '{tool}'"
+    ))?;
+    let findings = query(format!("SELECT * FROM finding WHERE tool = '{tool}'"))?;
+    Ok((
+        complete.first().is_some_and(|row| row["complete"] == 1),
+        findings,
+    ))
+}
+
 #[test]
 fn original_empty_hidden_and_inherent_method_probes_count_honestly() -> Result<()> {
     let root = fixture(&[(
@@ -113,14 +148,9 @@ create_items!();
     );
     assert_eq!(report["measurement_confidence"]["complete"], false);
     assert_eq!(report["capabilities"][0]["status"], "partial");
-    let reliability = measure(root.path(), "reliability", "reliability_findings.json")?;
-    assert_eq!(reliability["measurement_confidence"]["complete"], false);
-    assert!(
-        reliability["records"]
-            .as_array()
-            .context("findings")?
-            .is_empty()
-    );
+    let (complete, findings) = measure_findings(root.path(), "reliability")?;
+    assert!(!complete);
+    assert!(findings.is_empty());
     Ok(())
 }
 
@@ -154,8 +184,7 @@ pub unsafe trait Missing {}
 pub unsafe trait Documented {}
 "#,
     )])?;
-    let report = measure(root.path(), "reliability", "reliability_findings.json")?;
-    let findings = report["records"].as_array().context("findings")?;
+    let (_, findings) = measure_findings(root.path(), "reliability")?;
     assert_eq!(findings.len(), 4, "{findings:?}");
     assert!(
         findings
@@ -201,14 +230,13 @@ fn inline_argument(pointer: *const u8) -> u8 {
 }
 "##,
     )])?;
-    let report = measure(root.path(), "reliability", "reliability_findings.json")?;
-    let findings = report["records"].as_array().context("findings")?;
+    let (complete, findings) = measure_findings(root.path(), "reliability")?;
     assert_eq!(findings.len(), 2, "{findings:?}");
     assert!(
         findings
             .iter()
             .all(|finding| finding["rule_id"] == "rust.safety.undocumented-unsafe")
     );
-    assert_eq!(report["measurement_confidence"]["complete"], true);
+    assert!(complete);
     Ok(())
 }

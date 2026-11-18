@@ -58,15 +58,16 @@ pub(crate) fn produce_measurement(
     context: &RunContext,
     evidence: &Transaction<'_>,
 ) -> Result<Produced> {
-    if *tool == MeasureTool::Hotspots {
-        return Ok(hotspots::produce(context));
+    match tool {
+        MeasureTool::Hotspots => return Ok(hotspots::produce(context)),
+        MeasureTool::Reliability => return Ok(reliability::produce(config, context)),
+        _ => {}
     }
     document(match tool {
-        MeasureTool::Hotspots => unreachable!("typed above"),
+        MeasureTool::Hotspots | MeasureTool::Reliability => unreachable!("typed above"),
         MeasureTool::Clones => clones::produce(config, context),
         MeasureTool::EscapeHatches => escape_hatches::produce(config, context),
         MeasureTool::TypeHealth => type_health::produce(config, context),
-        MeasureTool::Reliability => reliability::produce(config, context),
         MeasureTool::BalanceRisk => crate::balance_risk::produce(config, context),
         MeasureTool::ArchitectureRules => architecture_rules::produce(config, context),
         MeasureTool::TestQuality => test_quality::produce(config, context),

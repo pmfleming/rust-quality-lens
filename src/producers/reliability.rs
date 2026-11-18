@@ -1,11 +1,11 @@
-use anyhow::Result;
-use serde_json::{Value, json};
-
+//! Static reliability and safety findings from syntax facts.
 use crate::config::LensConfig;
 use crate::facts::RunContext;
+use crate::measurement::{Produced, Rows};
+use crate::schema::Finding;
 use crate::util::project_relative_path;
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
+pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Produced {
     let mut findings = context
         .source_facts
         .iter()
@@ -13,34 +13,49 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
         .flat_map(|fact| {
             let path = project_relative_path(&config.project_root, &fact.path);
             let path_is_test = is_test_path(&path) || is_test_module(&fact.module_key);
-            let confidence = context.file_documentation_confidence(fact, true);
             fact.items.quality_findings.iter().map(move |finding| {
                 let test_code = path_is_test || finding.test_code;
                 let safety = finding.rule_id.starts_with("rust.safety.");
-                super::with_fact_identity(fact, json!({
-                    "rule_id": finding.rule_id,
-                    "category": "static-finding",
-                    "kind": finding.kind,
-                    "severity": if test_code { "advisory" } else if safety { "error" } else { "warning" },
-                    "path": path,
-                    "line": finding.line,
-                    "module_key": fact.module_key,
-                    "scope": if test_code { "test" } else { "production" },
-                    "message": finding.message,
-                    "source": rule_source(&finding.rule_id),
-                    "measurement_confidence": confidence,
-                }))
+                let severity = if test_code {
+                    "advisory"
+                } else if safety {
+                    "error"
+                } else {
+                    "warning"
+                };
+                Finding {
+                    id: String::new(),
+                    identity_version: String::new(),
+                    rule_id: finding.rule_id.clone(),
+                    message: finding.message.clone(),
+                    severity: severity.into(),
+                    disposition: None,
+                    status: None,
+                    category: Some("static-finding".into()),
+                    kind: Some(finding.kind.clone()),
+                    scope: Some(if test_code { "test" } else { "production" }.into()),
+                    path: Some(path.clone()),
+                    line: i64::try_from(finding.line).ok(),
+                    column: None,
+                    package_name: Some(fact.package_name.clone()),
+                    target_name: Some(fact.target_name.clone()),
+                    module_key: Some(fact.module_key.clone()),
+                    help_uri: Some(rule_source(&finding.rule_id).into()),
+                    counting_unit: crate::findings::counting_unit(&finding.rule_id),
+                    // Advisory test-code findings stay visible but outside policy.
+                    policy_selected: !test_code,
+                    detail: None,
+                }
             })
         })
         .collect::<Vec<_>>();
     findings.sort_by(|left, right| {
-        left["path"]
-            .as_str()
-            .cmp(&right["path"].as_str())
-            .then_with(|| left["line"].as_u64().cmp(&right["line"].as_u64()))
-            .then_with(|| left["rule_id"].as_str().cmp(&right["rule_id"].as_str()))
+        (&left.path, left.line, &left.rule_id).cmp(&(&right.path, right.line, &right.rule_id))
     });
-    Ok(Value::Array(findings))
+    crate::findings::identify(config, &mut findings);
+    let mut rows = Rows::default();
+    rows.add(findings);
+    Produced::rows(rows)
 }
 
 fn is_test_path(path: &str) -> bool {

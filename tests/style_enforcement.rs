@@ -165,11 +165,7 @@ fn full_enforcement_also_refreshes_practices() -> Result<()> {
         )?,
         "passed"
     );
-    assert!(
-        root.path()
-            .join("analysis/reliability_findings.json")
-            .exists()
-    );
+    assert!(root.path().join("analysis/lens.db").exists());
     // Missing Git history or optional coverage is allowed to fail the strict gate,
     // never to skip producing practices (which `measure all` excludes).
     Ok(())
