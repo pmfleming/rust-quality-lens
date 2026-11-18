@@ -350,6 +350,15 @@ mod tests {
         score: Option<f64>,
         flag: bool,
         line: Option<i64>,
+        tiny: i8,
+        small: i16,
+        word: i32,
+        byte: u8,
+        short: u16,
+        wide: u32,
+        big: u64,
+        ratio: f32,
+        letter: char,
     }
 
     #[test]
@@ -367,6 +376,15 @@ mod tests {
                 ("score", Kind::Real, true),
                 ("flag", Kind::Bool, false),
                 ("line", Kind::Integer, true),
+                ("tiny", Kind::Integer, false),
+                ("small", Kind::Integer, false),
+                ("word", Kind::Integer, false),
+                ("byte", Kind::Integer, false),
+                ("short", Kind::Integer, false),
+                ("wide", Kind::Integer, false),
+                ("big", Kind::Integer, false),
+                ("ratio", Kind::Real, false),
+                ("letter", Kind::Text, false),
             ]
         );
         let row = Probe {
@@ -375,6 +393,15 @@ mod tests {
             score: None,
             flag: true,
             line: Some(7),
+            tiny: -1,
+            small: -2,
+            word: -3,
+            byte: 4,
+            short: 5,
+            wide: 6,
+            big: 7,
+            ratio: 0.5,
+            letter: 'q',
         };
         let values = encode(&row, columns)?;
         assert_eq!(values[3], Value::Integer(1));
@@ -390,6 +417,12 @@ mod tests {
         struct Nested {
             items: Vec<String>,
         }
+        #[derive(Deserialize)]
+        #[expect(dead_code, reason = "only the derived Deserialize is traced")]
+        struct Pair {
+            pair: (u8, u8),
+        }
         assert!(columns::<Nested>().is_err());
+        assert!(columns::<Pair>().is_err());
     }
 }

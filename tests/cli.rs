@@ -1,3 +1,5 @@
+#[path = "support/project.rs"]
+mod project;
 use anyhow::Context;
 
 use serde_json::Value;
@@ -1219,5 +1221,105 @@ fn a_nested_run_cannot_wait_on_the_store_its_parent_is_writing() -> anyhow::Resu
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("being written by the rqlens run"));
     assert!(started.elapsed() < std::time::Duration::from_secs(60));
+    Ok(())
+}
+
+#[test]
+fn architecture_rules_report_violations_through_the_policy_gate() -> anyhow::Result<()> {
+    let project = project::Project::library("layers", "pub mod domain;\npub mod service;\n")?;
+    project
+        .write("src/domain.rs", "use crate::service::run;\npub fn value() -> i32 { run() }\n")?
+        .write("src/service.rs", "pub fn run() -> i32 { 1 }\n")?
+        .config(
+            "[[architecture.rules]]\nid = 'domain-is-pure'\nfrom = ['*::*::domain']\ndeny = ['*::*::service']\nlevel = 'error'\n",
+        )?;
+    project.run(&["measure", "architecture-rules"])?;
+    let finding =
+        project.row("SELECT rule_id, message FROM finding WHERE tool = 'architecture-rules'")?;
+    assert_eq!(finding["rule_id"], "domain-is-pure");
+    assert!(
+        finding["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("depends on"))
+    );
+    let check = project.rqlens(&["check"])?;
+    assert!(!check.status.success());
+    let report: Value = serde_json::from_slice(&check.stdout)?;
+    assert!(
+        report["failed_policies"]
+            .to_string()
+            .contains("architecture-rules")
+    );
+    // Reversing the dependency satisfies the rule.
+    project
+        .write("src/domain.rs", "pub fn value() -> i32 { 1 }\n")?
+        .write(
+            "src/service.rs",
+            "pub fn run() -> i32 { crate::domain::value() }\n",
+        )?;
+    project.run(&["measure", "architecture-rules"])?;
+    assert!(
+        project
+            .query("SELECT * FROM finding WHERE tool = 'architecture-rules'")?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn reviewed_outcome_labels_feed_cross_project_validation() -> anyhow::Result<()> {
+    let project = project::Project::library("outcomes", "pub fn f() {}\n")?;
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-qm",
+            "fix parser crash",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .args(args)
+                .current_dir(project.path())
+                .status()?
+                .success()
+        );
+    }
+    project.write(
+        "labels.json",
+        r#"[{"commit": "abc", "kind": "defect", "modules": ["lib"]}]"#,
+    )?;
+    project.run(&[
+        "outcomes",
+        "--labels",
+        &project.join("labels.json").to_string_lossy(),
+    ])?;
+    let kinds = project
+        .query("SELECT kind, evidence_class FROM repository_outcome ORDER BY evidence_class")?;
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+    assert_eq!(kinds[0]["evidence_class"], "repository-inferred");
+    assert_eq!(kinds[1]["evidence_class"], "reviewed-label");
+    // Without measured map scores the project has labels but nothing to rank.
+    let reports = tempfile::tempdir()?;
+    run(&[
+        "validate",
+        "--project",
+        &format!("outcomes={}", project.path().display()),
+        "--project",
+        &format!("missing={}", project.join("absent").display()),
+        "--output-dir",
+        &reports.path().to_string_lossy(),
+    ])?;
+    let rows = query(
+        reports.path(),
+        "SELECT name, status FROM validation_project ORDER BY name",
+    )?;
+    assert_eq!(rows[0]["status"], "missing-input");
+    assert_eq!(rows[1]["status"], "no-scores");
     Ok(())
 }
