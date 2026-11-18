@@ -1,202 +1,52 @@
 //! Embedded Turso evidence store: one `lens.db` of typed, STRICT tables.
 //!
-//! Every table is declared once with [`table!`], which yields the row struct,
-//! its column list and typed encoding. Every row carries the `tool` that
-//! produced it, so publishing a tool replaces exactly that tool's rows inside
-//! one transaction. The database holds current evidence only: there is no
+//! A table is an ordinary `#[derive(Serialize, Deserialize)]` row struct with
+//! a one-line [`Table`] impl naming it; its columns and their types are traced
+//! from the struct itself. Every row carries the `tool` that produced it, so
+//! publishing a tool replaces exactly that tool's rows inside one
+//! transaction. The database holds current evidence only: there is no
 //! history, no migration and no compatibility with other schema versions. A
 //! file whose schema differs from this binary is deleted and recreated.
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result};
 use futures_lite::future::block_on;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use turso::{Builder, Connection, Database, IoBackend, Value};
+
+mod columns;
+pub(crate) use columns::{ColumnSpec, Kind};
 
 /// File name of the evidence database inside the configured output directory.
 pub(crate) const FILE_NAME: &str = "lens.db";
 const APPLICATION_ID: i64 = 0x5251_4c4e; // "RQLN"
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Storage class of a column. Booleans are integers constrained to 0 or 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Text,
-    Integer,
-    Real,
-    Bool,
-}
-
-/// A Rust value that maps to exactly one typed SQL column.
-pub(crate) trait Column: Sized {
-    const KIND: Kind;
-    const NULLABLE: bool = false;
-    fn to_sql(&self) -> Value;
-    fn from_sql(value: Value) -> Result<Self>;
-}
-
-impl Column for String {
-    const KIND: Kind = Kind::Text;
-    fn to_sql(&self) -> Value {
-        Value::Text(self.clone())
-    }
-    fn from_sql(value: Value) -> Result<Self> {
-        match value {
-            Value::Text(text) => Ok(text),
-            other => bail!("expected TEXT, found {other:?}"),
-        }
-    }
-}
-
-impl Column for i64 {
-    const KIND: Kind = Kind::Integer;
-    fn to_sql(&self) -> Value {
-        Value::Integer(*self)
-    }
-    fn from_sql(value: Value) -> Result<Self> {
-        match value {
-            Value::Integer(number) => Ok(number),
-            other => bail!("expected INTEGER, found {other:?}"),
-        }
-    }
-}
-
-impl Column for u64 {
-    const KIND: Kind = Kind::Integer;
-    fn to_sql(&self) -> Value {
-        // Counts beyond i64::MAX are not representable; saturate rather than wrap.
-        Value::Integer(i64::try_from(*self).unwrap_or(i64::MAX))
-    }
-    fn from_sql(value: Value) -> Result<Self> {
-        Ok(u64::try_from(i64::from_sql(value)?)?)
-    }
-}
-
-impl Column for usize {
-    const KIND: Kind = Kind::Integer;
-    fn to_sql(&self) -> Value {
-        Value::Integer(i64::try_from(*self).unwrap_or(i64::MAX))
-    }
-    fn from_sql(value: Value) -> Result<Self> {
-        Ok(usize::try_from(i64::from_sql(value)?)?)
-    }
-}
-
-impl Column for f64 {
-    const KIND: Kind = Kind::Real;
-    fn to_sql(&self) -> Value {
-        Value::Real(*self)
-    }
-    fn from_sql(value: Value) -> Result<Self> {
-        match value {
-            Value::Real(number) => Ok(number),
-            // SQLite may return integral REAL values as INTEGER.
-            Value::Integer(number) => Ok(number as f64),
-            other => bail!("expected REAL, found {other:?}"),
-        }
-    }
-}
-
-impl Column for bool {
-    const KIND: Kind = Kind::Bool;
-    fn to_sql(&self) -> Value {
-        Value::Integer(i64::from(*self))
-    }
-    fn from_sql(value: Value) -> Result<Self> {
-        match i64::from_sql(value)? {
-            0 => Ok(false),
-            1 => Ok(true),
-            other => bail!("expected boolean 0 or 1, found {other}"),
-        }
-    }
-}
-
-impl<T: Column> Column for Option<T> {
-    const KIND: Kind = T::KIND;
-    const NULLABLE: bool = true;
-    fn to_sql(&self) -> Value {
-        self.as_ref().map_or(Value::Null, Column::to_sql)
-    }
-    fn from_sql(value: Value) -> Result<Self> {
-        match value {
-            Value::Null => Ok(None),
-            value => T::from_sql(value).map(Some),
-        }
-    }
-}
-
-/// One declared column of a table.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ColumnSpec {
-    pub(crate) name: &'static str,
-    pub(crate) kind: Kind,
-    pub(crate) nullable: bool,
-}
-
-/// A typed table. Implemented by [`table!`]; not written by hand.
-pub(crate) trait Table: Sized {
+/// A row struct stored as one STRICT table.
+pub(crate) trait Table: Serialize + DeserializeOwned + 'static {
     const NAME: &'static str;
-    const COLUMNS: &'static [ColumnSpec];
-    fn values(&self) -> Vec<Value>;
-    fn decode(values: &mut std::vec::IntoIter<Value>) -> Result<Self>;
 }
 
-/// Declares a row struct and its STRICT table in one place.
-macro_rules! table {
-    (
-        $(#[$meta:meta])*
-        $vis:vis struct $name:ident in $table:literal {
-            $($(#[$field_meta:meta])* $field:ident : $ty:ty),* $(,)?
-        }
-    ) => {
-        $(#[$meta])*
-        #[derive(Clone, Debug, PartialEq, serde::Serialize)]
-        $vis struct $name {
-            $($(#[$field_meta])* pub(crate) $field: $ty),*
-        }
-
-        impl $crate::store::Table for $name {
-            const NAME: &'static str = $table;
-            const COLUMNS: &'static [$crate::store::ColumnSpec] = &[$(
-                $crate::store::ColumnSpec {
-                    name: stringify!($field),
-                    kind: <$ty as $crate::store::Column>::KIND,
-                    nullable: <$ty as $crate::store::Column>::NULLABLE,
-                }
-            ),*];
-
-            fn values(&self) -> Vec<turso::Value> {
-                vec![$($crate::store::Column::to_sql(&self.$field)),*]
-            }
-
-            fn decode(values: &mut std::vec::IntoIter<turso::Value>) -> anyhow::Result<Self> {
-                Ok(Self {$(
-                    $field: $crate::store::Column::from_sql(values.next().ok_or_else(|| {
-                        anyhow::anyhow!("{} is missing column {}", $table, stringify!($field))
-                    })?)?
-                ),*})
-            }
-        }
-    };
-}
-pub(crate) use table;
-
-/// Name and columns of one registered table, used to build the schema.
+/// Name and traced columns of one registered table.
 pub(crate) struct TableSpec {
     pub(crate) name: &'static str,
-    pub(crate) columns: &'static [ColumnSpec],
+    columns: fn() -> Result<&'static [ColumnSpec]>,
 }
 
 impl TableSpec {
     pub(crate) const fn of<T: Table>() -> Self {
         Self {
             name: T::NAME,
-            columns: T::COLUMNS,
+            columns: columns::columns::<T>,
         }
     }
 
-    fn ddl(&self) -> String {
+    fn ddl(&self) -> Result<String> {
+        let columns =
+            (self.columns)().with_context(|| format!("tracing columns of {}", self.name))?;
         let columns = std::iter::once("tool TEXT NOT NULL".to_string())
-            .chain(self.columns.iter().map(|column| {
+            .chain(columns.iter().map(|column| {
                 let (sql, check) = match column.kind {
                     Kind::Text => ("TEXT", None),
                     Kind::Integer => ("INTEGER", None),
@@ -212,27 +62,27 @@ impl TableSpec {
             }))
             .collect::<Vec<_>>()
             .join(", ");
-        format!(
+        Ok(format!(
             "CREATE TABLE \"{0}\"({columns}) STRICT;\nCREATE INDEX \"{0}_tool\" ON \"{0}\"(tool);",
             self.name
-        )
+        ))
     }
 }
 
 /// The complete schema of this binary.
-pub(crate) fn schema() -> String {
-    crate::schema::TABLES
+pub(crate) fn schema() -> Result<String> {
+    Ok(crate::schema::TABLES
         .iter()
         .map(TableSpec::ddl)
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect::<Result<Vec<_>>>()?
+        .join("\n"))
 }
 
 /// Schema identity: any change to a declaration produces a different version,
 /// so an older or newer database is recreated rather than migrated.
-fn schema_version() -> i64 {
-    let digest = crate::util::stable_hash(&schema());
-    i64::from_str_radix(&digest[..7], 16).unwrap_or(1)
+fn schema_version() -> Result<i64> {
+    let digest = crate::util::stable_hash(&schema()?);
+    Ok(i64::from_str_radix(&digest[..7], 16).unwrap_or(1))
 }
 
 /// An open evidence database.
@@ -272,7 +122,7 @@ impl Store {
         sqlite
             && Self::connect(path).is_ok_and(|store| {
                 store.pragma("application_id").ok() == Some(APPLICATION_ID)
-                    && store.pragma("user_version").ok() == Some(schema_version())
+                    && store.pragma("user_version").ok() == schema_version().ok()
             })
     }
 
@@ -314,8 +164,8 @@ impl Store {
     fn create(&self) -> Result<()> {
         block_on(self.connection.execute_batch(format!(
             "BEGIN IMMEDIATE;\n{}\nPRAGMA application_id={APPLICATION_ID};\nPRAGMA user_version={};\nCOMMIT;",
-            schema(),
-            schema_version()
+            schema()?,
+            schema_version()?
         )))
         .context("creating evidence schema")
     }
@@ -352,29 +202,77 @@ impl Store {
         }
     }
 
+    /// Runs `work` in a transaction that is always rolled back, for in-process
+    /// measurement that must not replace published evidence.
+    pub(crate) fn scratch<T>(&self, work: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        block_on(self.connection.execute("BEGIN IMMEDIATE", ()))
+            .context("starting scratch transaction")?;
+        let result = work(&Transaction {
+            connection: &self.connection,
+        });
+        block_on(self.connection.execute("ROLLBACK", ())).context("discarding scratch evidence")?;
+        result
+    }
+
     /// All rows of `T` written by `tool`, in insertion order.
     pub(crate) fn rows<T: Table>(&self, tool: &str) -> Result<Vec<T>> {
         select(&self.connection, Some(tool))
     }
 
+    /// Runs a read-only SQL query; each row becomes a JSON object keyed by
+    /// column name, for `rqlens query` and tests.
+    pub(crate) fn query_json(&self, sql: &str) -> Result<Vec<serde_json::Value>> {
+        block_on(async {
+            self.connection.execute("PRAGMA query_only = 1", ()).await?;
+            let result = self.collect_json(sql).await;
+            self.connection.execute("PRAGMA query_only = 0", ()).await?;
+            result
+        })
+        .with_context(|| format!("querying evidence: {sql}"))
+    }
+
+    async fn collect_json(&self, sql: &str) -> Result<Vec<serde_json::Value>> {
+        {
+            let mut rows = self.connection.query(sql, ()).await?;
+            let names = rows.column_names();
+            let mut output = Vec::new();
+            while let Some(row) = rows.next().await? {
+                let mut object = serde_json::Map::new();
+                for (index, name) in names.iter().enumerate() {
+                    let value = match row.get_value(index)? {
+                        Value::Null => serde_json::Value::Null,
+                        Value::Integer(number) => number.into(),
+                        Value::Real(number) => number.into(),
+                        Value::Text(text) => text.into(),
+                        Value::Blob(bytes) => bytes.len().into(),
+                    };
+                    object.insert(name.clone(), value);
+                }
+                output.push(serde_json::Value::Object(object));
+            }
+            Ok(output)
+        }
+    }
+
     /// Every row of `T` with its producing tool, in insertion order.
     pub(crate) fn all_rows_with_tool<T: Table>(&self) -> Result<Vec<(String, T)>> {
-        let columns = T::COLUMNS
-            .iter()
-            .map(|column| format!("\"{}\"", column.name))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!("SELECT tool, {columns} FROM \"{}\" ORDER BY rowid", T::NAME);
+        let spec = columns::columns::<T>()?;
+        let sql = format!(
+            "SELECT tool, {} FROM \"{}\" ORDER BY rowid",
+            column_list(spec),
+            T::NAME
+        );
         block_on(async {
             let mut rows = self.connection.query(&sql, ()).await?;
             let mut output = Vec::new();
             while let Some(row) = rows.next().await? {
-                let mut values = (0..=T::COLUMNS.len())
+                let mut values = (0..=spec.len())
                     .map(|index| row.get_value(index))
-                    .collect::<turso::Result<Vec<_>>>()?
-                    .into_iter();
-                let tool = String::from_sql(values.next().unwrap_or(Value::Null))?;
-                output.push((tool, T::decode(&mut values)?));
+                    .collect::<turso::Result<Vec<_>>>()?;
+                let Value::Text(tool) = values.remove(0) else {
+                    anyhow::bail!("{} row without a producing tool", T::NAME);
+                };
+                output.push((tool, columns::decode(values, spec)?));
             }
             anyhow::Ok(output)
         })
@@ -400,17 +298,19 @@ impl Transaction<'_> {
         Ok(())
     }
 
+    /// Reads rows inside the transaction, seeing writes made so far.
+    pub(crate) fn rows<T: Table>(&self, tool: &str) -> Result<Vec<T>> {
+        select(self.connection, Some(tool))
+    }
+
     /// Inserts rows attributed to `tool`.
     pub(crate) fn insert<T: Table>(&self, tool: &str, rows: &[T]) -> Result<()> {
         if rows.is_empty() {
             return Ok(());
         }
-        let columns = std::iter::once("tool")
-            .chain(T::COLUMNS.iter().map(|column| column.name))
-            .map(|name| format!("\"{name}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let placeholders = (1..=T::COLUMNS.len() + 1)
+        let spec = columns::columns::<T>()?;
+        let columns = format!("tool, {}", column_list(spec));
+        let placeholders = (1..=spec.len() + 1)
             .map(|index| format!("?{index}"))
             .collect::<Vec<_>>()
             .join(", ");
@@ -424,12 +324,7 @@ impl Transaction<'_> {
                 .await?;
             for row in rows {
                 let mut values = vec![Value::Text(tool.to_string())];
-                values.extend(row.values());
-                ensure!(
-                    values.len() == T::COLUMNS.len() + 1,
-                    "{} row arity mismatch",
-                    T::NAME
-                );
+                values.extend(columns::encode(row, spec)?);
                 statement.execute(values).await?;
             }
             anyhow::Ok(())
@@ -438,12 +333,16 @@ impl Transaction<'_> {
     }
 }
 
-fn select<T: Table>(connection: &Connection, tool: Option<&str>) -> Result<Vec<T>> {
-    let columns = T::COLUMNS
-        .iter()
+fn column_list(spec: &[ColumnSpec]) -> String {
+    spec.iter()
         .map(|column| format!("\"{}\"", column.name))
         .collect::<Vec<_>>()
-        .join(", ");
+        .join(", ")
+}
+
+fn select<T: Table>(connection: &Connection, tool: Option<&str>) -> Result<Vec<T>> {
+    let spec = columns::columns::<T>()?;
+    let columns = column_list(spec);
     let filter = if tool.is_some() {
         " WHERE tool = ?1"
     } else {
@@ -460,10 +359,10 @@ fn select<T: Table>(connection: &Connection, tool: Option<&str>) -> Result<Vec<T
         };
         let mut output = Vec::new();
         while let Some(row) = rows.next().await? {
-            let values = (0..T::COLUMNS.len())
+            let values = (0..spec.len())
                 .map(|index| row.get_value(index))
                 .collect::<turso::Result<Vec<_>>>()?;
-            output.push(T::decode(&mut values.into_iter())?);
+            output.push(columns::decode(values, spec)?);
         }
         anyhow::Ok(output)
     })
@@ -488,20 +387,25 @@ fn remove_database(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    table! {
-        struct Probe in "probe_rows" {
-            name: String,
-            count: usize,
-            score: Option<f64>,
-            flag: bool,
-        }
+    #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct Probe {
+        name: String,
+        count: usize,
+        score: Option<f64>,
+        flag: bool,
+    }
+
+    impl Table for Probe {
+        const NAME: &'static str = "probe_rows";
     }
 
     #[test]
-    fn declared_columns_produce_strict_typed_ddl() {
-        let ddl = TableSpec::of::<Probe>().ddl();
+    fn declared_columns_produce_strict_typed_ddl() -> Result<()> {
+        let ddl = TableSpec::of::<Probe>().ddl()?;
         assert!(ddl.contains("CREATE TABLE \"probe_rows\"(tool TEXT NOT NULL, \"name\" TEXT NOT NULL, \"count\" INTEGER NOT NULL, \"score\" REAL, \"flag\" INTEGER NOT NULL CHECK(\"flag\" IN (0, 1))) STRICT;"));
         assert!(ddl.contains("CREATE INDEX \"probe_rows_tool\""));
+        assert!(schema().is_ok(), "every registered table traces");
+        Ok(())
     }
 
     #[test]
@@ -518,7 +422,7 @@ mod tests {
         block_on(
             store
                 .connection
-                .execute_batch(TableSpec::of::<Probe>().ddl()),
+                .execute_batch(TableSpec::of::<Probe>().ddl()?),
         )?;
         store.transaction(|tx| {
             tx.insert("a", &[probe("x", 1), probe("y", 2)])?;
@@ -534,7 +438,7 @@ mod tests {
                     .execute("DELETE FROM probe_rows WHERE tool = 'a'", ()),
             )?;
             tx.insert("a", &[probe("w", 4)])?;
-            bail!("producer failed")
+            anyhow::bail!("producer failed")
         });
         assert!(failed.is_err());
         assert_eq!(
@@ -543,6 +447,17 @@ mod tests {
             "rollback keeps evidence"
         );
         assert_eq!(store.rows::<Probe>("b")?.len(), 1);
+        let rows =
+            store.query_json("SELECT name, count, score FROM probe_rows WHERE tool = 'a'")?;
+        assert_eq!(
+            rows[1],
+            serde_json::json!({"name": "y", "count": 2, "score": 1.0})
+        );
+        assert!(
+            store.query_json("DELETE FROM probe_rows").is_err(),
+            "queries are read-only"
+        );
+        assert_eq!(store.rows::<Probe>("a")?.len(), 2);
         Ok(())
     }
 
@@ -552,11 +467,11 @@ mod tests {
         let path = directory.path().join(FILE_NAME);
         std::fs::write(&path, b"not a database")?;
         let store = Store::open(directory.path())?;
-        assert_eq!(store.pragma("user_version")?, schema_version());
+        assert_eq!(store.pragma("user_version")?, schema_version()?);
         block_on(store.connection.execute("PRAGMA user_version=1", ()))?;
         drop(store);
         let reopened = Store::open(directory.path())?;
-        assert_eq!(reopened.pragma("user_version")?, schema_version());
+        assert_eq!(reopened.pragma("user_version")?, schema_version()?);
         assert_eq!(reopened.pragma("application_id")?, APPLICATION_ID);
         Ok(())
     }

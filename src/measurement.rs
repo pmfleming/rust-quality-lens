@@ -1,7 +1,11 @@
 use serde_json::{Value, json};
 
+mod output;
 mod publish;
-pub(crate) use publish::{Publication, publish};
+pub(crate) use output::{Produced, Rows};
+#[cfg(test)]
+pub(crate) use publish::publish;
+pub(crate) use publish::{Publication, publish_in};
 mod confidence;
 mod paths;
 mod provenance;

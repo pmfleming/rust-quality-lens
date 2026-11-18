@@ -69,6 +69,11 @@ impl MeasureTool {
         tools
     }
 
+    /// Whether the tool publishes typed rows rather than a JSON artifact.
+    pub(crate) fn stores_rows(&self) -> bool {
+        matches!(self, Self::Hotspots)
+    }
+
     pub(crate) fn requires_source_facts(&self) -> bool {
         !matches!(
             self,

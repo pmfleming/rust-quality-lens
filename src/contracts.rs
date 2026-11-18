@@ -18,6 +18,31 @@ pub(crate) use validation::{validate_artifact, validate_diagnostics};
 pub(crate) mod schema;
 use schema::property_groups;
 
+/// Artifact completeness: the producer's own confidence or the tool's default
+/// inputs, narrowed by identity resolution and input-fingerprint completeness.
+pub(crate) fn tool_confidence(
+    tool: &MeasureTool,
+    context: &RunContext,
+    explicit: Option<Value>,
+) -> anyhow::Result<MeasurementConfidence> {
+    let mut confidence: MeasurementConfidence =
+        serde_json::from_value(explicit.unwrap_or_else(|| match tool {
+            MeasureTool::TypeHealth => context.type_confidence(),
+            MeasureTool::ApiHealth => context.documentation_confidence(false),
+            MeasureTool::Reliability => context.documentation_confidence(true),
+            _ => context.source_confidence(),
+        }))?;
+    if tool.requires_semantic_identity() {
+        context
+            .identity_resolution
+            .apply_confidence(&mut confidence);
+    }
+    if context.snapshot.fingerprint["complete"] != true {
+        confidence.mark_partial("quality input fingerprint is incomplete");
+    }
+    Ok(confidence)
+}
+
 pub(crate) fn artifact_document(
     tool: &MeasureTool,
     config: &LensConfig,
@@ -25,26 +50,12 @@ pub(crate) fn artifact_document(
     mut payload: Value,
 ) -> anyhow::Result<Value> {
     crate::findings::normalize(config, &mut payload);
-    let mut confidence: MeasurementConfidence = serde_json::from_value(
-        payload
-            .get("measurement_confidence")
-            .cloned()
-            .unwrap_or_else(|| match tool {
-                MeasureTool::TypeHealth => context.type_confidence(),
-                MeasureTool::ApiHealth => context.documentation_confidence(false),
-                MeasureTool::Reliability => context.documentation_confidence(true),
-                _ => context.source_confidence(),
-            }),
+    let confidence = tool_confidence(
+        tool,
+        context,
+        payload.get("measurement_confidence").cloned(),
     )?;
-    if tool.requires_semantic_identity() {
-        context
-            .identity_resolution
-            .apply_confidence(&mut confidence);
-    }
     let input_fingerprint = &context.snapshot.fingerprint;
-    if input_fingerprint["complete"] != true {
-        confidence.mark_partial("quality input fingerprint is incomplete");
-    }
     let capability = crate::capability_evidence::CapabilityEvidence::inputs(
         &tool.name(),
         confidence.is_complete(),
@@ -197,6 +208,7 @@ pub(crate) fn artifact_schemas(tool: &MeasureTool) -> Value {
         MeasureTool::All => {
             let mut schemas = MeasureTool::schema_tools()
                 .into_iter()
+                .filter(|tool| !tool.stores_rows())
                 .map(|tool| {
                     (
                         tool.output_file().to_string(),
@@ -212,27 +224,15 @@ pub(crate) fn artifact_schemas(tool: &MeasureTool) -> Value {
                 "properties": schemas,
             })
         }
+        tool if tool.stores_rows() => json!({
+            "description": format!("{} is stored as typed tables in lens.db; run `rqlens schema`", tool.name()),
+        }),
         _ => artifact_schema_for_tool(tool),
     }
 }
 
-fn halstead_schema() -> Value {
-    json!({
-        "type": ["object", "null"],
-        "required": ["distinct_operators", "total_operators", "distinct_operands", "total_operands", "vocabulary", "length", "volume", "difficulty", "effort"],
-        "properties": property_groups(json!({"volume": {"type": "number", "minimum": 0}}), &[
-            ("distinct_operators total_operators distinct_operands total_operands vocabulary length", json!({"type": "integer", "minimum": 0})),
-            ("difficulty effort", json!({"type": ["number", "null"], "minimum": 0})),
-        ])
-    })
-}
-
 fn artifact_schema_for_tool(tool: &MeasureTool) -> Value {
-    let payload = match tool {
-        MeasureTool::Hotspots => hotspot_schema(),
-        tool => other_payload_schema(tool),
-    };
-    let mut schema = envelope_schema(tool, payload);
+    let mut schema = envelope_schema(tool, other_payload_schema(tool));
     if matches!(tool, MeasureTool::ApiHealth) {
         schema["properties"]["api_policy_coverage"] = json!({"type": "object", "required": ["model_version", "contract_digest", "documentation_model_version", "rule_id", "counting_unit", "inventory_complete", "source_file_count", "source_files", "files"],
             "properties": {"model_version": {"const": 1}, "contract_digest": {"type": "string"}, "documentation_model_version": {"const": 2}, "rule_id": {"const": crate::findings::api::DOCS_RULE},
@@ -240,50 +240,6 @@ fn artifact_schema_for_tool(tool: &MeasureTool) -> Value {
                 "files": {"type": "array", "items": {"type": "object", "required": ["path", "status", "counting_unit"], "properties": {"status": {"enum": ["complete", "incomplete", "out-of-scope"]}}}}}});
     }
     schema
-}
-
-fn hotspot_schema() -> Value {
-    array_schema(
-        "hotspots.json",
-        "name kind module_key score quality_score score_components measurement_confidence",
-        property_groups(
-            json!({
-                "kind": {"type": "string", "enum": ["module", "function"]},
-                "risk_level": {"type": "string", "enum": ["normal", "watch", "high", "extreme", "unknown"]},
-                "cyclomatic_complexity": {"type": "integer", "minimum": 1},
-                "complexity_metric_model_id": {"type": "string", "const": "rqlens.rust_standard_complexity"},
-                "complexity_metric_model_version": {"type": "integer", "const": 2},
-                "halstead_metric_model_id": {"type": "string", "const": "rqlens.rust_halstead"},
-                "halstead_metric_model_version": {"type": "integer", "const": 1},
-                "halstead_scope": {"type": "string", "enum": ["file", "function_signature_and_body"]},
-                "halstead_status": {"type": "string", "enum": ["measured", "unavailable"]},
-                "halstead": halstead_schema(),
-                "syntax_backend": {"type": "string", "enum": ["tree-sitter-rust", "text"]},
-                "evidence_status": {"type": "string", "enum": ["partial"]},
-                "score_components": {"type": "array", "items": {"type": "object"}},
-                "measurement_confidence": measurement_confidence_schema(),
-            }),
-            &[
-                (
-                    "name module_key module_id package_name target_name identity_backend parse_status",
-                    json!({"type": "string"}),
-                ),
-                ("score quality_score", json!({"type": ["number", "null"]})),
-                (
-                    "cognitive_complexity syntax_error_count",
-                    json!({"type": "integer", "minimum": 0}),
-                ),
-                (
-                    "cyclomatic_complexity_sum cyclomatic_complexity_max cognitive_complexity_sum cognitive_complexity_max",
-                    json!({"type": ["integer", "null"], "minimum": 0}),
-                ),
-                (
-                    "cyclomatic_complexity_average cognitive_complexity_average halstead_effort",
-                    json!({"type": ["number", "null"], "minimum": 0}),
-                ),
-            ],
-        ),
-    )
 }
 
 fn other_payload_schema(tool: &MeasureTool) -> Value {

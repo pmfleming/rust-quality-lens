@@ -8,13 +8,18 @@ use crate::facts::{ModuleGraph, ModuleInfo, RunContext};
 use crate::measurement::{map_layer_color, map_model_metadata, option_json};
 use crate::util::normalize_slashes;
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
+pub(super) fn produce(
+    config: &LensConfig,
+    context: &RunContext,
+    evidence: &crate::store::Transaction<'_>,
+) -> Result<Value> {
     let graph = context.module_graph();
     let evidence = MapEvidence::load(
         config,
         graph,
         &context.snapshot.fingerprint,
         &context.snapshot.output_dir,
+        evidence,
     );
     let architecture_evaluation = config.architecture.evaluate(graph);
     let mut nodes = Vec::new();

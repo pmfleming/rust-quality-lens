@@ -42,8 +42,9 @@ impl MapEvidence {
         graph: &ModuleGraph,
         fingerprint: &Value,
         output_dir: &std::path::Path,
+        evidence: &crate::store::Transaction<'_>,
     ) -> Self {
-        let mut artifacts = MapArtifacts::load(config, fingerprint);
+        let mut artifacts = MapArtifacts::load(config, fingerprint, evidence);
         for read in &mut artifacts.reads {
             read.path = output_dir.join(read.name);
         }
@@ -157,13 +158,25 @@ pub(crate) struct MapArtifacts {
 }
 
 impl MapArtifacts {
-    pub(crate) fn load(config: &LensConfig, fingerprint: &Value) -> Self {
-        let hotspot_read = read_artifact(config, "hotspots.json", true, fingerprint);
+    pub(crate) fn load(
+        config: &LensConfig,
+        fingerprint: &Value,
+        evidence: &crate::store::Transaction<'_>,
+    ) -> Self {
+        let digest = fingerprint["digest"].as_str().unwrap_or_default();
+        let hotspot_read = stored_read(evidence, "hotspots", "hotspots.json", true, digest);
         let correctness_read = read_artifact(config, "correctness_review.json", true, fingerprint);
         let locality_read = read_artifact(config, "locality_metrics.json", true, fingerprint);
         let leverage_read = read_artifact(config, "leverage_metrics.json", true, fingerprint);
         let coverage_read = read_artifact(config, "coverage.json", false, fingerprint);
-        let hotspots = hotspot_read.value.as_ref().map(indices::hotspot_index);
+        let hotspots = (hotspot_read.status != "missing")
+            .then(|| {
+                evidence
+                    .rows::<crate::schema::ModuleHotspot>("hotspots")
+                    .ok()
+            })
+            .flatten()
+            .map(|rows| indices::hotspot_index(&rows));
         let correctness = correctness_read
             .value
             .as_ref()
@@ -291,6 +304,31 @@ pub(super) fn artifact_payload(value: &Value) -> &Value {
         .get("records")
         .or_else(|| value.get("data"))
         .unwrap_or(value)
+}
+
+/// Status of a tool published as typed rows, as a map input.
+fn stored_read(
+    evidence: &crate::store::Transaction<'_>,
+    tool: &str,
+    name: &'static str,
+    required: bool,
+    digest: &str,
+) -> ArtifactRead {
+    use crate::contracts::InputStatus;
+    let state = crate::evidence::state_in(evidence, tool, digest);
+    ArtifactRead {
+        name,
+        path: PathBuf::from(crate::store::FILE_NAME),
+        required,
+        status: match state.status {
+            InputStatus::Available => "available",
+            InputStatus::Missing => "missing",
+            InputStatus::Stale => "stale",
+            _ => "partial",
+        },
+        reason: state.reason,
+        value: None,
+    }
 }
 
 fn artifact_read(

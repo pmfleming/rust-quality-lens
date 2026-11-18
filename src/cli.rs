@@ -25,6 +25,10 @@ pub(crate) enum Commands {
     DesignReview(DesignReviewArgs),
     #[command(name = "artifact-schema")]
     ArtifactSchema(ArtifactSchemaArgs),
+    /// Run a read-only SQL query against the evidence database; prints JSON rows.
+    Query(QueryArgs),
+    /// Print the evidence database schema (every table and column).
+    Schema,
     /// Produce practice evidence only; failed child checks do not fail report publication.
     Verify(ConfigArgs),
     /// Produce fresh evidence and enforce policy (unlike report-only verify).
@@ -41,6 +45,17 @@ pub(crate) enum Commands {
     Telemetry(TelemetryArgs),
     Ingest(IngestArgs),
     Validate(ValidationArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct QueryArgs {
+    /// SQL to run, for example `SELECT path, score FROM module_hotspot`.
+    pub(crate) sql: String,
+    #[arg(long, conflicts_with = "output_dir")]
+    pub(crate) config: Option<PathBuf>,
+    /// Read the evidence database in this directory instead of the configured one.
+    #[arg(long)]
+    pub(crate) output_dir: Option<PathBuf>,
 }
 
 #[derive(Args)]

@@ -4,16 +4,14 @@ use std::collections::BTreeMap;
 use crate::artifacts::{artifact_payload, first_f64, module_from_record};
 use crate::risk_model::CorrectnessFacts;
 
-pub(super) fn hotspot_index(value: &Value) -> BTreeMap<String, f64> {
-    artifact_payload(value)
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| row["kind"].as_str().is_none_or(|kind| kind == "module"))
-        .filter_map(|row| {
-            let module = module_from_record(row)?;
-            let score = first_f64(row, &["score", "quality_score", "complexity_score"])?;
-            Some((module, score))
+pub(super) fn hotspot_index(rows: &[crate::schema::ModuleHotspot]) -> BTreeMap<String, f64> {
+    rows.iter()
+        .filter_map(|row| Some((row, row.score?)))
+        .flat_map(|(row, score)| {
+            [
+                (row.module_id.clone(), score),
+                (row.module_key.clone(), score),
+            ]
         })
         .collect()
 }

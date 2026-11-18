@@ -43,8 +43,7 @@ pub(crate) fn validate_artifact(file: &str, value: &Value) -> Result<super::Arti
     let array_payload = matches!(
         tool,
         Some(
-            MeasureTool::Hotspots
-                | MeasureTool::Clones
+            MeasureTool::Clones
                 | MeasureTool::EscapeHatches
                 | MeasureTool::Reliability
                 | MeasureTool::ApiHealth

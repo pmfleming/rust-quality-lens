@@ -42,34 +42,12 @@ impl Evidence {
 
     /// Whether `tool` has current, complete evidence.
     pub(crate) fn state(&self, tool: &str) -> InputState {
-        let Some(artifact) = self.artifacts.get(tool) else {
-            return InputState::new(
-                InputStatus::Missing,
-                Some(format!("{tool} has not been measured")),
-            );
-        };
-        if artifact.input_digest != self.current_digest {
-            return InputState::new(
-                InputStatus::Stale,
-                Some(format!(
-                    "{tool} was measured from different inputs; rerun measurement"
-                )),
-            );
-        }
-        if !artifact.input_complete || !artifact.complete {
-            let gaps = self
-                .rows::<ArtifactGap>(tool)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|gap| gap.kind != "required")
-                .map(|gap| gap.detail)
-                .collect::<Vec<_>>();
-            return InputState::new(
-                InputStatus::Partial,
-                (!gaps.is_empty()).then(|| gaps.join("; ")),
-            );
-        }
-        InputState::new(InputStatus::Available, None)
+        classify(
+            tool,
+            self.artifacts.get(tool),
+            || self.rows::<ArtifactGap>(tool).unwrap_or_default(),
+            &self.current_digest,
+        )
     }
 
     pub(crate) fn rows<T: Table>(&self, tool: &str) -> Result<Vec<T>> {
@@ -83,4 +61,57 @@ impl Evidence {
     pub(crate) fn checks(&self) -> Result<Vec<PracticeCheck>> {
         self.store.rows("practices")
     }
+}
+
+/// Availability of one tool's artifact row against the current input digest.
+pub(crate) fn classify(
+    tool: &str,
+    artifact: Option<&Artifact>,
+    gaps: impl FnOnce() -> Vec<ArtifactGap>,
+    current_digest: &str,
+) -> InputState {
+    let Some(artifact) = artifact else {
+        return InputState::new(
+            InputStatus::Missing,
+            Some(format!("{tool} has not been measured")),
+        );
+    };
+    if artifact.input_digest != current_digest {
+        return InputState::new(
+            InputStatus::Stale,
+            Some(format!(
+                "{tool} was measured from different inputs; rerun measurement"
+            )),
+        );
+    }
+    if !artifact.input_complete || !artifact.complete {
+        let gaps = gaps()
+            .into_iter()
+            .filter(|gap| gap.kind != "required")
+            .map(|gap| gap.detail)
+            .collect::<Vec<_>>();
+        return InputState::new(
+            InputStatus::Partial,
+            (!gaps.is_empty()).then(|| gaps.join("; ")),
+        );
+    }
+    InputState::new(InputStatus::Available, None)
+}
+
+/// Availability of `tool` as seen inside a transaction (current run included).
+pub(crate) fn state_in(
+    transaction: &crate::store::Transaction<'_>,
+    tool: &str,
+    current_digest: &str,
+) -> InputState {
+    let artifact = transaction
+        .rows::<Artifact>(tool)
+        .ok()
+        .and_then(|mut rows| rows.pop());
+    classify(
+        tool,
+        artifact.as_ref(),
+        || transaction.rows::<ArtifactGap>(tool).unwrap_or_default(),
+        current_digest,
+    )
 }

@@ -5,6 +5,16 @@ baseline=quality-baseline.json
 analysis=target/analysis
 
 metric() { jq -r ".$1" "$baseline"; }
+rqlens=${RQLENS:-cargo run --quiet --locked --bin rqlens --}
+# One numeric value from the evidence database.
+sql() { $rqlens query "$1" | jq -r '.[0].v // 0'; }
+require_at_most() {
+  local value=$1 maximum=$2 message=$3
+  if ! jq -en --argjson v "$value" --argjson m "$maximum" '$v <= $m' >/dev/null; then
+    echo "self-metric regression: $message ($value > $maximum)" >&2
+    exit 1
+  fi
+}
 require() {
   local file=$1 expression=$2 message=$3
   if ! jq -e "$expression" "$file" >/dev/null; then
@@ -22,18 +32,10 @@ max_clones=$(metric max_token_clone_records)
 max_duplication=$(metric max_duplication_percent)
 min_locality=$(metric min_map_locality_score)
 
-require "$analysis/hotspots.json" \
-  "([.records[] | select(.kind == \"function\") | .score] | max // 0) <= $max_hotspot" \
-  "function hotspot exceeds $max_hotspot"
-require "$analysis/hotspots.json" \
-  "([.records[] | select(.kind == \"function\") | .cyclomatic_complexity] | max // 0) <= $max_cyclomatic" \
-  "function cyclomatic complexity exceeds $max_cyclomatic"
-require "$analysis/hotspots.json" \
-  "([.records[] | select(.kind == \"function\") | .cognitive_complexity] | max // 0) <= $max_cognitive" \
-  "function cognitive complexity exceeds $max_cognitive"
-require "$analysis/hotspots.json" \
-  "([.records[] | select(.kind == \"module\") | .sloc] | add // 0) <= $max_source_lines" \
-  "source nonblank line count exceeds $max_source_lines"
+require_at_most "$(sql "SELECT max(score) AS v FROM function_hotspot")" "$max_hotspot" "function hotspot"
+require_at_most "$(sql "SELECT max(cyclomatic_complexity) AS v FROM function_hotspot")" "$max_cyclomatic" "function cyclomatic complexity"
+require_at_most "$(sql "SELECT max(cognitive_complexity) AS v FROM function_hotspot")" "$max_cognitive" "function cognitive complexity"
+require_at_most "$(sql "SELECT sum(sloc) AS v FROM module_hotspot")" "$max_source_lines" "source nonblank line count"
 require "$analysis/rust_escape_hatches.json" \
   '.summary.record_count == 0' 'escape hatch detected'
 require "$analysis/clones.json" \

@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 
 use crate::config::LensConfig;
 use crate::facts::RunContext;
+use crate::measurement::Produced;
+use crate::store::Transaction;
 use crate::tool::MeasureTool;
 
 pub(crate) mod api_health;
@@ -48,13 +50,19 @@ fn with_fact_identity(fact: &crate::facts::FileFacts, mut record: Value) -> Valu
     record
 }
 
+/// Runs one producer. `evidence` sees rows already written in this run, so
+/// dependent producers read the current run rather than older evidence.
 pub(crate) fn produce_measurement(
     tool: &MeasureTool,
     config: &LensConfig,
     context: &RunContext,
-) -> Result<Value> {
-    match tool {
-        MeasureTool::Hotspots => hotspots::produce(config, context),
+    evidence: &Transaction<'_>,
+) -> Result<Produced> {
+    if *tool == MeasureTool::Hotspots {
+        return Ok(hotspots::produce(context));
+    }
+    document(match tool {
+        MeasureTool::Hotspots => unreachable!("typed above"),
         MeasureTool::Clones => clones::produce(config, context),
         MeasureTool::EscapeHatches => escape_hatches::produce(config, context),
         MeasureTool::TypeHealth => type_health::produce(config, context),
@@ -72,10 +80,14 @@ pub(crate) fn produce_measurement(
         MeasureTool::Locality => topology::locality(context),
         MeasureTool::Leverage => topology::leverage(context),
         MeasureTool::ModuleCohesion => cohesion::produce(config, context),
-        MeasureTool::Map => map::produce(config, context),
+        MeasureTool::Map => map::produce(config, context, evidence),
         MeasureTool::Coverage => coverage::produce(config, context),
         MeasureTool::FunctionRisk => function_risk::produce(config, context),
         MeasureTool::Practices => practices::produce(config, context),
         MeasureTool::All => unreachable!(),
-    }
+    })
+}
+
+fn document(value: Result<Value>) -> Result<Produced> {
+    value.map(Produced::Document)
 }

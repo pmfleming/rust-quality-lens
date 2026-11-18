@@ -1,125 +1,153 @@
 //! Every evidence table, declared once. `TABLES` is the complete schema.
-use crate::store::{TableSpec, table};
+mod hotspots;
+pub(crate) use hotspots::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
+
+use crate::store::{Table, TableSpec};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-table! {
-    /// One row per published tool: provenance, toolchain and completeness.
-    pub(crate) struct Artifact in "artifact" {
-        complete: bool,
-        confidence_scope: Option<String>,
-        inventory_scope: Option<String>,
-        measured_at: String,
-        generator_version: String,
-        input_digest: String,
-        input_complete: bool,
-        model_id: String,
-        model_version: i64,
-        rustc_version: Option<String>,
-        rustc_release: Option<String>,
-        cargo_version: Option<String>,
-        host: Option<String>,
-        llvm_version: Option<String>,
-        declared_rust_version: Option<String>,
-        pinned_channel: Option<String>,
-    }
+/// One row per published tool: provenance, toolchain and completeness.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Artifact {
+    pub(crate) complete: bool,
+    pub(crate) confidence_scope: Option<String>,
+    pub(crate) inventory_scope: Option<String>,
+    pub(crate) measured_at: String,
+    pub(crate) generator_version: String,
+    pub(crate) input_digest: String,
+    pub(crate) input_complete: bool,
+    pub(crate) model_id: String,
+    pub(crate) model_version: i64,
+    pub(crate) rustc_version: Option<String>,
+    pub(crate) rustc_release: Option<String>,
+    pub(crate) cargo_version: Option<String>,
+    pub(crate) host: Option<String>,
+    pub(crate) llvm_version: Option<String>,
+    pub(crate) declared_rust_version: Option<String>,
+    pub(crate) pinned_channel: Option<String>,
 }
 
-table! {
-    /// Why an artifact is partial, or what it required. `kind` is one of
-    /// `required`, `missing`, `stale` or `unsupported`.
-    pub(crate) struct ArtifactGap in "artifact_gap" {
-        kind: String,
-        detail: String,
-    }
+impl Table for Artifact {
+    const NAME: &'static str = "artifact";
 }
 
-table! {
-    /// Observed input counts behind an artifact's completeness decision.
-    pub(crate) struct ArtifactInput in "artifact_input" {
-        name: String,
-        count: Option<i64>,
-        text: Option<String>,
-    }
+/// Why an artifact is partial, or what it required. `kind` is one of
+/// `required`, `missing`, `stale` or `unsupported`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ArtifactGap {
+    pub(crate) kind: String,
+    pub(crate) detail: String,
 }
 
-table! {
-    /// One finding from any producer. `detail` holds rule-specific fields as
-    /// JSON for display only; policy, SARIF and scoring never read it.
-    pub(crate) struct Finding in "finding" {
-        id: String,
-        identity_version: String,
-        rule_id: String,
-        message: String,
-        severity: String,
-        disposition: Option<String>,
-        status: Option<String>,
-        category: Option<String>,
-        kind: Option<String>,
-        scope: Option<String>,
-        path: Option<String>,
-        line: Option<i64>,
-        column: Option<i64>,
-        package_name: Option<String>,
-        target_name: Option<String>,
-        module_key: Option<String>,
-        help_uri: Option<String>,
-        counting_unit: Option<String>,
-        policy_selected: bool,
-        detail: Option<String>,
-    }
+impl Table for ArtifactGap {
+    const NAME: &'static str = "artifact_gap";
 }
 
-table! {
-    /// One executed or skipped practice check (rustfmt, clippy, tests, ...).
-    pub(crate) struct PracticeCheck in "practice_check" {
-        rule_id: String,
-        title: String,
-        status: String,
-        severity: String,
-        category: String,
-        help_uri: Option<String>,
-        tool_name: Option<String>,
-        tool_version: Option<String>,
-        command: Option<String>,
-        exit_code: Option<i64>,
-        duration_ms: Option<i64>,
-        reason: Option<String>,
-        lint_profile: Option<String>,
-    }
+/// Observed input counts behind an artifact's completeness decision.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ArtifactInput {
+    pub(crate) name: String,
+    pub(crate) count: Option<i64>,
+    pub(crate) text: Option<String>,
 }
 
-table! {
-    /// Outcome of the latest `check` or `enforce`.
-    pub(crate) struct PolicyOutcome in "policy_outcome" {
-        passed: bool,
-        enabled_policies: String,
-        failed_policies: String,
-        max_total_score: f64,
-    }
+impl Table for ArtifactInput {
+    const NAME: &'static str = "artifact_input";
 }
 
-table! {
-    /// One configured policy rule evaluation from the latest check.
-    pub(crate) struct PolicyRule in "policy_rule" {
-        rule_id: String,
-        level: String,
-        maximum: i64,
-        counting_unit: Option<String>,
-        observed: Option<i64>,
-        excluded: i64,
-        status: String,
-        reason: Option<String>,
-    }
+/// One finding from any producer. `detail` holds rule-specific fields as
+/// JSON for display only; policy, SARIF and scoring never read it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Finding {
+    pub(crate) id: String,
+    pub(crate) identity_version: String,
+    pub(crate) rule_id: String,
+    pub(crate) message: String,
+    pub(crate) severity: String,
+    pub(crate) disposition: Option<String>,
+    pub(crate) status: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) kind: Option<String>,
+    pub(crate) scope: Option<String>,
+    pub(crate) path: Option<String>,
+    pub(crate) line: Option<i64>,
+    pub(crate) column: Option<i64>,
+    pub(crate) package_name: Option<String>,
+    pub(crate) target_name: Option<String>,
+    pub(crate) module_key: Option<String>,
+    pub(crate) help_uri: Option<String>,
+    pub(crate) counting_unit: Option<String>,
+    pub(crate) policy_selected: bool,
+    pub(crate) detail: Option<String>,
 }
 
-table! {
-    /// One unmet evidence requirement from the latest check.
-    pub(crate) struct PolicyInputFailure in "policy_input_failure" {
-        policy: String,
-        artifact: Option<String>,
-        status: String,
-        reason: Option<String>,
-    }
+impl Table for Finding {
+    const NAME: &'static str = "finding";
+}
+
+/// One executed or skipped practice check (rustfmt, clippy, tests, ...).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PracticeCheck {
+    pub(crate) rule_id: String,
+    pub(crate) title: String,
+    pub(crate) status: String,
+    pub(crate) severity: String,
+    pub(crate) category: String,
+    pub(crate) help_uri: Option<String>,
+    pub(crate) tool_name: Option<String>,
+    pub(crate) tool_version: Option<String>,
+    pub(crate) command: Option<String>,
+    pub(crate) exit_code: Option<i64>,
+    pub(crate) duration_ms: Option<i64>,
+    pub(crate) reason: Option<String>,
+    pub(crate) lint_profile: Option<String>,
+}
+
+impl Table for PracticeCheck {
+    const NAME: &'static str = "practice_check";
+}
+
+/// Outcome of the latest `check` or `enforce`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PolicyOutcome {
+    pub(crate) passed: bool,
+    pub(crate) enabled_policies: String,
+    pub(crate) failed_policies: String,
+    pub(crate) max_total_score: f64,
+}
+
+impl Table for PolicyOutcome {
+    const NAME: &'static str = "policy_outcome";
+}
+
+/// One configured policy rule evaluation from the latest check.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PolicyRule {
+    pub(crate) rule_id: String,
+    pub(crate) level: String,
+    pub(crate) maximum: i64,
+    pub(crate) counting_unit: Option<String>,
+    pub(crate) observed: Option<i64>,
+    pub(crate) excluded: i64,
+    pub(crate) status: String,
+    pub(crate) reason: Option<String>,
+}
+
+impl Table for PolicyRule {
+    const NAME: &'static str = "policy_rule";
+}
+
+/// One unmet evidence requirement from the latest check.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PolicyInputFailure {
+    pub(crate) policy: String,
+    pub(crate) artifact: Option<String>,
+    pub(crate) status: String,
+    pub(crate) reason: Option<String>,
+}
+
+impl Table for PolicyInputFailure {
+    const NAME: &'static str = "policy_input_failure";
 }
 
 /// The complete set of tables in `lens.db`.
@@ -132,6 +160,10 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<PolicyOutcome>(),
     TableSpec::of::<PolicyRule>(),
     TableSpec::of::<PolicyInputFailure>(),
+    TableSpec::of::<ModuleHotspot>(),
+    TableSpec::of::<FunctionHotspot>(),
+    TableSpec::of::<ScoreComponent>(),
+    TableSpec::of::<Halstead>(),
 ];
 
 /// Header rows describing one published artifact.

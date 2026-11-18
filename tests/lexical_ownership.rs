@@ -26,9 +26,21 @@ fn measure(source: &str) -> Result<Value> {
         "source_roots=['src']\n[rust]\nidentity_resolution='disabled'\n",
     )?;
     let document = support::measure(root.path(), "type-health", "type_health.json")?;
-    let syntax = support::measure(root.path(), "hotspots", "hotspots.json")?;
+    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .args(["measure", "hotspots", "--config"])
+        .arg(root.path().join("rqlens.toml"))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     // Owner uncertainty belongs to type evidence, not successfully parsed bodies.
-    assert_eq!(syntax["measurement_confidence"]["complete"], true);
+    let syntax = support::query(
+        root.path(),
+        "SELECT complete FROM artifact WHERE tool = 'hotspots'",
+    )?;
+    assert_eq!(syntax[0]["complete"], 1);
     Ok(document)
 }
 

@@ -18,6 +18,18 @@ pub(super) fn run(command: Commands) -> Result<()> {
             print_json(&crate::design_review::inspect(args.action, args.config)?)
         }
         Commands::ArtifactSchema(args) => print_json(&artifact_schemas(&args.tool)),
+        Commands::Query(args) => {
+            let directory = match args.output_dir {
+                Some(directory) => directory,
+                None => LensConfig::load(args.config)?.output_dir,
+            };
+            let rows = crate::store::Store::open(&directory)?.query_json(&args.sql)?;
+            print_json(&serde_json::Value::Array(rows))
+        }
+        Commands::Schema => {
+            println!("{}", crate::store::schema()?);
+            Ok(())
+        }
         _ => unreachable!("non-inspection command routed to inspection handler"),
     }
 }

@@ -5,7 +5,7 @@ use crate::cli::Commands;
 use crate::config::LensConfig;
 use crate::{policy, review, sarif};
 
-mod measure;
+pub(crate) mod measure;
 
 fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
     use crate::policy::FailPolicy;

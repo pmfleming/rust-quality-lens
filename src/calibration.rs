@@ -7,10 +7,8 @@ use std::process::Command;
 
 use crate::artifacts::artifact_payload;
 use crate::config::LensConfig;
-use crate::contracts::artifact_document;
 use crate::facts::RunContext;
 use crate::measurement::{MODEL_ID, MODEL_VERSION};
-use crate::producers;
 use crate::tool::MeasureTool;
 use crate::util::{bundled_helper_manifest, round2, write_json};
 
@@ -191,19 +189,21 @@ fn calibration_payloads(
     config: &LensConfig,
     context: &RunContext,
 ) -> Result<BTreeMap<String, Value>> {
-    let mut payloads = BTreeMap::new();
-    let mut publications = Vec::new();
-    for tool in &CALIBRATION_TOOLS {
-        let payload = producers::produce_measurement(tool, config, context)?;
-        publications.push(crate::measurement::Publication::new(
-            tool.name(),
-            tool.output_file(),
-            artifact_document(tool, config, context, payload.clone())?,
-        ));
-        payloads.insert(tool.name(), payload);
-    }
-    crate::measurement::publish(config, &context.snapshot, &publications)?;
-    Ok(payloads)
+    let store = crate::store::Store::open(&config.output_dir)?;
+    let views = store.transaction(|transaction| {
+        let views = crate::commands::project::measure::measure_into(
+            transaction,
+            config,
+            context,
+            &CALIBRATION_TOOLS,
+        )?;
+        context.snapshot.ensure_unchanged(config)?;
+        Ok(views)
+    })?;
+    Ok(views
+        .into_iter()
+        .map(|(tool, view)| (tool.name(), view))
+        .collect())
 }
 
 fn project_report(
@@ -334,12 +334,16 @@ fn calibration_source_roots(root: &Path) -> Vec<PathBuf> {
     roots
 }
 
-fn scores_where(rows: &Value, kind: &str, field: &str) -> Vec<f64> {
-    artifact_payload(rows)
+/// Hotspot rows of one kind (`function` or `module`) from the typed view.
+fn hotspot_rows<'a>(hotspots: &'a Value, kind: &str) -> impl Iterator<Item = &'a Value> {
+    hotspots[format!("{kind}_hotspot")]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|row| row["kind"] == kind)
+}
+
+fn scores_where(rows: &Value, kind: &str, field: &str) -> Vec<f64> {
+    hotspot_rows(rows, kind)
         .filter_map(|row| row[field].as_f64())
         .collect()
 }
@@ -354,11 +358,7 @@ fn map_scores(map: &Value, field: &str) -> Vec<f64> {
 }
 
 fn top_hotspots(rows: &Value, kind: &str, limit: usize) -> Vec<Value> {
-    let mut rows = artifact_payload(rows)
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| row["kind"] == kind)
+    let mut rows = hotspot_rows(rows, kind)
         .filter_map(|row| Some((row["score"].as_f64()?, row)))
         .collect::<Vec<_>>();
     rows.sort_by(|left, right| right.0.total_cmp(&left.0));
@@ -366,10 +366,10 @@ fn top_hotspots(rows: &Value, kind: &str, limit: usize) -> Vec<Value> {
         .take(limit)
         .map(|(score, row)| {
             json!({
-                "name": row["name"],
+                "name": if kind == "function" { &row["qualified_name"] } else { &row["path"] },
                 "module_key": row["module_key"],
                 "path": row["path"],
-                "start_line": row["start_line"],
+                "start_line": row.get("start_line").cloned().unwrap_or(json!(1)),
                 "score": score,
             })
         })

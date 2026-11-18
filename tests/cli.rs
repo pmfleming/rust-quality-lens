@@ -55,6 +55,24 @@ fn read_document(path: impl AsRef<Path>) -> anyhow::Result<Value> {
         .context("json should parse")
 }
 
+/// Rows from the evidence database in `analysis`, through the public CLI.
+fn query(analysis: &Path, sql: &str) -> anyhow::Result<Vec<Value>> {
+    let output = run(&[
+        "query",
+        "--output-dir",
+        analysis.to_str().context("analysis path")?,
+        sql,
+    ])?;
+    serde_json::from_slice(&output.stdout).context("query rows should parse")
+}
+
+fn query_one(analysis: &Path, sql: &str) -> anyhow::Result<Value> {
+    query(analysis, sql)?
+        .into_iter()
+        .next()
+        .with_context(|| format!("no rows for {sql}"))
+}
+
 fn fixture_root(name: &str) -> anyhow::Result<PathBuf> {
     let root = repo_root().join("target/test-fixtures").join(name);
     if root.exists() {
@@ -199,16 +217,10 @@ fn write_architecture_fixture(name: &str, artifacts: bool) -> anyhow::Result<Pat
         std::thread::sleep(std::time::Duration::from_millis(20));
         let analysis = root.join("target").join("analysis");
         fs::create_dir_all(&analysis).context("analysis dir should be created")?;
-        fs::write(
-            analysis.join("hotspots.json"),
-            serde_json::to_string(&serde_json::json!([
-                {"module_key": "lib", "score": 1.0},
-                {"module_key": "domain", "score": 10.0},
-                {"module_key": "service", "score": 20.0}
-            ]))
-            .context("fixture value")?,
-        )
-        .context("hotspots should be written")?;
+        measure_fixture(
+            "hotspots",
+            root.join("rqlens.toml").to_str().context("fixture value")?,
+        )?;
         fs::write(
             analysis.join("correctness_review.json"),
             serde_json::to_string(&serde_json::json!({
@@ -236,7 +248,6 @@ fn wrap_fixture_artifacts(root: &Path) -> anyhow::Result<()> {
     )?;
     let template = read_document(analysis.join("api_health.json"))?;
     for (file, tool) in [
-        ("hotspots.json", "hotspots"),
         ("correctness_review.json", "correctness-run"),
         ("locality_metrics.json", "locality"),
         ("leverage_metrics.json", "leverage"),
@@ -432,8 +443,11 @@ fn calibration_publishes_real_corpus_evidence_without_overwriting_colliding_proj
     );
     assert_eq!(report["risk_model_v5_candidate"]["status"], "deferred");
     for name in ["single", "workspace_core_v1"] {
-        let measured = read_document(output.join(name).join("hotspots.json"))?;
-        assert_eq!(measured["measurement_confidence"]["complete"], true);
+        let measured = query_one(
+            &output.join(name),
+            "SELECT complete FROM artifact WHERE tool = 'hotspots'",
+        )?;
+        assert_eq!(measured["complete"], 1);
     }
     rejected_calibration_preserves_report(&root, output_arg, &report)
 }
@@ -530,7 +544,6 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
     let payload: Value = serde_json::from_slice(&output.stdout)?;
     let properties = payload["properties"].as_object().context("fixture value")?;
     for file in [
-        "hotspots.json",
         "clones.json",
         "api_health.json",
         "rust_escape_hatches.json",
@@ -546,13 +559,9 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
         assert!(properties.contains_key(file), "missing schema for {file}");
     }
 
-    let hotspot_fields =
-        &properties["hotspots.json"]["properties"]["records"]["items"]["properties"];
-    assert_eq!(hotspot_fields["halstead_metric_model_version"]["const"], 1);
     assert!(
-        json_array(&hotspot_fields["halstead"]["required"])?
-            .iter()
-            .any(|field| field == "distinct_operands")
+        !properties.contains_key("hotspots.json"),
+        "hotspots are stored as tables"
     );
 
     let map_output = run(&["artifact-schema", "map"])?;
@@ -696,12 +705,11 @@ fn measurement_bundle_preserves_contracts_scores_and_attribution() -> anyhow::Re
 
 fn function_risk_uses_current_coverage(analysis: &Path) -> anyhow::Result<()> {
     // A fresh synthetic coverage artifact, not whatever a previous run left behind.
-    let mut document = read_document(analysis.join("hotspots.json"))?;
-    let function = json_array(&document["records"])?
-        .iter()
-        .find(|row| row["kind"] == "function")
-        .context("fixture value")?
-        .clone();
+    let mut document = read_document(analysis.join("correctness_review.json"))?;
+    let function = query_one(
+        analysis,
+        "SELECT path, start_line, qualified_name AS name, cyclomatic_complexity FROM function_hotspot LIMIT 1",
+    )?;
     let root = repo_root().join("tests/fixtures/mini_rust_project");
     let path = Path::new(function["path"].as_str().context("fixture value")?)
         .strip_prefix(&root)
@@ -746,36 +754,33 @@ fn function_risk_uses_current_coverage(analysis: &Path) -> anyhow::Result<()> {
 }
 
 fn generated_artifacts_keep_expected_top_level_shapes(analysis: &Path) -> anyhow::Result<()> {
-    let hotspots = read_json(analysis.join("hotspots.json"))?;
-    assert!(json_array(&hotspots)?.iter().all(|row| {
-        row.get("module_key").is_some()
-            && row.get("kind").is_some()
-            && row.get("score").is_some()
-            && row.get("score_components").is_some()
-            && row.get("measurement_confidence").is_some()
-    }));
-    let function = json_array(&hotspots)?
-        .iter()
-        .find(|row| row["kind"] == "function")
-        .context("function hotspot should be emitted")?;
+    let function = query_one(analysis, "SELECT * FROM function_hotspot LIMIT 1")?;
+    for key in ["module_key", "qualified_name", "score", "risk_level"] {
+        assert!(function.get(key).is_some(), "missing function column {key}");
+    }
     assert!(function["cyclomatic_complexity"].as_u64().is_some());
     assert!(function["cognitive_complexity"].as_u64().is_some());
-    assert_eq!(
-        function["complexity_metric_model_id"],
-        "rqlens.rust_standard_complexity"
-    );
-    let module = json_array(&hotspots)?
-        .iter()
-        .find(|row| row["kind"] == "module")
-        .context("module hotspot should be emitted")?;
-    assert!(module["cyclomatic_complexity_sum"].as_u64().is_some());
-    assert!(module["cognitive_complexity_sum"].as_u64().is_some());
-    for row in [function, module] {
-        assert_eq!(row["halstead_metric_model_id"], "rqlens.rust_halstead");
-        assert_eq!(row["halstead_metric_model_version"], 1);
-        assert_eq!(row["halstead_status"], "measured");
-        assert!(row["halstead"]["total_operators"].as_u64().is_some());
-        assert_eq!(row["halstead_effort"], row["halstead"]["effort"]);
+    let module = query_one(analysis, "SELECT * FROM module_hotspot LIMIT 1")?;
+    assert!(module["cyclomatic_sum"].as_u64().is_some());
+    assert!(module["cognitive_sum"].as_u64().is_some());
+    for (kind, subject) in [
+        ("function", &function["qualified_name"]),
+        ("module", &module["path"]),
+    ] {
+        let components = query(
+            analysis,
+            &format!(
+                "SELECT signal FROM score_component WHERE kind = '{kind}' AND subject = {subject}"
+            ),
+        )?;
+        assert_eq!(components.len(), 4, "{kind} score components");
+        let halstead = query_one(
+            analysis,
+            &format!(
+                "SELECT total_operators, effort FROM halstead WHERE kind = '{kind}' AND subject = {subject}"
+            ),
+        )?;
+        assert!(halstead["total_operators"].as_u64().is_some());
     }
     let correctness = read_json(analysis.join("correctness_review.json"))?;
     for key in ["version", "generated_from", "summary", "tests"] {
@@ -812,17 +817,13 @@ fn generated_artifacts_match_envelope_conformance_snapshot(analysis: &Path) -> a
 }
 
 fn normalized_measurements_match_golden_snapshot(analysis: &Path) -> anyhow::Result<()> {
-    let hotspots = read_json(analysis.join("hotspots.json"))?;
+    let hotspots = query(
+        analysis,
+        "SELECT module_key, max_function_score, p95_function_score, score FROM module_hotspot",
+    )?;
     let map = read_json(analysis.join("map.json"))?;
     let normalized = serde_json::json!({
-        "hotspots": hotspots.as_array().context("fixture value")?.iter()
-            .filter(|row| row["kind"] == "module")
-            .map(|row| serde_json::json!({
-            "module_key": row["module_key"],
-            "max_function_score": row["max_function_score"],
-            "p95_function_score": row["p95_function_score"],
-            "score": row["score"],
-        })).collect::<Vec<_>>(),
+        "hotspots": hotspots,
         "dependency_edges": map["graph"]["edges"].as_array().context("fixture value")?.iter()
             .filter(|edge| edge["data"]["kind"] == "dependency")
             .map(|edge| serde_json::json!([
@@ -1150,18 +1151,23 @@ fn telemetry_command_preserves_observed_operational_evidence() -> anyhow::Result
 }
 
 fn hotspots_report_syntax_fact_confidence(analysis: &Path) -> anyhow::Result<()> {
-    let payload = read_json(analysis.join("hotspots.json"))?;
-    let rows = json_array(&payload)?;
-    assert!(!rows.is_empty());
-    let confidence = &rows[0]["measurement_confidence"];
-    assert_eq!(confidence["complete"], true);
-    assert_eq!(confidence["partial"], false);
-    assert_eq!(confidence["confidence_scope"], "syntax_facts");
+    let artifact = query_one(
+        analysis,
+        "SELECT complete, confidence_scope FROM artifact WHERE tool = 'hotspots'",
+    )?;
+    assert_eq!(artifact["complete"], 1);
+    assert_eq!(artifact["confidence_scope"], "syntax_facts");
+    let gaps = query(
+        analysis,
+        "SELECT kind, detail FROM artifact_gap WHERE tool = 'hotspots'",
+    )?;
     assert_eq!(
-        confidence["required_inputs"],
-        serde_json::json!(["rust_source_files", "rust_syntax_facts"])
+        gaps,
+        vec![
+            serde_json::json!({"kind": "required", "detail": "rust_source_files"}),
+            serde_json::json!({"kind": "required", "detail": "rust_syntax_facts"}),
+        ]
     );
-    assert!(json_array(&confidence["missing_input"])?.is_empty());
 
     Ok(())
 }
@@ -1201,98 +1207,41 @@ fn halstead_counts_survive_the_helper_and_artifact_pipeline() -> anyhow::Result<
 }
 
 fn validate_halstead_report(root: &Path, expected: &Value) -> anyhow::Result<()> {
-    let payload = read_json(root.join("target/analysis/hotspots.json"))?;
-    let rows = json_array(&payload)?;
-    let with_paths = rows
+    let analysis = root.join("target/analysis");
+    let rows = query(
+        &analysis,
+        "SELECT kind, path, distinct_operators, total_operators, distinct_operands, total_operands, vocabulary, length, volume, difficulty, effort FROM halstead",
+    )?;
+    let nonempty = rows
         .iter()
-        .map(|row| Ok((row, row["path"].as_str().context("hotspot path")?)))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    let nonempty = with_paths
-        .iter()
-        .filter(|(_, path)| !path.ends_with("empty.rs"))
-        .map(|(row, _)| *row)
+        .filter(|row| {
+            !row["path"]
+                .as_str()
+                .unwrap_or_default()
+                .ends_with("empty.rs")
+        })
         .collect::<Vec<_>>();
     assert_eq!(nonempty.len(), 2);
     for row in nonempty {
-        assert_eq!(&row["halstead"], expected);
-        assert_eq!(row["halstead_effort"], expected["effort"]);
-        assert_eq!(row["halstead_status"], "measured");
-        assert_eq!(
-            row["halstead_scope"],
-            if row["kind"] == "module" {
-                "file"
-            } else {
-                "function_signature_and_body"
-            }
-        );
+        let mut counts = row.clone();
+        if let Some(object) = counts.as_object_mut() {
+            object.remove("kind");
+            object.remove("path");
+        }
+        assert_eq!(&counts, expected);
     }
-    let empty = with_paths
+    let empty = rows
         .iter()
-        .find(|(_, path)| path.ends_with("empty.rs"))
-        .map(|(row, _)| *row)
-        .context("empty module hotspot")?;
-    assert_eq!(empty["halstead_status"], "measured");
-    assert_eq!(empty["halstead"]["length"], 0);
-    assert_eq!(empty["halstead_effort"], 0.0);
-    Ok(())
-}
-
-#[test]
-fn syntax_failures_preserve_partial_source_evidence() -> anyhow::Result<()> {
-    let fixture = write_syntax_error_fixture("partial-syntax-evidence")?;
-    let config = fixture.join("rqlens.toml").to_string_lossy().to_string();
-    run(&["measure", "hotspots", "--config", &config])?;
-
-    let payload = read_json(fixture.join("target/analysis/hotspots.json"))?;
-    let rows = payload.as_array().context("hotspots should be records")?;
-    let row = rows
-        .iter()
-        .find(|row| row["kind"] == "module")
-        .context("partial module row should be emitted")?;
-    assert_eq!(row["evidence_status"], "partial");
-    assert_eq!(row["syntax_backend"], "tree-sitter-rust");
-    assert!(
-        row["parse_status"]
-            .as_str()
-            .context("fixture value")?
-            .starts_with("parse_error:")
-    );
-    assert_eq!(row["sloc"], 4);
-    assert_eq!(row["cloc"], 2);
-    assert!(row["score"].is_null());
-    assert!(row["cyclomatic_complexity_sum"].as_u64().is_some());
-    let function = rows
-        .iter()
-        .find(|row| row["function_name"] == "recovered")
-        .context("tree-sitter should recover the valid function")?;
-    assert_eq!(function["evidence_status"], "partial");
-    assert_eq!(function["syntax_backend"], "tree-sitter-rust");
-    assert_eq!(function["cyclomatic_complexity"], 2);
-    assert_eq!(function["cognitive_complexity"], 2);
-    assert!(function["score"].is_null());
-    for partial in [row, function] {
-        assert_eq!(partial["halstead_status"], "unavailable");
-        assert!(partial.get("halstead").context("fixture value")?.is_null());
-        assert!(
-            partial
-                .get("halstead_effort")
-                .context("fixture value")?
-                .is_null()
-        );
-    }
-    assert_eq!(
-        row["measurement_confidence"]["observed_inputs"]["rust_syntax_fact_files"],
-        0
-    );
-    assert_eq!(
-        row["measurement_confidence"]["observed_inputs"]["partial_source_metric_files"],
-        1
-    );
-    assert_eq!(
-        row["measurement_confidence"]["observed_inputs"]["tree_sitter_fallback_files"],
-        1
-    );
-
+        .find(|row| {
+            row["path"]
+                .as_str()
+                .unwrap_or_default()
+                .ends_with("empty.rs")
+        })
+        .context("empty module halstead")?;
+    assert_eq!(empty["kind"], "module");
+    assert_eq!(empty["length"], 0);
+    assert_eq!(empty["effort"], 0.0);
     Ok(())
 }
 
@@ -1360,6 +1309,61 @@ fn clones_report_source_scan_confidence_without_syntax_fact_requirements() -> an
     assert_eq!(
         test_row["measurement_confidence"]["confidence_scope"],
         "syntax_facts"
+    );
+
+    Ok(())
+}
+#[test]
+fn syntax_failures_preserve_partial_source_evidence() -> anyhow::Result<()> {
+    let fixture = write_syntax_error_fixture("partial-syntax-evidence")?;
+    let config = fixture.join("rqlens.toml").to_string_lossy().to_string();
+    run(&["measure", "hotspots", "--config", &config])?;
+    let analysis = fixture.join("target/analysis");
+
+    let row = query_one(&analysis, "SELECT * FROM module_hotspot")?;
+    assert_eq!(row["syntax_backend"], "tree-sitter-rust");
+    assert!(
+        row["parse_status"]
+            .as_str()
+            .context("fixture value")?
+            .starts_with("parse_error:")
+    );
+    assert_eq!(row["sloc"], 4);
+    assert_eq!(row["cloc"], 2);
+    assert!(row["score"].is_null());
+    assert_eq!(row["risk_level"], "unknown");
+    assert!(row["cyclomatic_sum"].as_u64().is_some());
+    let function = query_one(
+        &analysis,
+        "SELECT * FROM function_hotspot WHERE function_name = 'recovered'",
+    )?;
+    assert_eq!(function["syntax_backend"], "tree-sitter-rust");
+    assert_eq!(function["cyclomatic_complexity"], 2);
+    assert_eq!(function["cognitive_complexity"], 2);
+    assert!(function["score"].is_null());
+    // Recovered syntax never yields Halstead counts or score components.
+    assert!(query(&analysis, "SELECT * FROM halstead")?.is_empty());
+    assert!(query(&analysis, "SELECT * FROM score_component")?.is_empty());
+    let observed = query(
+        &analysis,
+        "SELECT name, count FROM artifact_input WHERE tool = 'hotspots'",
+    )?;
+    for (name, count) in [
+        ("rust_syntax_fact_files", 0),
+        ("partial_source_metric_files", 1),
+        ("tree_sitter_fallback_files", 1),
+    ] {
+        assert!(
+            observed.contains(&serde_json::json!({"name": name, "count": count})),
+            "{name}: {observed:?}"
+        );
+    }
+    assert_eq!(
+        query_one(
+            &analysis,
+            "SELECT complete FROM artifact WHERE tool = 'hotspots'"
+        )?["complete"],
+        0
     );
 
     Ok(())

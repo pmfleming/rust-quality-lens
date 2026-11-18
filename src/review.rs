@@ -95,14 +95,18 @@ fn measure_snapshot(
     config: &LensConfig,
     context: &RunContext,
 ) -> Result<(Vec<serde_json::Value>, serde_json::Value)> {
-    let measurements = REVIEW_TOOLS
-        .iter()
-        .map(|tool| {
-            let mut payload = produce_measurement(tool, config, context)?;
-            crate::findings::normalize(config, &mut payload);
-            Ok(payload)
-        })
-        .collect::<Result<Vec<_>>>()?;
+    // Review measures in a scratch transaction: nothing replaces published evidence.
+    let store = crate::store::Store::open(&config.output_dir)?;
+    let measurements = store.scratch(|transaction| {
+        REVIEW_TOOLS
+            .iter()
+            .map(|tool| {
+                let mut payload = produce_measurement(tool, config, context, transaction)?.json();
+                crate::findings::normalize(config, &mut payload);
+                Ok(payload)
+            })
+            .collect::<Result<Vec<_>>>()
+    })?;
     let snapshot = comparison::snapshot(
         config,
         &measurements,
@@ -281,6 +285,31 @@ fn filter_payload(
                 object.insert(key.to_string(), serde_json::Value::Array(rows));
             }
             serde_json::Value::Object(object)
+        }
+        // Typed producers expose rows keyed by table: filter every table.
+        serde_json::Value::Object(object)
+            if object
+                .iter()
+                .all(|(key, value)| key == "measurement_confidence" || value.is_array()) =>
+        {
+            serde_json::Value::Object(
+                object
+                    .into_iter()
+                    .map(|(key, value)| match value {
+                        serde_json::Value::Array(rows) => (
+                            key,
+                            serde_json::Value::Array(
+                                rows.into_iter()
+                                    .filter(|row| {
+                                        row_matches_changed_file(project_root, row, measured_files)
+                                    })
+                                    .collect(),
+                            ),
+                        ),
+                        other => (key, other),
+                    })
+                    .collect(),
+            )
         }
         payload => payload,
     }

@@ -1,67 +1,86 @@
-//! Publish a measurement run in one store transaction, so an input change or
+//! Publish measurements in one store transaction, so an input change or
 //! producer failure cannot replace previous evidence with a partial run.
 use anyhow::{Result, ensure};
 use serde_json::Value;
 
+use super::{InputSnapshot, Rows};
 use crate::config::LensConfig;
 use crate::schema::Header;
-use crate::store::Store;
+use crate::store::Transaction;
 use crate::util::write_json;
 
 /// One tool's finished evidence awaiting publication.
 pub(crate) struct Publication {
     pub(crate) tool: String,
-    pub(crate) file: String,
-    pub(crate) document: Value,
+    pub(crate) confidence: Option<Value>,
+    pub(crate) rows: Rows,
+    /// Legacy JSON artifact still written for producers not yet on tables.
+    pub(crate) document: Option<(String, Value)>,
 }
 
 impl Publication {
+    /// A legacy JSON document; its findings and checks are also stored as rows.
     pub(crate) fn new(tool: String, file: &str, document: Value) -> Self {
         Self {
             tool,
-            file: file.to_string(),
-            document,
+            confidence: document.get("measurement_confidence").cloned(),
+            rows: Rows::default(),
+            document: Some((file.to_string(), document)),
+        }
+    }
+
+    /// Typed rows with the artifact's final confidence.
+    pub(crate) fn rows(tool: String, confidence: Value, rows: Rows) -> Self {
+        Self {
+            tool,
+            confidence: Some(confidence),
+            rows,
+            document: None,
         }
     }
 }
 
-/// Re-checks the input snapshot, then atomically replaces every published
-/// tool's rows. Files are written only after the transaction commits.
-pub(crate) fn publish(
+/// Replaces one tool's evidence inside an open transaction.
+pub(crate) fn publish_in(
+    transaction: &Transaction<'_>,
     config: &LensConfig,
-    snapshot: &super::InputSnapshot,
-    publications: &[Publication],
+    snapshot: &InputSnapshot,
+    publication: &Publication,
 ) -> Result<()> {
-    let store = Store::open(&config.output_dir)?;
-    store.transaction(|transaction| {
-        snapshot.ensure_unchanged(config)?;
-        for publication in publications {
-            ensure!(
-                publication.file.ends_with(".json") && !publication.file.contains(['/', '\\', ':']),
-                "artifact must be a JSON basename"
-            );
-            transaction.clear(&publication.tool)?;
-            let (findings, checks) = crate::findings::rows::published_rows(
-                config,
-                &publication.file,
-                &publication.document,
-            );
-            transaction.insert(&publication.tool, &findings)?;
-            transaction.insert(&publication.tool, &checks)?;
-            if let Some(confidence) = publication.document.get("measurement_confidence") {
-                Header::new(confidence, &snapshot.fingerprint, &snapshot.toolchain)
-                    .publish(transaction, &publication.tool)?;
-            }
-        }
-        Ok(())
-    })?;
-    for publication in publications {
-        write_json(
-            &config.output_dir.join(&publication.file),
-            &publication.document,
-        )?;
+    let tool = &publication.tool;
+    transaction.clear(tool)?;
+    if let Some(confidence) = &publication.confidence {
+        Header::new(confidence, &snapshot.fingerprint, &snapshot.toolchain)
+            .publish(transaction, tool)?;
+    }
+    publication.rows.insert(transaction, tool)?;
+    if let Some((file, document)) = &publication.document {
+        ensure!(
+            file.ends_with(".json") && !file.contains(['/', '\\', ':']),
+            "artifact must be a JSON basename"
+        );
+        let (findings, checks) = crate::findings::rows::published_rows(config, file, document);
+        transaction.insert(tool, &findings)?;
+        transaction.insert(tool, &checks)?;
+        write_json(&config.output_dir.join(file), document)?;
     }
     Ok(())
+}
+
+/// Re-checks the input snapshot, then atomically replaces every published
+/// tool's rows.
+#[cfg(test)]
+pub(crate) fn publish(
+    config: &LensConfig,
+    snapshot: &InputSnapshot,
+    publications: &[Publication],
+) -> Result<()> {
+    crate::store::Store::open(&config.output_dir)?.transaction(|transaction| {
+        snapshot.ensure_unchanged(config)?;
+        publications
+            .iter()
+            .try_for_each(|publication| publish_in(transaction, config, snapshot, publication))
+    })
 }
 
 #[cfg(test)]
@@ -106,10 +125,6 @@ mod tests {
         )];
         assert!(publish(&config, &snapshot, &replaced).is_err());
         assert_eq!(store.rows::<Artifact>("hotspots")?, first);
-        let file: serde_json::Value = serde_json::from_str(&fs::read_to_string(
-            config.output_dir.join("hotspots.json"),
-        )?)?;
-        assert_eq!(file["measurement_confidence"]["complete"], true);
 
         let fresh = super::super::InputSnapshot::capture(&config);
         publish(&config, &fresh, &replaced)?;
