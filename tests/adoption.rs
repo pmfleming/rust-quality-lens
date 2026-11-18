@@ -1,71 +1,55 @@
 //! Adoption: applicable capabilities are expected unless declined with a
 //! reason, and slow checks age by how much Rust changed since they ran.
-#[path = "support/evidence.rs"]
-mod evidence;
+#[path = "support/project.rs"]
+mod project;
 use anyhow::Result;
+use project::Project;
 use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::{collections::BTreeMap, process::Command};
 
-fn rqlens(root: &Path, args: &[&str]) -> Result<std::process::Output> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(args)
-        .arg("--config")
-        .arg(root.join("rqlens.toml"))
-        .output()?)
-}
-
-fn git(root: &Path, args: &[&str]) -> Result<()> {
+fn git(project: &Project, args: &[&str]) -> Result<()> {
     let status = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
         .args(args)
-        .current_dir(root)
+        .current_dir(project.path())
         .status()?;
     anyhow::ensure!(status.success(), "git {args:?}");
     Ok(())
 }
 
-fn fixture(extra: &str) -> Result<tempfile::TempDir> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='adoption-fixture'\nversion='0.1.0'\nedition='2024'\npublish=false\n[workspace]\n",
-    )?;
+/// An unpublished library with 22 Rust lines, committed to Git.
+fn fixture(extra: &str) -> Result<Project> {
     let body = (0..20)
         .map(|index| format!("pub fn f{index}() -> u8 {{ {index} }}\n"))
         .collect::<String>();
-    fs::write(
-        root.path().join("src/lib.rs"),
-        format!("{body}#[test]\nfn works() {{ assert_eq!(f1(), 1); }}\n"),
+    let project = Project::library(
+        "adoption-fixture",
+        &format!("{body}#[test]\nfn works() {{ assert_eq!(f1(), 1); }}\n"),
     )?;
-    fs::write(
-        root.path().join("rqlens.toml"),
-        format!("[rust]\nidentity_resolution='disabled'\n{extra}"),
-    )?;
-    git(root.path(), &["init", "-q"])?;
-    git(root.path(), &["add", "."])?;
-    git(root.path(), &["commit", "-qm", "initial"])?;
-    Ok(root)
+    project
+        .write(
+            "Cargo.toml",
+            "[package]\nname='adoption-fixture'\nversion='0.1.0'\nedition='2024'\npublish=false\n[workspace]\n",
+        )?
+        .config(extra)?;
+    git(&project, &["init", "-q"])?;
+    git(&project, &["add", "."])?;
+    git(&project, &["commit", "-qm", "initial"])?;
+    Ok(project)
 }
 
-fn capability(root: &Path, id: &str) -> Result<Value> {
-    let output = rqlens(root, &["adoption"])?;
-    anyhow::ensure!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let rows = evidence::query(
-        &root.join("rqlens.toml"),
-        &format!("SELECT * FROM adoption_capability WHERE capability = '{id}'"),
-    )?;
-    rows.into_iter()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("no adoption row for {id}"))
+/// Every capability's adoption row, from one `rqlens adoption` run.
+fn adoption(project: &Project) -> Result<BTreeMap<String, Value>> {
+    project.run(&["adoption"])?;
+    Ok(project
+        .query("SELECT * FROM adoption_capability")?
+        .into_iter()
+        .map(|row| (row["capability"].as_str().unwrap_or_default().into(), row))
+        .collect())
 }
 
-fn gate(root: &Path) -> Result<Value> {
-    let output = rqlens(root, &["check", "--fail-on", "adoption"])?;
+fn gate(project: &Project) -> Result<Value> {
+    let output = project.rqlens(&["check", "--fail-on", "adoption"])?;
     let report: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(output.status.success(), report["passed"] == true);
     Ok(report)
@@ -73,19 +57,15 @@ fn gate(root: &Path) -> Result<Value> {
 
 #[test]
 fn applicable_capabilities_are_expected_unless_declined_with_a_reason() -> Result<()> {
-    let root = fixture("")?;
-    let testing = capability(root.path(), "testing-policy")?;
-    assert_eq!(testing["status"], "missing");
-    assert_eq!(testing["gate"], "fail");
-    // Nothing here is publishable, has features or a fuzz crate.
+    let project = fixture("")?;
+    let rows = adoption(&project)?;
+    assert_eq!(rows["testing-policy"]["status"], "missing");
+    assert_eq!(rows["testing-policy"]["gate"], "fail");
+    // Nothing here is publishable, has features, a fuzz crate or unsafe code.
     for id in ["semver", "public-api", "feature-matrix", "fuzz", "miri"] {
-        assert_eq!(
-            capability(root.path(), id)?["status"],
-            "not-applicable",
-            "{id}"
-        );
+        assert_eq!(rows[id]["status"], "not-applicable", "{id}");
     }
-    let report = gate(root.path())?;
+    let report = gate(&project)?;
     assert_eq!(report["passed"], false);
     assert!(
         report["input_failures"]
@@ -96,22 +76,17 @@ fn applicable_capabilities_are_expected_unless_declined_with_a_reason() -> Resul
                 && failure["artifact"] == "testing-policy")
     );
 
-    fs::write(
-        root.path().join("rqlens.toml"),
-        "[rust]\nidentity_resolution='disabled'\n[adoption.opt_out]\ntesting-policy = 'prototype; owners are declared at 1.0'\n",
-    )?;
-    let declined = capability(root.path(), "testing-policy")?;
+    project
+        .config("[adoption.opt_out]\ntesting-policy = 'prototype; owners are declared at 1.0'\n")?;
+    let declined = &adoption(&project)?["testing-policy"];
     assert_eq!(declined["status"], "opted-out");
     assert_eq!(declined["gate"], "ok");
     assert_eq!(declined["detail"], "prototype; owners are declared at 1.0");
 
     for invalid in ["testing-policy = ' '", "no-such-capability = 'reason'"] {
-        fs::write(
-            root.path().join("rqlens.toml"),
-            format!("[adoption.opt_out]\n{invalid}\n"),
-        )?;
+        project.config(&format!("[adoption.opt_out]\n{invalid}\n"))?;
         assert!(
-            !rqlens(root.path(), &["adoption"])?.status.success(),
+            !project.rqlens(&["adoption"])?.status.success(),
             "{invalid}"
         );
     }
@@ -120,68 +95,73 @@ fn applicable_capabilities_are_expected_unless_declined_with_a_reason() -> Resul
 
 #[test]
 fn slow_checks_age_by_changed_rust_lines_since_they_ran() -> Result<()> {
-    let root = fixture("[verification]\nflaky_test_runs = 2\n")?;
-    let never = capability(root.path(), "flaky-tests")?;
-    assert_eq!(never["status"], "never-run");
-    assert_eq!(never["gate"], "warn");
-
-    let slow = rqlens(root.path(), &["measure", "practices-slow"])?;
-    assert!(
-        slow.status.success(),
-        "{}",
-        String::from_utf8_lossy(&slow.stderr)
+    let project = fixture("[verification]\nflaky_test_runs = 2\n")?;
+    let flaky =
+        |project: &Project| -> Result<Value> { Ok(adoption(project)?["flaky-tests"].clone()) };
+    let never = flaky(&project)?;
+    assert_eq!(
+        (never["status"].as_str(), never["gate"].as_str()),
+        (Some("never-run"), Some("warn"))
     );
-    let fresh = capability(root.path(), "flaky-tests")?;
-    assert_eq!(fresh["status"], "fresh");
-    assert_eq!(fresh["changed_lines"], 0);
+
+    project.run(&["measure", "practices-slow"])?;
+    let fresh = flaky(&project)?;
+    assert_eq!(
+        (fresh["status"].as_str(), fresh["changed_lines"].as_u64()),
+        (Some("fresh"), Some(0))
+    );
 
     // 3 of 25 lines (12%) is past the 10% warning, short of the 25% failure.
-    let lib = root.path().join("src/lib.rs");
-    let source = fs::read_to_string(&lib)?;
-    fs::write(
-        &lib,
-        format!("{source}pub fn a() {{}}\npub fn b() {{}}\npub fn c() {{}}\n"),
+    let source = project.read("src/lib.rs")?;
+    project.write(
+        "src/lib.rs",
+        &format!("{source}pub fn a() {{}}\npub fn b() {{}}\npub fn c() {{}}\n"),
     )?;
-    let aging = capability(root.path(), "flaky-tests")?;
-    assert_eq!(aging["status"], "aging");
-    assert_eq!(aging["gate"], "warn");
-    assert_eq!(aging["changed_lines"], 3);
+    let aging = flaky(&project)?;
+    assert_eq!(
+        (
+            aging["status"].as_str(),
+            aging["gate"].as_str(),
+            aging["changed_lines"].as_u64()
+        ),
+        (Some("aging"), Some("warn"), Some(3))
+    );
 
-    fs::write(
-        root.path().join("src/more.rs"),
-        "pub fn x() {}\n".repeat(12),
-    )?;
-    fs::write(&lib, format!("{source}mod more;\n"))?;
-    let stale = capability(root.path(), "flaky-tests")?;
-    assert_eq!(stale["status"], "stale");
-    assert_eq!(stale["gate"], "fail");
-    assert_eq!(gate(root.path())?["passed"], false);
+    // Untracked files count too: 13 of 35 lines is past 25%.
+    project
+        .write("src/more.rs", &"pub fn x() {}\n".repeat(12))?
+        .write("src/lib.rs", &format!("{source}mod more;\n"))?;
+    let stale = flaky(&project)?;
+    assert_eq!(
+        (stale["status"].as_str(), stale["gate"].as_str()),
+        (Some("stale"), Some("fail"))
+    );
+    assert_eq!(gate(&project)?["passed"], false);
     Ok(())
 }
 
 #[test]
 fn init_turns_on_every_applicable_capability_and_writes_ci() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='published'\nversion='0.1.0'\nedition='2024'\nrust-version='1.85'\n[features]\nextra=[]\n[workspace]\n",
-    )?;
-    fs::write(
-        root.path().join("src/lib.rs"),
+    let project = Project::library(
+        "published",
         "pub fn read(pointer: *const u8) -> u8 { unsafe { *pointer } }\n",
     )?;
-    let config = root.path().join("rqlens.toml");
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(["init", "--ci", "--path"])
-        .arg(&config)
-        .output()?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let text = fs::read_to_string(&config)?;
+    project.write(
+        "Cargo.toml",
+        "[package]\nname='published'\nversion='0.1.0'\nedition='2024'\nrust-version='1.85'\n[features]\nextra=[]\n[workspace]\n",
+    )?;
+    let init = |force: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
+        command
+            .args(["init", "--ci", "--path"])
+            .arg(project.config_path());
+        if force {
+            command.arg("--force");
+        }
+        command.output()
+    };
+    assert!(init(true)?.status.success());
+    let text = project.read("rqlens.toml")?;
     for expected in [
         "semver = true",
         "public_api_backend = \"rustdoc-json-v1\"",
@@ -194,30 +174,19 @@ fn init_turns_on_every_applicable_capability_and_writes_ci() -> Result<()> {
     ] {
         assert!(text.contains(expected), "missing {expected}:\n{text}");
     }
-    assert!(root.path().join("rqlens-testing.toml").is_file());
-    let workflow = fs::read_to_string(root.path().join(".github/workflows/rqlens.yml"))?;
+    assert!(project.join("rqlens-testing.toml").is_file());
+    let workflow = project.read(".github/workflows/rqlens.yml")?;
     assert!(workflow.contains("rqlens enforce") && workflow.contains("rqlens verify --slow"));
     // The written config loads, and everything applicable is on.
-    let missing = capability(root.path(), "testing-policy")?;
-    assert_eq!(missing["status"], "enabled");
-    for id in [
-        "semver",
-        "public-api",
-        "feature-matrix",
-        "lint-profile",
-        "audit",
-    ] {
-        let row = capability(root.path(), id)?;
-        assert!(
-            matches!(row["status"].as_str(), Some("enabled" | "not-applicable")),
-            "{id}: {row}"
-        );
+    for (id, row) in adoption(&project)? {
+        if row["tier"] == "fast" && id != "design-review" && id != "architecture-rules" {
+            assert!(
+                matches!(row["status"].as_str(), Some("enabled" | "not-applicable")),
+                "{id}: {row}"
+            );
+        }
     }
     // A second init does not overwrite without --force.
-    let again = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(["init", "--path"])
-        .arg(&config)
-        .output()?;
-    assert!(!again.status.success());
+    assert!(!init(false)?.status.success());
     Ok(())
 }

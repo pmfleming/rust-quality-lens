@@ -1,11 +1,13 @@
 //! Stable API rules through real producer -> policy -> SARIF flows.
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/project.rs"]
+mod project;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 const DOCS: &str = "rust.api.public-docs";
 const DEBUG: &str = "rust.api.public-debug";
@@ -13,14 +15,8 @@ const SELF_USE: &str = "rust.api.must-use-self";
 const GLOB: &str = "rust.imports.wildcard";
 const REPAIRED: &str = "//! Crate contract.\n/// A token.\n#[derive(Debug)] pub struct Token;\n";
 
-fn fixture(source: &str, profile: Option<&str>, rules: &[&str]) -> Result<tempfile::TempDir> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='api-policy-fixture'\nversion='0.0.0'\nedition='2024'\n[workspace]\n",
-    )?;
-    fs::write(root.path().join("src/lib.rs"), source)?;
+fn fixture(source: &str, profile: Option<&str>, rules: &[&str]) -> Result<project::Project> {
+    let root = project::Project::library("api-policy-fixture", source)?;
     configure(root.path(), profile, rules, "error", "")?;
     format(root.path())?;
     Ok(root)
@@ -48,16 +44,7 @@ fn configure(
     Ok(())
 }
 fn format(root: &Path) -> Result<()> {
-    let output = Command::new("cargo")
-        .args(["fmt", "--manifest-path"])
-        .arg(root.join("Cargo.toml"))
-        .output()?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(())
+    project::cargo_fmt(root)
 }
 fn invoke(root: &Path, args: &[&str], success: bool) -> Result<()> {
     invoke_environment(root, args, success, &[])
@@ -68,11 +55,8 @@ fn invoke_environment(
     success: bool,
     environment: &[(&str, &std::ffi::OsStr)],
 ) -> Result<()> {
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+    let output = project::command(root, args)
         .envs(environment.iter().copied())
-        .args(args)
-        .arg("--config")
-        .arg(root.join("rqlens.toml"))
         .current_dir(root)
         .env("CARGO_NET_OFFLINE", "true")
         .env("CARGO_TARGET_DIR", root.join("target"))
@@ -175,7 +159,7 @@ fn native_documentation_counts_files_not_missing_items_and_projects_identically(
     Ok(())
 }
 
-fn custom_root_fixture() -> Result<tempfile::TempDir> {
+fn custom_root_fixture() -> Result<project::Project> {
     let root = fixture("", None, &[DOCS])?;
     fs::rename(
         root.path().join("src/lib.rs"),
@@ -489,17 +473,15 @@ fn missing_capability_and_arbitrary_compiler_ids_do_not_gain_negative_coverage()
     Ok(())
 }
 
-fn custom_api_fixture(source: &str) -> Result<tempfile::TempDir> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("api"))?;
-    fs::write(root.path().join("api/entry.rs"), source)?;
-    fs::write(
-        root.path().join("Cargo.toml"),
+fn custom_api_fixture(source: &str) -> Result<project::Project> {
+    let root = project::Project::empty()?;
+    root.write("api/entry.rs", source)?.write(
+        "Cargo.toml",
         "[package]\nname='api-policy-contract'\nversion='0.0.0'\nedition='2024'\n[lib]\npath='api/entry.rs'\n[workspace]\n",
     )?;
-    fs::write(
-        root.path().join("rqlens.toml"),
-        format!(
+    root.write(
+        "rqlens.toml",
+        &        format!(
             "source_roots=['api']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n[policy.rules.\"{DOCS}\"]\nlevel='error'\nmax=0\n"
         ),
     )?;

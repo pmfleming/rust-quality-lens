@@ -1,23 +1,15 @@
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/project.rs"]
+mod project;
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 
-fn fixture(source: &str, mode: &str, analyzer: &str) -> Result<tempfile::TempDir> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='expansion-fixture'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
-    )?;
-    fs::write(root.path().join("src/lib.rs"), source)?;
-    fs::write(
-        root.path().join("rqlens.toml"),
+fn fixture(source: &str, mode: &str, analyzer: &str) -> Result<project::Project> {
+    let root = project::Project::library("expansion-fixture", source)?;
+    std::fs::write(
+        root.config_path(),
         format!(
             "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='{mode}'\nrust_analyzer='{analyzer}'\nidentity_timeout_seconds=30\n"
         ),
@@ -26,10 +18,7 @@ fn fixture(source: &str, mode: &str, analyzer: &str) -> Result<tempfile::TempDir
 }
 
 fn invoke(root: &Path, tool: &str) -> Result<Output> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(["measure", tool, "--config"])
-        .arg(root.join("rqlens.toml"))
-        .output()?)
+    Ok(project::command(root, &["measure", tool]).output()?)
 }
 
 fn measure(root: &Path) -> Result<Value> {

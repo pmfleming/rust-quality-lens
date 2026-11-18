@@ -1,36 +1,31 @@
 //! End-to-end authored documentation/safety evidence and abstention regressions.
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/project.rs"]
+mod project;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
-fn fixture(files: &[(&str, &str)]) -> Result<tempfile::TempDir> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
+fn fixture(files: &[(&str, &str)]) -> Result<project::Project> {
+    let root = project::Project::empty()?;
+    root.write(
+        "Cargo.toml",
         "[package]\nname = 'native-docs-fixture'\nversion = '0.0.0'\nedition = '2024'\n[workspace]\n",
     )?;
-    fs::write(
-        root.path().join("rqlens.toml"),
+    root.write(
+        "rqlens.toml",
         "source_roots = ['src']\noutput_dir = 'analysis'\n[rust]\nidentity_resolution = 'disabled'\n",
     )?;
     for (file, content) in files {
-        let path = root.path().join(file);
-        fs::create_dir_all(path.parent().context("fixture parent")?)?;
-        fs::write(path, content)?;
+        root.write(file, content)?;
     }
     Ok(root)
 }
 
 fn measure(root: &Path, tool: &str, file: &str) -> Result<Value> {
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(["measure", tool, "--config"])
-        .arg(root.join("rqlens.toml"))
-        .current_dir(root)
+    let output = project::command(root, &["measure", tool])
         .env("CARGO_TARGET_DIR", root.join("target"))
         .env("CARGO_NET_OFFLINE", "true")
         .output()?;
@@ -49,29 +44,13 @@ fn measure(root: &Path, tool: &str, file: &str) -> Result<Value> {
 
 /// Measures a row-backed tool; returns whether it is complete and its findings.
 fn measure_findings(root: &Path, tool: &str) -> Result<(bool, Vec<Value>)> {
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .args(["measure", tool, "--config"])
-        .arg(root.join("rqlens.toml"))
-        .current_dir(root)
-        .output()?;
+    let output = project::command(root, &["measure", tool]).output()?;
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let query = |sql: String| -> Result<Vec<Value>> {
-        let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-            .args(["query", "--config"])
-            .arg(root.join("rqlens.toml"))
-            .arg(sql)
-            .output()?;
-        anyhow::ensure!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(serde_json::from_slice(&output.stdout)?)
-    };
+    let query = |sql: String| evidence::query(&root.join("rqlens.toml"), &sql);
     let complete = query(format!(
         "SELECT complete FROM artifact WHERE tool = '{tool}'"
     ))?;

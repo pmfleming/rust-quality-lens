@@ -1,20 +1,16 @@
 //! Executed, isolated Cargo contracts for opt-in curated lint profiles.
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/project.rs"]
+mod project;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-fn fixture(source: &str, profile: Option<&str>) -> Result<tempfile::TempDir> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='lint-profile-fixture'\nversion='0.0.0'\nedition='2024'\n[workspace]\n",
-    )?;
-    fs::write(root.path().join("src/lib.rs"), source)?;
+fn fixture(source: &str, profile: Option<&str>) -> Result<project::Project> {
+    let root = project::Project::library("lint-profile-fixture", source)?;
     config(root.path(), profile)?;
     format(root.path())?;
     Ok(root)
@@ -32,16 +28,7 @@ fn config(root: &Path, profile: Option<&str>) -> Result<()> {
     Ok(())
 }
 fn format(root: &Path) -> Result<()> {
-    let output = Command::new("cargo")
-        .args(["fmt", "--manifest-path"])
-        .arg(root.join("Cargo.toml"))
-        .output()?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(())
+    project::cargo_fmt(root)
 }
 fn invoke(
     root: &Path,
@@ -49,12 +36,8 @@ fn invoke(
     success: bool,
     environment: &[(&str, &std::ffi::OsStr)],
 ) -> Result<Output> {
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+    let output = project::command(root, arguments)
         .envs(environment.iter().copied())
-        .args(arguments)
-        .arg("--config")
-        .arg(root.join("rqlens.toml"))
-        .current_dir(root)
         .env("CARGO_TARGET_DIR", root.join("target"))
         .env("CARGO_NET_OFFLINE", "true")
         .output()?;
@@ -82,14 +65,13 @@ fn selected(report: &Value) -> Result<&Value> {
     check(report, "rust.official.clippy-profile")
 }
 
-fn library_fixture() -> Result<tempfile::TempDir> {
+fn library_fixture() -> Result<project::Project> {
     let root = fixture(
         "pub struct Widget; impl Widget { pub fn read(&self) -> u8 { 42 } pub fn reset(&self) -> Self { Self } pub fn try_read(&self) -> Result<u8, std::io::Error> { Ok(42) } }",
         Some("library-v1"),
     )?;
-    fs::create_dir(root.path().join("src/bin"))?;
-    fs::write(
-        root.path().join("src/bin/client.rs"),
+    root.write(
+        "src/bin/client.rs",
         "pub struct Internal; fn main() { let _ = Internal; }",
     )?;
     format(root.path())?;

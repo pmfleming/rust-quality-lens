@@ -2,9 +2,10 @@
 //! counted; types rustdoc cannot see stay syntax observations.
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/project.rs"]
+mod project;
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::{fs, process::Command};
 
 const SOURCE: &str = r#"
 macro_rules! make_type {
@@ -20,23 +21,12 @@ impl Derived { pub fn x(&self) -> i32 { self.x } }
 pub fn body() { struct Local; let _ = Local; }
 "#;
 
-fn measure(bootstrap: bool) -> Result<(tempfile::TempDir, Value)> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='type-inventory'\nversion='0.0.0'\nedition='2024'\n[workspace]\n",
-    )?;
-    fs::write(root.path().join("src/lib.rs"), SOURCE)?;
-    let config = root.path().join("rqlens.toml");
-    fs::write(
-        &config,
-        "source_roots=['src']\n[rust]\nidentity_resolution='disabled'\ntype_inventory='rustdoc'\n",
-    )?;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
+fn measure(bootstrap: bool) -> Result<(project::Project, Value)> {
+    let root = project::Project::library("type-inventory", SOURCE)?;
+    root.config("type_inventory = 'rustdoc'\n")?;
+    let config = root.config_path();
+    let mut command = root.command(&["measure", "type-health"]);
     command
-        .args(["measure", "type-health", "--config"])
-        .arg(&config)
         .env("CARGO_NET_OFFLINE", "true")
         .env_remove("RUSTC_BOOTSTRAP");
     if bootstrap {
