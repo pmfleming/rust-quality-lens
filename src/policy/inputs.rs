@@ -132,11 +132,15 @@ impl Inputs {
             return Some(format!("{tool}: {:?}", state.status));
         }
         if rule == crate::testing_policy::REQUIRED_OWNER_RULE {
+            let reviews = evidence
+                .rows::<crate::schema::TestingPolicyReview>("test-quality")
+                .unwrap_or_default();
+            let behaviors = evidence
+                .rows::<crate::schema::BehaviorReview>("test-quality")
+                .unwrap_or_default();
             return crate::testing_policy::required_owner_unavailability(
-                &self
-                    .documents
-                    .get("test_quality.json")
-                    .map_or(Value::Null, |document| document["data"].clone()),
+                reviews.first(),
+                &behaviors,
             );
         }
         if tool == "practices" {

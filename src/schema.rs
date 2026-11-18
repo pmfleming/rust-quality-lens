@@ -5,6 +5,7 @@ mod coverage;
 mod hotspots;
 mod map;
 mod practices;
+mod testing;
 mod tests;
 mod topology;
 mod types;
@@ -21,6 +22,10 @@ pub(crate) use map::{MapEdge, MapInput, MapNode};
 pub(crate) use practices::{
     ApiCoverageFile, ApiDocumentation, ApiRuleCoverage, LintOverride, LintSelected, LintSelection,
     PracticeMetric, PracticeSummary,
+};
+pub(crate) use testing::{
+    BehaviorObservation, BehaviorReview, ContextualEvidence, FaultExperiment, TestQuality,
+    TestingCandidate, TestingPolicyReview,
 };
 pub(crate) use tests::{TestCase, TestLayer, TestRun};
 pub(crate) use topology::{Leverage, Locality};
@@ -225,6 +230,13 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<LintSelected>(),
     TableSpec::of::<LintOverride>(),
     TableSpec::of::<ApiCoverageFile>(),
+    TableSpec::of::<TestQuality>(),
+    TableSpec::of::<TestingPolicyReview>(),
+    TableSpec::of::<BehaviorReview>(),
+    TableSpec::of::<BehaviorObservation>(),
+    TableSpec::of::<TestingCandidate>(),
+    TableSpec::of::<FaultExperiment>(),
+    TableSpec::of::<ContextualEvidence>(),
 ];
 
 /// Header rows describing one published artifact.

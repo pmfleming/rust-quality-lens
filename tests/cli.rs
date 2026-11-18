@@ -488,8 +488,8 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
     let payload: Value = serde_json::from_slice(&output.stdout)?;
     let properties = payload["properties"].as_object().context("fixture value")?;
     assert!(
-        properties.contains_key("test_quality.json"),
-        "missing schema for test_quality.json"
+        properties.contains_key("semantic_api.json"),
+        "missing schema for semantic_api.json"
     );
 
     assert!(

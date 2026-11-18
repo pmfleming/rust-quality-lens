@@ -173,7 +173,11 @@ impl PracticeCheck {
 }
 
 /// Legacy documents projected entirely into rows; no JSON file is written.
-pub(crate) const PROJECTED_FILES: [&str; 2] = ["api_health.json", "rust_practices.json"];
+pub(crate) const PROJECTED_FILES: [&str; 3] = [
+    "api_health.json",
+    "rust_practices.json",
+    "test_quality.json",
+];
 
 /// Typed rows for a document produced by a not-yet-typed producer: its
 /// findings, and for practices and API health the full evidence.
@@ -223,6 +227,10 @@ pub(crate) fn projected_rows(config: &LensConfig, file: &str, document: &Value) 
                         .map(api_coverage_file)
                         .collect::<Vec<_>>(),
                 );
+        }
+        "test_quality.json" => {
+            rows.add(source_findings(config, file, document));
+            crate::testing_policy::rows::add(&document["data"], &mut rows);
         }
         _ if super::SOURCE_FILES.iter().any(|(name, _)| *name == file) => {
             rows.add(source_findings(config, file, document));

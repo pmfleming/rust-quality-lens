@@ -1,5 +1,5 @@
 //! Additional phases of the same primary CLI journey, using disposable fixtures.
-use super::{assert_reporter_agreement, document, invoke, manifest, run, setup};
+use super::{assert_reporter_agreement, document, invoke, manifest, review, run, setup};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
@@ -36,20 +36,7 @@ pub(super) fn required_owner_policy(root: &Path) -> Result<()> {
     measure_policy_sources(root)?;
     let failed = invoke(root, &["check"])?;
     assert!(!failed.status.success());
-    assert_reporter_agreement(root, "rust.testing.required-owner")?;
-    reject_contradictory_owner_report(root)
-}
-
-fn reject_contradictory_owner_report(root: &Path) -> Result<()> {
-    // A contradictory complete artifact must not manufacture verified zero.
-    let mut forged = document(root, "test_quality.json")?;
-    forged["data"]["findings"] = json!([]);
-    fs::write(
-        root.join("target/analysis/test_quality.json"),
-        serde_json::to_vec(&forged)?,
-    )?;
-    assert_eq!(self::evaluation(root)?["status"], "incomplete");
-    Ok(())
+    assert_reporter_agreement(root, "rust.testing.required-owner")
 }
 
 fn evaluation(root: &Path) -> Result<Value> {
@@ -116,11 +103,6 @@ fn only_required_sources_allow_a_complete_gate(root: &Path) -> Result<()> {
 }
 
 fn reject_unavailable_required_report(root: &Path) -> Result<()> {
-    let path = root.join("target/analysis/test_quality.json");
-    let original = fs::read(&path)?;
-    fs::remove_file(&path)?;
-    assert_eq!(evaluation(root)?["status"], "incomplete");
-    fs::write(path, original)?;
     // Evidence measured from different inputs is stale, not a negative result.
     let source = root.join("src/lib.rs");
     let unchanged = fs::read(&source)?;
@@ -133,6 +115,16 @@ fn reject_unavailable_required_report(root: &Path) -> Result<()> {
         "stale"
     );
     fs::write(source, unchanged)?;
+    // Missing evidence is not a negative result either.
+    for suffix in ["", "-wal", "-tshm"] {
+        let path = root.join(format!("target/analysis/lens.db{suffix}"));
+        if path.exists() {
+            fs::remove_file(path)?;
+        }
+    }
+    assert_eq!(evaluation(root)?["status"], "incomplete");
+    run(root, &["measure", "correctness-run"])?;
+    run(root, &["measure", "test-quality"])?;
     Ok(())
 }
 
@@ -163,7 +155,7 @@ fn capture_fault_evidence(root: &Path) -> Result<Value> {
         "[rust]\nidentity_resolution = 'disabled'\n[testing_policy]\nmanifest = 'testing.toml'\nfault_evidence = 'faults.json'\n",
     )?;
     run(root, &["measure", "test-quality"])?;
-    let initial = document(root, "test_quality.json")?;
+    let initial = review(root)?;
     let fingerprint =
         initial["data"]["testing_policy"]["sensitivity"]["subject_fingerprint"].clone();
     assert_eq!(fingerprint["complete"], true);
@@ -186,7 +178,7 @@ pub(super) fn fault_sensitivity(root: &Path) -> Result<()> {
     fs::write(root.join("faults.json"), serde_json::to_vec(&evidence)?)?;
     run(root, &["measure", "correctness-run"])?;
     run(root, &["measure", "test-quality"])?;
-    let detected = document(root, "test_quality.json")?;
+    let detected = review(root)?;
     assert_eq!(
         detected["data"]["testing_policy"]["sensitivity"]["records"][0]["status"],
         "reported_detected"
@@ -211,7 +203,7 @@ fn compile_failure_is_not_detection(
     evidence["records"][0]["restored"] = experiment_run(root, "passed")?;
     fs::write(root.join("faults.json"), serde_json::to_vec(&evidence)?)?;
     run(root, &["measure", "test-quality"])?;
-    let inconclusive = document(root, "test_quality.json")?;
+    let inconclusive = review(root)?;
     assert_eq!(
         inconclusive["data"]["testing_policy"]["sensitivity"]["records"][0]["status"],
         "inconclusive"
@@ -231,7 +223,7 @@ fn compile_failure_is_not_detection(
 fn stale_fault_subject(root: &Path) -> Result<()> {
     fs::write(root.join("src/lib.rs"), "pub fn value() -> u8 { 41 }\n")?;
     run(root, &["measure", "test-quality"])?;
-    let stale = document(root, "test_quality.json")?;
+    let stale = review(root)?;
     assert_eq!(
         stale["data"]["testing_policy"]["sensitivity"]["status"],
         "unavailable"

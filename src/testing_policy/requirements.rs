@@ -1,5 +1,5 @@
 //! Only explicit ownership obligations are enforceable, never test-value advice.
-use super::{BehaviorReview, Review, finding};
+use super::{BehaviorReview, finding};
 use serde_json::{Value, json};
 
 pub(crate) const RULE: &str = "rust.testing.required-owner";
@@ -17,18 +17,20 @@ pub(super) fn findings(path: &str, behaviors: &[BehaviorReview]) -> Vec<Value> {
         }).collect()
 }
 
-pub(crate) fn unavailability(payload: &Value) -> Option<String> {
-    let report: Review = match serde_json::from_value(payload["testing_policy"].clone()) {
-        Ok(report) => report,
-        Err(_) => return Some("No valid testing-policy ownership evaluation".into()),
+/// Whether the required-owner rule can be evaluated from a stored review.
+pub(crate) fn unavailability(
+    review: Option<&crate::schema::TestingPolicyReview>,
+    behaviors: &[crate::schema::BehaviorReview],
+) -> Option<String> {
+    let Some(review) = review else {
+        return Some("No valid testing-policy ownership evaluation".into());
     };
-    if report.status != "reviewed" {
+    if review.status != "reviewed" {
         return Some("Testing policy is not configured or its manifest is unavailable".into());
     }
-    let required = report
-        .behaviors
+    let required = behaviors
         .iter()
-        .filter(|row| row.declared.required)
+        .filter(|row| row.required)
         .collect::<Vec<_>>();
     if required.is_empty() {
         return Some("No explicitly required behavior owners are declared".into());

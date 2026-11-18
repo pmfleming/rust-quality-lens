@@ -7,7 +7,7 @@ mod evidence;
 mod report;
 use anyhow::{Context, Result};
 use campaign::{fault_sensitivity, required_owner_policy};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
 fn invoke(root: &Path, args: &[&str]) -> Result<std::process::Output> {
@@ -35,6 +35,47 @@ fn document(root: &Path, file: &str) -> Result<Value> {
     Ok(serde_json::from_str(&fs::read_to_string(
         root.join("target/analysis").join(file),
     )?)?)
+}
+
+/// The stored test-quality evidence in the shape tests inspect:
+/// `{data: {testing_policy, findings}, measurement_confidence, input_fingerprint}`.
+fn review(root: &Path) -> Result<Value> {
+    let config = root.join("rqlens.toml");
+    let select = |table: &str| {
+        evidence::query(
+            &config,
+            &format!("SELECT * FROM {table} WHERE tool = 'test-quality'"),
+        )
+    };
+    let artifact = evidence::document(&config, "test-quality", "test_quality")?;
+    let policy = select("testing_policy_review")?
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let fingerprint = policy["subject_fingerprint"]
+        .as_str()
+        .map(serde_json::from_str::<Value>)
+        .transpose()?
+        .unwrap_or_default();
+    let behaviors = select("behavior_review")?;
+    Ok(json!({
+        "data": {
+            "testing_policy": {
+                "status": policy["status"],
+                "execution_evidence": policy["execution_evidence"],
+                "behaviors": behaviors,
+                "candidates": select("testing_candidate")?,
+                "sensitivity": {
+                    "status": policy["sensitivity_status"],
+                    "subject_fingerprint": fingerprint,
+                    "records": select("fault_experiment")?,
+                },
+            },
+            "findings": evidence::query(&config, "SELECT * FROM finding WHERE tool = 'test-quality'")?,
+        },
+        "measurement_confidence": artifact["measurement_confidence"],
+        "input_fingerprint": artifact["input_fingerprint"],
+    }))
 }
 
 fn setup(root: &Path) -> Result<()> {
@@ -101,14 +142,14 @@ fn fault_reports_preserve_scoped_sensitivity() -> Result<()> {
 
 fn ownership_execution(root: &Path) -> Result<()> {
     run(root, &["measure", "test-quality"])?;
-    let before = document(root, "test_quality.json")?;
+    let before = review(root)?;
     assert_eq!(
         before["data"]["testing_policy"]["behaviors"][0]["status"],
         "unknown"
     );
     run(root, &["measure", "correctness-run"])?;
     run(root, &["measure", "test-quality"])?;
-    let after = document(root, "test_quality.json")?;
+    let after = review(root)?;
     let policy = &after["data"]["testing_policy"];
     assert_eq!(
         policy["behaviors"][0]["status"], "observed_pass",
@@ -129,7 +170,7 @@ fn ownership_execution(root: &Path) -> Result<()> {
         format!("{}\n# reviewed anew\n", manifest()),
     )?;
     run(root, &["measure", "test-quality"])?;
-    let stale = document(root, "test_quality.json")?;
+    let stale = review(root)?;
     assert_ne!(
         after["input_fingerprint"]["digest"],
         stale["input_fingerprint"]["digest"]
@@ -162,7 +203,7 @@ fn partial_inventory_guides_review(root: &Path) -> Result<()> {
         "SELECT run_status FROM test_run WHERE tool = 'correctness-run'",
     )?;
     assert_eq!(run[0]["run_status"], "passed");
-    let review = document(root, "test_quality.json")?;
+    let review = review(root)?;
     assert_eq!(
         review["data"]["testing_policy"]["execution_evidence"],
         "partial"
@@ -193,13 +234,13 @@ fn invalid_owner_declarations(root: &Path) -> Result<()> {
     )?;
     run(root, &["measure", "test-quality"])?;
     assert_eq!(
-        document(root, "test_quality.json")?["data"]["testing_policy"]["behaviors"][0]["status"],
+        review(root)?["data"]["testing_policy"]["behaviors"][0]["status"],
         "unresolved"
     );
 
     fs::write(root.join("testing.toml"), "version = 999\nbehaviors = []\n")?;
     run(root, &["measure", "test-quality"])?;
-    let invalid = document(root, "test_quality.json")?;
+    let invalid = review(root)?;
     assert_eq!(invalid["data"]["testing_policy"]["status"], "unavailable");
     assert_eq!(invalid["measurement_confidence"]["complete"], false);
     Ok(())
@@ -224,7 +265,7 @@ estimated_effort_hours = 0.5
 
 fn candidate_status(root: &Path) -> Result<Value> {
     run(root, &["measure", "test-quality"])?;
-    Ok(document(root, "test_quality.json")?["data"]["testing_policy"]["candidates"][0]["candidate_status"].clone())
+    Ok(review(root)?["data"]["testing_policy"]["candidates"][0]["candidate_status"].clone())
 }
 
 fn consolidation_and_reporters(root: &Path) -> Result<()> {

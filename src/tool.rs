@@ -88,6 +88,7 @@ impl MeasureTool {
                 | Self::Map
                 | Self::ArchitectureRules
                 | Self::ApiHealth
+                | Self::TestQuality
                 | Self::Practices
         )
     }
