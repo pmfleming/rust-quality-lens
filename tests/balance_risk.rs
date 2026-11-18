@@ -1,6 +1,8 @@
 //! Real CLI contracts for advisory balance signals, unknowns and artifact freshness.
 use anyhow::{Context, Result};
-use serde_json::Value;
+#[path = "support/evidence.rs"]
+mod evidence;
+use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
 fn config(receiver: &str, baseline: usize) -> String {
@@ -42,7 +44,38 @@ fn read(root: &Path, file: &str) -> Result<Value> {
 }
 fn measure(root: &Path) -> Result<Value> {
     run(root, &["measure", "balance-risk"], true)?;
-    read(root, "balance_risk.json")
+    let config = root.join("rqlens.toml");
+    let select = |table: &str| {
+        evidence::query(
+            &config,
+            &format!("SELECT * FROM {table} WHERE tool = 'balance-risk'"),
+        )
+    };
+    let artifact = evidence::document(&config, "balance-risk", "balance_summary")?;
+    let summary = artifact["records"][0].clone();
+    let functions = select("balance_function")?;
+    let pairs = select("balance_pair")?
+        .into_iter()
+        .map(|mut pair| {
+            pair["functions"] = Value::Array(
+                functions
+                    .iter()
+                    .filter(|function| function["pair_id"] == pair["pair_id"])
+                    .cloned()
+                    .collect(),
+            );
+            pair
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "data": {
+            "status": summary["status"],
+            "summary": summary,
+            "pairs": pairs,
+            "findings": evidence::findings(&config, "balance-risk")?,
+        },
+        "measurement_confidence": artifact["measurement_confidence"],
+    }))
 }
 
 #[test]
@@ -51,7 +84,6 @@ fn cli_reports_real_locations_growth_sarif_and_rejects_stale_evidence() -> Resul
         "struct Scopes; impl Scopes { fn enter(&mut self) {} fn leave(&mut self) {} }\nfn first(s: &mut Scopes, flag: bool) {\n s.enter();\n if flag { return; }\n s.leave();\n}\nfn second(s: &mut Scopes) { s.enter(); s.leave(); }\n",
     )?;
     let report = measure(root.path())?;
-    assert_eq!(report["schema_version"], 3);
     assert_eq!(report["data"]["summary"]["manual_sites"], 2);
     assert_eq!(
         report["data"]["summary"]["potential_imbalance_locations"],

@@ -1,6 +1,7 @@
 //! Advisory, explicitly selected manual protocol analysis; not type or lifetime proof.
 mod flow;
 mod inventory;
+pub(crate) mod rows;
 #[cfg(test)]
 mod tests;
 

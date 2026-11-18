@@ -173,10 +173,11 @@ impl PracticeCheck {
 }
 
 /// Legacy documents projected entirely into rows; no JSON file is written.
-pub(crate) const PROJECTED_FILES: [&str; 3] = [
+pub(crate) const PROJECTED_FILES: [&str; 4] = [
     "api_health.json",
     "rust_practices.json",
     "test_quality.json",
+    "balance_risk.json",
 ];
 
 /// Typed rows for a document produced by a not-yet-typed producer: its
@@ -227,6 +228,10 @@ pub(crate) fn projected_rows(config: &LensConfig, file: &str, document: &Value) 
                         .map(api_coverage_file)
                         .collect::<Vec<_>>(),
                 );
+        }
+        "balance_risk.json" => {
+            rows.add(source_findings(config, file, document));
+            crate::balance_risk::rows::add(&document["data"], &mut rows);
         }
         "test_quality.json" => {
             rows.add(source_findings(config, file, document));

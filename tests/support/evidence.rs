@@ -159,28 +159,7 @@ pub fn practices(config: &Path) -> Result<Value> {
 /// per-file policy coverage.
 pub fn api_health(config: &Path) -> Result<Value> {
     let document = document(config, "api-health", "api_documentation")?;
-    let findings = query(config, "SELECT * FROM finding WHERE tool = 'api-health'")?
-        .into_iter()
-        .map(|finding| {
-            let mut flat = serde_json::Map::new();
-            if let Some(object) = finding.as_object() {
-                for (key, value) in object {
-                    if key != "detail" && !value.is_null() {
-                        flat.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-            if let Some(Value::Object(detail)) = finding["detail"]
-                .as_str()
-                .and_then(|detail| serde_json::from_str::<Value>(detail).ok())
-            {
-                for (key, value) in detail {
-                    flat.entry(key).or_insert(value);
-                }
-            }
-            Value::Object(flat)
-        })
-        .collect::<Vec<_>>();
+    let findings = findings(config, "api-health")?;
     let records = document["records"]
         .as_array()
         .cloned()
@@ -222,4 +201,33 @@ pub fn api_health(config: &Path) -> Result<Value> {
         "records": records,
         "api_policy_coverage": {"files": files},
     }))
+}
+
+/// A tool's findings with their display detail flattened in and nulls omitted.
+pub fn findings(config: &Path, tool: &str) -> Result<Vec<Value>> {
+    Ok(query(
+        config,
+        &format!("SELECT * FROM finding WHERE tool = '{tool}'"),
+    )?
+    .into_iter()
+    .map(|finding| {
+        let mut flat = serde_json::Map::new();
+        if let Some(object) = finding.as_object() {
+            for (key, value) in object {
+                if key != "detail" && !value.is_null() {
+                    flat.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        if let Some(Value::Object(detail)) = finding["detail"]
+            .as_str()
+            .and_then(|detail| serde_json::from_str::<Value>(detail).ok())
+        {
+            for (key, value) in detail {
+                flat.entry(key).or_insert(value);
+            }
+        }
+        Value::Object(flat)
+    })
+    .collect())
 }

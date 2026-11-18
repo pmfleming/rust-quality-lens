@@ -1,4 +1,5 @@
 //! Every evidence table, declared once. `TABLES` is the complete schema.
+mod balance;
 mod clones;
 mod cohesion;
 mod coverage;
@@ -9,6 +10,7 @@ mod testing;
 mod tests;
 mod topology;
 mod types;
+pub(crate) use balance::{BalanceFunction, BalancePair, BalanceSummary};
 pub(crate) use clones::{
     CloneGroup, CloneInstance, CloneSummary, EscapeCount, EscapeHatch, EscapeLocation,
 };
@@ -237,6 +239,9 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<TestingCandidate>(),
     TableSpec::of::<FaultExperiment>(),
     TableSpec::of::<ContextualEvidence>(),
+    TableSpec::of::<BalanceSummary>(),
+    TableSpec::of::<BalancePair>(),
+    TableSpec::of::<BalanceFunction>(),
 ];
 
 /// Header rows describing one published artifact.
