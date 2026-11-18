@@ -1,7 +1,6 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
 
 use super::FailPolicy;
 use crate::config::{LensConfig, PolicyRuleLevel};
@@ -40,19 +39,11 @@ impl Inputs {
         inputs
     }
 
-    pub(super) fn failures(
-        &self,
-        config: &LensConfig,
-        policies: &[FailPolicy],
-        baseline: Option<&Path>,
-    ) -> Vec<Value> {
+    pub(super) fn failures(&self, config: &LensConfig, policies: &[FailPolicy]) -> Vec<Value> {
         let mut failures = Vec::new();
         for policy in policies {
             for file in required_files(policy) {
                 self.require(policy.as_str(), file, &mut failures);
-            }
-            if *policy == FailPolicy::Regression {
-                self.require_regression_inputs(baseline, &mut failures);
             }
             failures.extend(self.semantic_failure(policy));
         }
@@ -133,19 +124,6 @@ impl Inputs {
         None
     }
 
-    fn require_regression_inputs(&self, baseline: Option<&Path>, failures: &mut Vec<Value>) {
-        for file in ["coverage.json", "performance.json"] {
-            if self.status[file].status != InputStatus::Missing
-                || baseline.is_some_and(|path| super::baseline_artifact(path, file).exists())
-            {
-                self.require("regression", file, failures);
-            }
-        }
-        if baseline.is_none() {
-            failures.push(json!({"policy": "regression", "artifact": "baseline", "status": "missing", "reason": "regression policy requires --baseline"}));
-        }
-    }
-
     fn semantic_failure(&self, policy: &FailPolicy) -> Option<Value> {
         let (file, reason) = match policy {
             FailPolicy::TestFailure
@@ -162,9 +140,7 @@ impl Inputs {
                     "test execution must be observed and all test statuses known",
                 )
             }
-            FailPolicy::Threshold | FailPolicy::Regression
-                if self.documents.get("map.json").is_some_and(unknown_scores) =>
-            {
+            FailPolicy::Threshold if self.documents.get("map.json").is_some_and(unknown_scores) => {
                 ("map.json", "one or more modules have unknown scores")
             }
             _ => return None,
@@ -192,7 +168,7 @@ fn required_files(policy: &FailPolicy) -> Vec<&'static str> {
         FailPolicy::PracticeFailure => vec!["rust_practices.json"],
         FailPolicy::ReliabilityFinding => vec!["reliability_findings.json"],
         FailPolicy::OperationalFailure => vec!["operational_evidence.json"],
-        FailPolicy::Threshold | FailPolicy::Regression => vec!["map.json"],
+        FailPolicy::Threshold => vec!["map.json"],
     }
 }
 
@@ -221,17 +197,6 @@ fn read_document(config: &LensConfig, file: &str) -> Result<(Value, ArtifactHead
         .map_err(|error| InputState::new(InputStatus::Unreadable, Some(error.to_string())))?;
     let header = validate_artifact(file, &document)
         .map_err(|error| InputState::new(InputStatus::Incompatible, Some(error.to_string())))?;
-    if file == "architecture_rules.json" {
-        let compiler = config.compiler_architecture_for(&MeasureTool::ArchitectureRules);
-        if compiler != (document["data"]["backend"] == "rustc-hir")
-            || (compiler && document["data"]["rules"] != json!(config.architecture))
-        {
-            return Err(InputState::new(
-                InputStatus::Incompatible,
-                Some("architecture backend/rules differ from active configuration".into()),
-            ));
-        }
-    }
     Ok((document, header))
 }
 

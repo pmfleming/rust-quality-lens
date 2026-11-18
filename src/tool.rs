@@ -25,9 +25,6 @@ pub(crate) enum MeasureTool {
     /// Opt-in expansion observations; deliberately not part of measure all.
     #[value(name = "source-expansion")]
     SourceExpansion,
-    /// Opt-in compiler-backed declaration and implementation inventory.
-    #[value(name = "compiler-inventory")]
-    CompilerInventory,
     Correctness,
     #[value(name = "correctness-run")]
     CorrectnessRun,
@@ -69,18 +66,13 @@ impl MeasureTool {
         tools.push(Self::Practices);
         tools.push(Self::BalanceRisk);
         tools.push(Self::SourceExpansion);
-        tools.push(Self::CompilerInventory);
         tools
     }
 
     pub(crate) fn requires_source_facts(&self) -> bool {
         !matches!(
             self,
-            Self::All
-                | Self::Practices
-                | Self::SemanticApi
-                | Self::CompilerInventory
-                | Self::BalanceRisk
+            Self::All | Self::Practices | Self::SemanticApi | Self::BalanceRisk
         )
     }
 
@@ -112,7 +104,6 @@ impl MeasureTool {
         match self {
             Self::SemanticApi => "semantic_api.json",
             Self::SourceExpansion => "source_expansion.json",
-            Self::CompilerInventory => "compiler_inventory.json",
             _ => unreachable!("non-semantic tool has no semantic artifact"),
         }
     }
@@ -128,9 +119,7 @@ impl MeasureTool {
             Self::ArchitectureRules => "architecture_rules.json",
             Self::TestQuality => "test_quality.json",
             Self::ApiHealth => "api_health.json",
-            Self::SemanticApi | Self::SourceExpansion | Self::CompilerInventory => {
-                self.semantic_output_file()
-            }
+            Self::SemanticApi | Self::SourceExpansion => self.semantic_output_file(),
             Self::Correctness | Self::CorrectnessRun => "correctness_review.json",
             Self::Locality => "locality_metrics.json",
             Self::Leverage => "leverage_metrics.json",

@@ -30,11 +30,6 @@ fn produce_semantic(
     match tool {
         MeasureTool::SemanticApi => semantic_api::produce(config),
         MeasureTool::SourceExpansion => crate::semantic::expansion::produce(config, context),
-        MeasureTool::CompilerInventory => context
-            .compiler_inventory
-            .as_ref()
-            .map(|inventory| inventory.report(context.snapshot.fingerprint["complete"] == true))
-            .ok_or_else(|| anyhow::anyhow!("compiler inventory was not requested")),
         _ => unreachable!("non-semantic tool routed to semantic backend"),
     }
 }
@@ -68,9 +63,9 @@ pub(crate) fn produce_measurement(
         MeasureTool::ArchitectureRules => architecture_rules::produce(config, context),
         MeasureTool::TestQuality => test_quality::produce(config, context),
         MeasureTool::ApiHealth => api_health::produce(config, context),
-        MeasureTool::SemanticApi
-        | MeasureTool::SourceExpansion
-        | MeasureTool::CompilerInventory => produce_semantic(tool, config, context),
+        MeasureTool::SemanticApi | MeasureTool::SourceExpansion => {
+            produce_semantic(tool, config, context)
+        }
         MeasureTool::Correctness | MeasureTool::CorrectnessRun => {
             correctness::produce(config, context, matches!(tool, MeasureTool::CorrectnessRun))
         }

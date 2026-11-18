@@ -618,7 +618,6 @@ fn review_uses_diff_file_scope() -> anyhow::Result<()> {
     )?;
     assert_eq!(payload["version"], 3);
     assert_eq!(payload["finding_snapshot"]["version"], 1);
-    assert_eq!(payload["baseline_comparison"]["status"], "not_configured");
     assert_eq!(payload["scope"]["measured_rust_files"][0], "src/lib.rs");
     assert_eq!(
         payload["scope"]["changed_lines"]["src/lib.rs"],
@@ -1116,10 +1115,6 @@ fn check_command_enforces_threshold_policy() -> anyhow::Result<()> {
         "check",
         "--fail-on",
         "threshold",
-        "--fail-on",
-        "regression",
-        "--baseline",
-        analysis.to_str().context("fixture value")?,
         "--max-total-score",
         "10000",
         "--config",
@@ -1127,7 +1122,6 @@ fn check_command_enforces_threshold_policy() -> anyhow::Result<()> {
     ])?;
     let report: Value = serde_json::from_slice(&check.stdout)?;
     assert_eq!(report["passed"], true);
-    assert!(report["evidence_deltas"].is_array());
 
     Ok(())
 }

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
-use serde::Deserialize;
+
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -9,16 +9,10 @@ use walkdir::WalkDir;
 
 use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run};
 use crate::config::LensConfig;
-use crate::contracts::{BenchmarkRecord, benchmark_index, benchmark_records};
-use crate::util::{normalize_slashes, round2, write_json};
+use crate::contracts::{BenchmarkRecord, benchmark_index};
+use crate::util::{normalize_slashes, write_json};
 
-pub(crate) fn run_benchmarks(
-    config: &LensConfig,
-    baseline: Option<PathBuf>,
-    no_run: bool,
-) -> Result<PathBuf> {
-    // Validate the requested baseline before starting an expensive command.
-    let baseline_records = baseline.as_deref().map(read_baseline).transpose()?;
+pub(crate) fn run_benchmarks(config: &LensConfig, no_run: bool) -> Result<PathBuf> {
     let target = cargo_target_directory(config)?;
     let snapshot = crate::measurement::InputSnapshot::capture(config);
     let (criterion_root, command) = execute_benchmarks(config, &target, no_run)?;
@@ -31,18 +25,7 @@ pub(crate) fn run_benchmarks(
             .details
             .insert("environment".into(), environment.clone());
     }
-    let comparisons = baseline_records
-        .as_deref()
-        .map(|baseline| comparisons(&records, baseline))
-        .transpose()?
-        .unwrap_or_default();
-    let confidence = benchmark_confidence(
-        no_run,
-        command.as_ref(),
-        records.len(),
-        &comparisons,
-        read_errors,
-    );
+    let confidence = benchmark_confidence(no_run, command.as_ref(), records.len(), read_errors);
     let document = json!({
         "schema_version": 1,
         "generated_from": "rqlens",
@@ -53,13 +36,10 @@ pub(crate) fn run_benchmarks(
         "measurement_confidence": confidence,
         "summary": {
             "benchmark_count": records.len(),
-            "comparison_count": comparisons.len(),
-            "regressed": comparisons.iter().filter(|row| row["direction"] == "regressed").count(),
             "command_status": command.as_ref().map(|outcome| outcome.status),
         },
         "data": {
             "records": records,
-            "comparisons": comparisons,
             "command": command,
         }
     });
@@ -73,22 +53,13 @@ fn benchmark_confidence(
     no_run: bool,
     command: Option<&CommandOutcome>,
     count: usize,
-    comparisons: &[Value],
     mut errors: Vec<String>,
 ) -> Value {
     let command_passed = command.is_some_and(|outcome| outcome.status == CommandStatus::Passed);
     if !no_run && !command_passed {
         errors.push("cargo bench did not complete successfully".into());
     }
-    let mut missing = comparisons
-        .iter()
-        .filter(|row| row["direction"] == "incomparable")
-        .map(|row| {
-            row["reason"]
-                .as_str()
-                .unwrap_or("comparison evidence is incompatible")
-        })
-        .collect::<Vec<_>>();
+    let mut missing = Vec::new();
     if count == 0 {
         missing.push("no Criterion estimates were found");
     }
@@ -194,102 +165,23 @@ fn criterion_record(root: &Path, path: &Path) -> Result<BenchmarkRecord> {
     Ok(record)
 }
 
-fn read_baseline(path: &Path) -> Result<Vec<BenchmarkRecord>> {
-    let document = crate::contracts::read_baseline(path, "performance.json")?;
-    benchmark_records(&document["data"]["records"])
-}
-
-pub(crate) fn comparisons(
-    current: &[BenchmarkRecord],
-    baseline: &[BenchmarkRecord],
-) -> Result<Vec<Value>> {
-    let current_details = current
-        .iter()
-        .map(|record| (&record.id, record))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let baseline_details = baseline
-        .iter()
-        .map(|record| (&record.id, record))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let current = benchmark_index(current)?;
-    let old = benchmark_index(baseline)?;
-    current.keys().chain(old.keys()).collect::<BTreeSet<_>>().into_iter().map(|id| {
-        let (Some(current), Some(baseline)) = (current.get(id), old.get(id)) else {
-            return Ok(json!({"id": id, "direction": "incomparable", "reason": if current.contains_key(id) { "benchmark is missing from baseline" } else { "benchmark is missing from current run" }}));
-        };
-        let delta_percent = (current - baseline) / baseline * 100.0;
-        anyhow::ensure!(round2(delta_percent).is_finite(), "benchmark {id} percentage change overflows");
-        let current_record = current_details[id];
-        let baseline_record = baseline_details[id];
-        let current_interval = interval(current_record);
-        let baseline_interval = interval(baseline_record);
-        let environment = current_record.details.get("environment");
-        let matched = environment.is_some_and(|value| value.as_object().is_some_and(|object| !object.is_empty()))
-            && environment == baseline_record.details.get("environment");
-        let direction = match (matched, current_interval, baseline_interval) {
-            (true, Some((low, high, level)), Some((base_low, base_high, base_level))) if level == base_level => {
-                if low > base_high { "regressed" } else if high < base_low { "improved" } else { "within_noise" }
-            }
-            _ => "incomparable",
-        };
-        Ok(json!({
-            "id": id,
-            "baseline_nanoseconds": baseline,
-            "current_nanoseconds": current,
-            "delta_percent": round2(delta_percent),
-            "direction": direction,
-            "reason": if direction == "incomparable" { Some("Matching environment, sample counts and confidence intervals are required") } else { None },
-            "comparison_method": "nonoverlapping-confidence-intervals-v1",
-        }))
-    }).collect()
-}
-
-#[derive(serde::Deserialize)]
-struct ConfidenceInterval {
-    lower_bound: f64,
-    upper_bound: f64,
-    confidence_level: f64,
-}
-
-fn interval(record: &BenchmarkRecord) -> Option<(f64, f64, f64)> {
-    if record.details.get("samples")?.as_u64()? < 3 {
-        return None;
-    }
-    let ConfidenceInterval {
-        lower_bound: low,
-        upper_bound: high,
-        confidence_level: level,
-    } = ConfidenceInterval::deserialize(record.details.get("confidence_interval")?).ok()?;
-    (low.is_finite()
-        && high.is_finite()
-        && low > 0.0
-        && (low..=high).contains(&record.estimate_nanoseconds)
-        && (0.0..1.0).contains(&level)
-        && level > 0.0)
-        .then_some((low, high, level))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{benchmark_confidence, comparisons, run_benchmarks};
+    use super::{benchmark_confidence, run_benchmarks};
     use serde_json::json;
 
-    fn comparison_confidence_keeps_the_actual_incompatibility_reason() {
-        let confidence = benchmark_confidence(
-            false,
-            None,
-            1,
-            &[json!({"direction":"incomparable","reason":"environment differs"})],
-            Vec::new(),
-        );
-        assert_eq!(confidence["complete"], false);
-        assert_eq!(confidence["missing_input"], json!(["environment differs"]));
+    #[test]
+    fn benchmark_confidence_requires_execution_and_estimates() {
         assert_eq!(
-            benchmark_confidence(true, None, 1, &[], Vec::new())["complete"],
+            benchmark_confidence(false, None, 1, Vec::new())["complete"],
             false
         );
         assert_eq!(
-            benchmark_confidence(false, None, 0, &[], Vec::new())["complete"],
+            benchmark_confidence(true, None, 1, Vec::new())["complete"],
+            false
+        );
+        assert_eq!(
+            benchmark_confidence(false, None, 0, Vec::new())["complete"],
             false
         );
     }
@@ -339,11 +231,11 @@ mod tests {
                 .ok_or_else(|| anyhow::anyhow!("missing parent"))?,
         )?;
         std::fs::write(old, r#"{"mean":{"point_estimate":123}}"#)?;
-        let path = run_benchmarks(&config, None, true)?;
+        let path = run_benchmarks(&config, true)?;
         let reused: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
         assert_eq!(reused["measurement_confidence"]["complete"], false);
         assert_eq!(reused["data"]["records"][0]["id"], "removed");
-        run_benchmarks(&config, None, false)?;
+        run_benchmarks(&config, false)?;
         let fresh: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
         assert_eq!(fresh["summary"]["command_status"], "passed");
         assert_eq!(fresh["measurement_confidence"]["complete"], false);
@@ -388,7 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 "#,
             )],
         )?;
-        let output = run_benchmarks(&config, None, false)?;
+        let output = run_benchmarks(&config, false)?;
         let document: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(output)?)?;
         assert_eq!(document["measurement_confidence"]["complete"], true);
         assert_eq!(document["data"]["records"][0]["id"], "probe");
@@ -397,58 +289,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or_else(|| anyhow::anyhow!("missing estimate source"))?;
         assert!(std::path::Path::new(source).is_file());
         assert!(source.contains("rqlens-bench-runs"));
-        Ok(())
-    }
-
-    #[test]
-    fn benchmark_comparison_requires_matching_environment_and_nonoverlapping_intervals()
-    -> anyhow::Result<()> {
-        comparison_confidence_keeps_the_actual_incompatibility_reason();
-        benchmark_comparisons_report_relative_regressions()?;
-        let record = |estimate, low, high, host| {
-            json!([{ "id": "parse", "estimate_nanoseconds": estimate,
-            "samples": 10, "environment": {"host": host},
-            "confidence_interval": {"lower_bound": low, "upper_bound": high, "confidence_level": 0.95}}])
-        };
-        let base = super::benchmark_records(&record(100.0, 95.0, 105.0, "same"))?;
-        for (estimate, low, high, host, expected) in [
-            (120.0, 115.0, 125.0, "same", "regressed"),
-            (102.0, 97.0, 107.0, "same", "within_noise"),
-            (120.0, 115.0, 125.0, "other", "incomparable"),
-            (80.0, 75.0, 85.0, "same", "improved"),
-            (100.0, 100.0, 100.0, "same", "within_noise"),
-            (100.0, 0.0, 105.0, "same", "incomparable"),
-            (100.0, 110.0, 90.0, "same", "incomparable"),
-        ] {
-            let current = super::benchmark_records(&record(estimate, low, high, host))?;
-            assert_eq!(comparisons(&current, &base)?[0]["direction"], expected);
-        }
-        for level in [json!(0), json!(1), json!(null), json!("0.95")] {
-            let mut value = record(100.0, 95.0, 105.0, "same");
-            value[0]["confidence_interval"]["confidence_level"] = level;
-            let current = super::benchmark_records(&value)?;
-            assert!(super::interval(&current[0]).is_none());
-        }
-        Ok(())
-    }
-
-    fn benchmark_comparisons_report_relative_regressions() -> anyhow::Result<()> {
-        let current =
-            super::benchmark_records(&json!([{"id": "parse", "estimate_nanoseconds": 120.0}]))?;
-        let baseline =
-            super::benchmark_records(&json!([{"id": "parse", "estimate_nanoseconds": 100.0}]))?;
-        let rows = comparisons(&current, &baseline)?;
-        assert_eq!(rows[0]["delta_percent"], 20.0);
-        assert_eq!(
-            rows[0]["direction"], "incomparable",
-            "point estimates alone do not establish a regression"
-        );
-        for (current, baseline) in [(&current[..], &[][..]), (&[][..], &baseline[..])] {
-            assert_eq!(
-                comparisons(current, baseline)?[0]["direction"],
-                "incomparable"
-            );
-        }
         Ok(())
     }
 }

@@ -324,8 +324,6 @@ pub(crate) struct RunContext {
     pub(crate) correctness_facts: Arc<[FileFacts]>,
     pub(crate) correctness_paths: Vec<String>,
     pub(crate) identity_resolution: IdentityResolutionSummary,
-    pub(crate) compiler_inventory: Option<Arc<crate::compiler_inventory::Inventory>>,
-    pub(crate) compiler_architecture: Option<Arc<crate::compiler_inventory::Inventory>>,
 }
 
 impl RunContext {
@@ -335,9 +333,6 @@ impl RunContext {
     }
 
     pub(crate) fn type_confidence(&self) -> serde_json::Value {
-        if let Some(inventory) = &self.compiler_inventory {
-            return inventory.confidence(self.snapshot.fingerprint["complete"] == true);
-        }
         self.type_impl_index().confidence(
             self.source_confidence(),
             self.snapshot.fingerprint["complete"] == true,
@@ -448,9 +443,7 @@ impl RunContext {
         let targets = helpers::cargo_targets(config);
         let snapshot = crate::measurement::InputSnapshot::capture(config);
         let source_files = crate::util::iter_rust_files(&config.source_roots);
-        let needs_source_facts = tools
-            .iter()
-            .any(|tool| tool.requires_source_facts() && !config.compiler_architecture_for(tool));
+        let needs_source_facts = tools.iter().any(MeasureTool::requires_source_facts);
         let needs_correctness_facts = tools.iter().any(MeasureTool::requires_correctness_facts);
         let mut source_facts = if needs_source_facts {
             helpers::rust_facts_for_files(config, &source_files, &targets)?
@@ -472,7 +465,6 @@ impl RunContext {
         } else {
             helpers::rust_facts_for_files(config, &correctness_files, &targets)?.into()
         };
-        let (compiler_inventory, compiler_architecture) = compiler_inventories(config, tools);
         Ok(Self {
             snapshot,
             source_files,
@@ -483,34 +475,8 @@ impl RunContext {
             correctness_facts,
             correctness_paths,
             identity_resolution,
-            compiler_inventory,
-            compiler_architecture,
         })
     }
-}
-
-type CompilerInventory = Option<Arc<crate::compiler_inventory::Inventory>>;
-
-fn compiler_inventories(
-    config: &LensConfig,
-    tools: &[MeasureTool],
-) -> (CompilerInventory, CompilerInventory) {
-    let explicit = tools.contains(&MeasureTool::CompilerInventory);
-    let types = explicit
-        || (config.compiler_inventory_driver.is_some() && tools.contains(&MeasureTool::TypeHealth));
-    let architecture = tools
-        .iter()
-        .any(|tool| config.compiler_architecture_for(tool));
-    let inventory = (types || architecture).then(|| {
-        Arc::new(crate::compiler_inventory::Inventory::collect(
-            config,
-            architecture || explicit,
-        ))
-    });
-    (
-        inventory.as_ref().filter(|_| types).cloned(),
-        inventory.filter(|_| architecture),
-    )
 }
 
 fn resolve_identities(
@@ -518,10 +484,7 @@ fn resolve_identities(
     tools: &[MeasureTool],
     source_facts: &mut [FileFacts],
 ) -> Result<IdentityResolutionSummary> {
-    if tools
-        .iter()
-        .any(|tool| tool.requires_semantic_identity() && !config.compiler_architecture_for(tool))
-    {
+    if tools.iter().any(MeasureTool::requires_semantic_identity) {
         return semantic::resolve(config, source_facts);
     }
     let reference_count = source_facts

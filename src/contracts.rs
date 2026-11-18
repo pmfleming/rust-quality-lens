@@ -13,8 +13,6 @@ pub(crate) use evidence::{
 };
 mod current;
 pub(crate) use current::{ArtifactReadError, read_current, validated_current};
-mod baseline;
-pub(crate) use baseline::{coverage_percent, read_baseline, validate_comparison_evidence};
 mod validation;
 pub(crate) use validation::{validate_artifact, validate_diagnostics};
 pub(crate) mod schema;
@@ -38,7 +36,7 @@ pub(crate) fn artifact_document(
                 _ => context.source_confidence(),
             }),
     )?;
-    if tool.requires_semantic_identity() && !config.compiler_architecture_for(tool) {
+    if tool.requires_semantic_identity() {
         context
             .identity_resolution
             .apply_confidence(&mut confidence);
@@ -162,7 +160,6 @@ fn clone_summary(records: &[Value], context: &RunContext) -> Value {
 pub(crate) struct ReviewOutput {
     pub(crate) version: u64,
     pub(crate) finding_snapshot: Value,
-    pub(crate) baseline_comparison: Value,
     pub(crate) generated_from: &'static str,
     pub(crate) input_fingerprint: Value,
     pub(crate) scope: ReviewScope,
@@ -355,13 +352,8 @@ fn other_payload_schema(tool: &MeasureTool) -> Value {
         }
         MeasureTool::ArchitectureRules => {
             let mut schema = summary_arrays_schema(tool, &["violations"]);
-            schema["properties"]["backend"] = json!({"enum": ["syntax", "rustc-hir"]});
+            schema["properties"]["backend"] = json!({"const": "syntax"});
             schema["properties"]["architecture_model_version"] = json!({"const": 1});
-            schema["properties"]["compiler_inventory"] = json!({"type": "object", "required": ["profiles", "expected_contexts", "architecture_graphs", "capture_failures", "measurement_confidence"],
-                "properties": {"profiles": crate::compiler_inventory::profiles_schema()}});
-            schema["properties"]["rules"] = json!({"type": "object"});
-            schema["allOf"] = json!([{"if": {"required": ["backend"], "properties": {"backend": {"const": "rustc-hir"}}},
-                "then": {"required": ["compiler_inventory", "rules", "architecture_model_version"]}}]);
             schema
         }
         MeasureTool::TestQuality => {
@@ -395,22 +387,6 @@ fn other_payload_schema(tool: &MeasureTool) -> Value {
                     ),
                 ],
             ),
-        ),
-        MeasureTool::CompilerInventory => object_schema(
-            "compiler_inventory.json",
-            "summary backend inventory_model_version profiles expected_contexts requested_scope measurement_confidence",
-            json!({
-                "summary": {"type": "object"},
-                "backend": {"const": "rustc-hir"},
-                "inventory_model_version": {"const": 1},
-                "profiles": crate::compiler_inventory::profiles_schema(),
-                "expected_contexts": {"type": "array", "uniqueItems": true, "items": {
-                    "type": "array", "minItems": 3, "maxItems": 3,
-                    "prefixItems": [{"type": "string"}, {"type": "string"}, {"type": "boolean"}]
-                }},
-                "requested_scope": {"type": "object"},
-                "measurement_confidence": measurement_confidence_schema(),
-            }),
         ),
         MeasureTool::SourceExpansion => source_expansion_schema(),
         MeasureTool::SemanticApi => {
@@ -576,16 +552,12 @@ fn type_health_schema() -> Value {
         "type_name qualified_name module_key structural_risk structural_score method_count impl_block_count impl_file_count observed_method_count observed_impl_block_count observed_impl_file_count measurement_confidence",
         property_groups(
             json!({
-                "structural_score_status": {"const": "not_calibrated_for_compiler_inventory"},
-                "compiler_context": crate::compiler_inventory::context_schema(),
-                "origin": crate::compiler_inventory::origin_schema(),
-                "inventory_model_version": {"const": 1},
                 "measurement_confidence": measurement_confidence_schema(),
                 "signals": {"type": "array", "items": {"type": "string"}},
             }),
             &[
                 (
-                    "type_name qualified_name module_key definition_id compiler_context_id",
+                    "type_name qualified_name module_key",
                     json!({"type": "string"}),
                 ),
                 (

@@ -12,11 +12,7 @@ pub(super) fn run(command: Commands) -> Result<()> {
             "calibration report",
         ),
         Commands::Performance(args) => write_report(
-            performance::run_benchmarks(
-                &LensConfig::load(args.config)?,
-                args.baseline,
-                args.no_run,
-            ),
+            performance::run_benchmarks(&LensConfig::load(args.config)?, args.no_run),
             "performance evidence",
         ),
         Commands::Profiles(args) if args.schema => super::print_json(&crate::profiles::schema()),

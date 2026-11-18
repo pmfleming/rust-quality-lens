@@ -55,7 +55,9 @@ pub(crate) fn validate_artifact(file: &str, value: &Value) -> Result<super::Arti
     );
     let payload = checked_payload(value, array_payload)?;
     if file == "coverage.json" && header.measurement_confidence.is_complete() {
-        super::coverage_percent(value)?;
+        let coverage: super::CoveragePayload = serde_json::from_value(value["data"].clone())
+            .map_err(|_| anyhow::anyhow!("missing or invalid line coverage percentage"))?;
+        coverage.line_percent()?;
     }
     validate_policy_payload(file, payload, &header)?;
     Ok(header)
@@ -90,25 +92,10 @@ fn validate_policy_payload(
         "rust_practices.json" => each(&payload["checks"], practice),
         "reliability_findings.json" => each(payload, reliability),
         "architecture_rules.json" => {
-            if payload["backend"] == "rustc-hir" {
-                ensure!(
-                    payload["measurement_confidence"]["complete"]
-                        == header.measurement_confidence.is_complete(),
-                    "compiler architecture and envelope confidence disagree"
-                );
-                crate::compiler_inventory::validate_architecture_policy(
-                    payload,
-                    header.input_fingerprint.complete,
-                )?;
-            } else {
-                ensure!(
-                    payload.get("compiler_inventory").is_none()
-                        && payload["measurement_confidence"]["confidence_scope"]
-                            != "compiled_static_module_dependencies"
-                        && matches!(payload["backend"].as_str(), None | Some("syntax")),
-                    "unknown architecture backend"
-                );
-            }
+            ensure!(
+                matches!(payload["backend"].as_str(), None | Some("syntax")),
+                "unknown architecture backend"
+            );
             each(&payload["violations"], finding)
         }
         "balance_risk.json" => {
@@ -120,14 +107,6 @@ fn validate_policy_payload(
             each(&payload["findings"], finding)
         }
         "map.json" => each(&payload["graph"]["nodes"], map_node),
-        "compiler_inventory.json" => {
-            ensure!(
-                payload["measurement_confidence"]["complete"]
-                    == header.measurement_confidence.is_complete(),
-                "compiler inventory and envelope confidence disagree"
-            );
-            crate::compiler_inventory::validate_report(payload)
-        }
         "source_expansion.json" => {
             ensure!(
                 !header.measurement_confidence.is_complete(),
@@ -146,18 +125,8 @@ fn validate_policy_payload(
 }
 
 fn type_health_rows(payload: &Value, complete: bool) -> Result<()> {
-    let mut compiler_definitions = std::collections::BTreeSet::new();
     for row in array(payload)? {
         type_health(row)?;
-        if row["source"] == "compiler_type_inventory" {
-            ensure!(
-                compiler_definitions.insert((
-                    row["compiler_context_id"].as_str(),
-                    row["definition_id"].as_str()
-                )),
-                "duplicate compiler type in a compilation context"
-            );
-        }
         ensure!(
             !complete || row["measurement_confidence"]["complete"] == true,
             "complete type-health artifact contains a partial row"
@@ -169,23 +138,6 @@ fn type_health_rows(payload: &Value, complete: bool) -> Result<()> {
 fn type_health(row: &Value) -> Result<()> {
     let confidence: super::MeasurementConfidence =
         serde_json::from_value(row["measurement_confidence"].clone())?;
-    let compiled = row["source"] == "compiler_type_inventory";
-    if compiled {
-        ensure!(
-            row["inventory_model_version"] == 1
-                && row["definition_id"]
-                    .as_str()
-                    .is_some_and(|id| !id.is_empty())
-                && row["compiler_context_id"]
-                    .as_str()
-                    .is_some_and(|id| !id.is_empty())
-                && row["identity_backend"] == "rustc-hir"
-                && row["measurement_confidence"]["confidence_scope"] == "compiler_type_inventory"
-                && row["structural_score_status"] == "not_calibrated_for_compiler_inventory",
-            "invalid compiler-backed type projection"
-        );
-        crate::compiler_inventory::validate_type_projection(row)?;
-    }
     for (field, integer) in [
         ("method_count", true),
         ("impl_block_count", true),
@@ -202,12 +154,12 @@ fn type_health(row: &Value) -> Result<()> {
             value.as_f64().is_some()
         };
         ensure!(
-            if confidence.is_complete() && (!compiled || integer) {
+            if confidence.is_complete() {
                 numeric
             } else {
                 value.is_null()
             },
-            "type-health {field} requires complete counts; compiler inventories have no calibrated structural score"
+            "type-health {field} requires complete counts"
         );
     }
     for field in [

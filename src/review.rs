@@ -36,7 +36,6 @@ pub(crate) fn run_review(
     config: LensConfig,
     changed_since: Option<String>,
     diff_file: Option<PathBuf>,
-    baseline_review: Option<PathBuf>,
 ) -> Result<PathBuf> {
     fs::create_dir_all(&config.output_dir)?;
     let _output_lock = crate::util::lock_file(&config.output_dir.join("rqlens"))?;
@@ -57,8 +56,6 @@ pub(crate) fn run_review(
 
     let context = RunContext::new(&config, REVIEW_TOOLS)?;
     let (full_measurements, finding_snapshot) = measure_snapshot(&config, &context)?;
-    let baseline_comparison =
-        comparison::compare_file(&finding_snapshot, baseline_review.as_deref());
     // Include non-Rust policy/requirement changes in review output as well.
     let measured_file_keys = changed_files.iter().map(path_key).collect();
     let measurements =
@@ -75,7 +72,6 @@ pub(crate) fn run_review(
     let output = ReviewOutput {
         version: 3,
         finding_snapshot,
-        baseline_comparison,
         generated_from: "rqlens",
         input_fingerprint: context.snapshot.fingerprint.clone(),
         scope: ReviewScope {

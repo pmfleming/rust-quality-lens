@@ -1,8 +1,7 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use clap::ValueEnum;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use crate::config::LensConfig;
 use crate::contracts::InputStatus;
@@ -21,19 +20,16 @@ pub(crate) enum FailPolicy {
     PracticeFailure,
     ReliabilityFinding,
     OperationalFailure,
-    Regression,
     Threshold,
 }
 
 pub(crate) fn run_check(
     config: &LensConfig,
-    baseline: Option<PathBuf>,
     fail_on: &[FailPolicy],
     max_total_score: f64,
-    max_regression: f64,
 ) -> Result<()> {
     let inputs = inputs::Inputs::load(config);
-    let mut input_failures = inputs.failures(config, fail_on, baseline.as_deref());
+    let mut input_failures = inputs.failures(config, fail_on);
     let stale_artifacts = inputs
         .status
         .iter()
@@ -103,19 +99,6 @@ pub(crate) fn run_check(
     let threshold_violations = current_map
         .map(|map| threshold_violations(map, max_total_score))
         .unwrap_or_default();
-    let regression = checked_regression(
-        config,
-        &inputs,
-        baseline.as_deref(),
-        max_regression,
-        &mut input_failures,
-    );
-
-    if fail_on.contains(&FailPolicy::Regression) {
-        input_failures.extend(regression.evidence_deltas.iter()
-            .filter(|delta| delta["status"] == "incomparable")
-            .map(|delta| json!({"policy": "regression", "artifact": "performance.json", "status": "incomparable", "reason": delta["reason"], "benchmark": delta["benchmark"]})));
-    }
 
     let policy_evidence = PolicyEvidence {
         partial_artifacts: &partial_artifacts,
@@ -123,7 +106,6 @@ pub(crate) fn run_check(
         practice_failures: &practices.errors,
         reliability_findings: &reliability.errors,
         operational_failures: &operational_failures,
-        regressions: &regression.regressions,
         threshold_violations: &threshold_violations,
     };
     let mut failed_policies = failed_cli_policies(fail_on, &policy_evidence);
@@ -177,10 +159,7 @@ pub(crate) fn run_check(
         "policy_rule_evaluations": policy_rule_evaluations,
         "policy_rule_violations": policy_rule_violations,
         "threshold_violations": threshold_violations,
-        "regressions": regression.regressions,
-        "score_deltas": regression.score_deltas,
-        "evidence_deltas": regression.evidence_deltas,
-        "limits": {"max_total_score": max_total_score, "max_regression": max_regression},
+        "limits": {"max_total_score": max_total_score},
     });
     let output = config.output_dir.join("policy_report.json");
     write_json(&output, &report)?;
@@ -192,32 +171,6 @@ pub(crate) fn run_check(
         );
     }
     Ok(())
-}
-
-fn checked_regression(
-    config: &LensConfig,
-    inputs: &inputs::Inputs,
-    baseline: Option<&Path>,
-    maximum: f64,
-    failures: &mut Vec<Value>,
-) -> RegressionEvidence {
-    if inputs.status["map.json"].status != InputStatus::Available {
-        return RegressionEvidence::default();
-    }
-    let documents = &inputs.documents;
-    match regression_evidence(
-        config,
-        documents,
-        documents.get("map.json").map(artifact_payload),
-        baseline,
-        maximum,
-    ) {
-        Ok(evidence) => evidence,
-        Err(error) => {
-            failures.push(json!({"policy": "regression", "artifact": "baseline", "status": "incompatible", "reason": format!("{error:#}")}));
-            RegressionEvidence::default()
-        }
-    }
 }
 
 fn external_input_failures(config: &LensConfig, reasons: &[String]) -> Vec<Value> {
@@ -241,63 +194,12 @@ fn enabled_policies(config: &LensConfig, fail_on: &[FailPolicy]) -> Vec<String> 
     policies
 }
 
-#[derive(Default)]
-struct RegressionEvidence {
-    score_deltas: Vec<Value>,
-    evidence_deltas: Vec<Value>,
-    regressions: Vec<Value>,
-}
-
-fn regression_evidence(
-    config: &LensConfig,
-    documents: &BTreeMap<String, Value>,
-    current_map: Option<&Value>,
-    baseline: Option<&Path>,
-    max_regression: f64,
-) -> Result<RegressionEvidence> {
-    let Some(path) = baseline else {
-        return Ok(RegressionEvidence::default());
-    };
-    let current_document = documents
-        .get("map.json")
-        .context("map.json is required for baseline comparison")?;
-    let baseline_map = read_baseline_map(path, model_version(current_document))?;
-    let score_deltas = current_map
-        .map(|current| score_deltas(current, &baseline_map))
-        .unwrap_or_default();
-    let mut evidence_deltas = coverage_regression(config, documents, path, max_regression)?
-        .into_iter()
-        .collect::<Vec<_>>();
-    evidence_deltas.extend(performance_regressions(documents, path, max_regression)?);
-    let mut regressions = score_deltas
-        .iter()
-        .filter(|delta| {
-            delta["delta"]
-                .as_f64()
-                .is_some_and(|delta| delta > max_regression)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    regressions.extend(
-        evidence_deltas
-            .iter()
-            .filter(|delta| delta["status"] == "regressed")
-            .cloned(),
-    );
-    Ok(RegressionEvidence {
-        score_deltas,
-        evidence_deltas,
-        regressions,
-    })
-}
-
 struct PolicyEvidence<'a> {
     partial_artifacts: &'a [String],
     test_failures: &'a [Value],
     practice_failures: &'a [Value],
     reliability_findings: &'a [Value],
     operational_failures: &'a [Value],
-    regressions: &'a [Value],
     threshold_violations: &'a [Value],
 }
 
@@ -310,7 +212,6 @@ fn failed_cli_policies(fail_on: &[FailPolicy], evidence: &PolicyEvidence<'_>) ->
             FailPolicy::PracticeFailure => !evidence.practice_failures.is_empty(),
             FailPolicy::ReliabilityFinding => !evidence.reliability_findings.is_empty(),
             FailPolicy::OperationalFailure => !evidence.operational_failures.is_empty(),
-            FailPolicy::Regression => !evidence.regressions.is_empty(),
             FailPolicy::Threshold => !evidence.threshold_violations.is_empty(),
         })
         .map(|policy| policy.as_str().to_string())
@@ -325,7 +226,6 @@ impl FailPolicy {
             Self::PracticeFailure => "practice-failure",
             Self::ReliabilityFinding => "reliability-finding",
             Self::OperationalFailure => "operational-failure",
-            Self::Regression => "regression",
             Self::Threshold => "threshold",
         }
     }
@@ -483,139 +383,6 @@ fn threshold_violations(map: &Value, maximum: f64) -> Vec<Value> {
             let score = data["total_score"].as_f64()?;
             (score > maximum)
                 .then(|| json!({"module": data["id"], "score": score, "maximum": maximum}))
-        })
-        .collect()
-}
-
-fn baseline_artifact(baseline: &Path, file: &str) -> PathBuf {
-    let directory = if baseline.is_dir() {
-        baseline
-    } else {
-        baseline.parent().unwrap_or_else(|| Path::new("."))
-    };
-    directory.join(file)
-}
-
-fn coverage_regression(
-    config: &LensConfig,
-    documents: &BTreeMap<String, Value>,
-    baseline: &Path,
-    maximum: f64,
-) -> Result<Option<Value>> {
-    let Some(current) = documents.get("coverage.json") else {
-        return Ok(None);
-    };
-    let path = baseline_artifact(baseline, "coverage.json");
-    let old = crate::contracts::read_baseline(&path, "coverage.json")?;
-    crate::contracts::validate_comparison_evidence("coverage.json", current)?;
-    let current_percent = crate::contracts::coverage_percent(current)?;
-    let baseline_percent = crate::contracts::coverage_percent(&old)?;
-    let decrease = crate::util::round2(baseline_percent - current_percent);
-    Ok(Some(json!({
-        "metric": "line_coverage_percent",
-        "baseline": baseline_percent,
-        "current": current_percent,
-        "decrease": decrease,
-        "maximum_decrease": maximum,
-        "status": if decrease > maximum { "regressed" } else if decrease < 0.0 { "improved" } else { "unchanged" },
-        "project": config.project_name,
-    })))
-}
-
-fn performance_regressions(
-    documents: &BTreeMap<String, Value>,
-    baseline: &Path,
-    maximum: f64,
-) -> Result<Vec<Value>> {
-    let Some(current) = documents.get("performance.json") else {
-        return Ok(Vec::new());
-    };
-    let path = baseline_artifact(baseline, "performance.json");
-    let old = crate::contracts::read_baseline(&path, "performance.json")?;
-    crate::contracts::validate_comparison_evidence("performance.json", current)?;
-    let current_records = crate::contracts::benchmark_records(&current["data"]["records"])?;
-    let old_records = crate::contracts::benchmark_records(&old["data"]["records"])?;
-    Ok(
-        crate::performance::comparisons(&current_records, &old_records)?
-            .into_iter()
-            .map(|comparison| {
-                let increase = comparison["delta_percent"].as_f64();
-                json!({
-                    "metric": "benchmark_estimate_percent",
-                    "benchmark": comparison["id"],
-                    "baseline": comparison["baseline_nanoseconds"],
-                    "current": comparison["current_nanoseconds"],
-                    "increase": increase,
-                    "maximum_increase": maximum,
-                    "reason": comparison["reason"],
-                    "status": match comparison["direction"].as_str() {
-                        Some("regressed") if increase.is_some_and(|value| value > maximum) => "regressed",
-                        Some("improved") => "improved",
-                        Some("regressed" | "within_noise" | "unchanged") => "unchanged",
-                        _ => "incomparable",
-                    },
-                })
-            })
-            .collect(),
-    )
-}
-
-fn read_baseline_map(path: &Path, current_model_version: Option<u64>) -> Result<Value> {
-    let value = crate::contracts::read_baseline(path, "map.json")?;
-    let baseline_model_version = model_version(&value);
-    if baseline_model_version != current_model_version {
-        bail!(
-            "baseline risk model version {:?} does not match current version {:?}",
-            baseline_model_version,
-            current_model_version
-        );
-    }
-    Ok(artifact_payload(&value).clone())
-}
-
-fn model_version(value: &Value) -> Option<u64> {
-    value["risk_model_version"]
-        .as_u64()
-        .or_else(|| artifact_payload(value)["meta"]["risk_model_version"].as_u64())
-}
-
-fn score_deltas(current: &Value, baseline: &Value) -> Vec<Value> {
-    let old_scores = node_scores(baseline);
-    node_scores(current)
-        .into_iter()
-        .map(|(module, current)| {
-            let baseline = old_scores.get(&module).copied().unwrap_or(0.0);
-            let delta = current - baseline;
-            json!({
-                "module": module,
-                "baseline": baseline,
-                "current": current,
-                "delta": crate::util::round2(delta),
-                "direction": if !old_scores.contains_key(&module) {
-                    "new"
-                } else if delta > 0.0 {
-                    "regressed"
-                } else if delta < 0.0 {
-                    "improved"
-                } else {
-                    "unchanged"
-                },
-                "new_module": !old_scores.contains_key(&module),
-            })
-        })
-        .collect()
-}
-
-fn node_scores(map: &Value) -> BTreeMap<String, f64> {
-    map["graph"]["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|node| {
-            Some((
-                node["data"]["id"].as_str()?.to_string(),
-                node["data"]["total_score"].as_f64()?,
-            ))
         })
         .collect()
 }

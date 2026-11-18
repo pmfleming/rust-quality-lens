@@ -104,9 +104,6 @@ pub(crate) struct SarifArgs {
 
 #[derive(Args)]
 pub(crate) struct ReviewArgs {
-    /// Compare against a saved review's full-project finding snapshot.
-    #[arg(long)]
-    pub(crate) baseline_review: Option<PathBuf>,
     #[arg(long)]
     pub(crate) changed_since: Option<String>,
     #[arg(long)]
@@ -117,14 +114,10 @@ pub(crate) struct ReviewArgs {
 
 #[derive(Args)]
 pub(crate) struct CheckArgs {
-    #[arg(long)]
-    pub(crate) baseline: Option<PathBuf>,
     #[arg(long, value_enum)]
     pub(crate) fail_on: Vec<FailPolicy>,
     #[arg(long, default_value_t = 600.0)]
     pub(crate) max_total_score: f64,
-    #[arg(long, default_value_t = 0.0)]
-    pub(crate) max_regression: f64,
     #[arg(long)]
     pub(crate) config: Option<PathBuf>,
 }
@@ -139,8 +132,6 @@ pub(crate) struct ProjectReportArgs {
 
 #[derive(Args)]
 pub(crate) struct PerformanceArgs {
-    #[arg(long)]
-    pub(crate) baseline: Option<PathBuf>,
     #[arg(long)]
     pub(crate) no_run: bool,
     #[arg(long)]

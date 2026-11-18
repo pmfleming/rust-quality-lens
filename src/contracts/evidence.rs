@@ -88,8 +88,6 @@ pub(crate) struct ArtifactHeader {
 #[derive(Deserialize)]
 pub(crate) struct FingerprintHeader {
     pub(crate) digest: String,
-    pub(crate) complete: bool,
-    pub(crate) algorithm: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -29,7 +29,7 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
         measure::run(MeasureTool::Practices, config.clone())?;
     }
     measure::run(tool, config.clone())?;
-    policy::run_check(&config, None, &gates, 600.0, 0.0)
+    policy::run_check(&config, &gates, 600.0)
 }
 
 pub(super) fn run(command: Commands) -> Result<()> {
@@ -57,16 +57,13 @@ pub(super) fn run(command: Commands) -> Result<()> {
                 LensConfig::load(args.config)?,
                 args.changed_since,
                 args.diff_file,
-                args.baseline_review,
             ),
             "review data",
         ),
         Commands::Check(args) => policy::run_check(
             &LensConfig::load(args.config)?,
-            args.baseline,
             &args.fail_on,
             args.max_total_score,
-            args.max_regression,
         ),
         _ => unreachable!("non-project command routed to project handler"),
     }
