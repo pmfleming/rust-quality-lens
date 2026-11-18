@@ -4,8 +4,18 @@ use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, fs};
 
 use crate::config::LensConfig;
-use crate::util::write_json;
+use crate::contracts::InputStatus;
+use crate::evidence::Evidence;
+use crate::measurement::{InputSnapshot, Publication, Rows};
+use crate::schema::{ExternalMetric, ExternalReport, Finding};
 
+/// Evidence tool name of an imported adapter report.
+fn tool(adapter: &str) -> String {
+    format!("external:{adapter}")
+}
+
+/// Stores an imported report under the input fingerprint its producer
+/// claimed, so it only counts while that fingerprint is current.
 pub(crate) fn ingest(config: &LensConfig, adapter: &str, input: &Path) -> Result<PathBuf> {
     let document: Value = serde_json::from_str(
         &fs::read_to_string(input)
@@ -13,17 +23,60 @@ pub(crate) fn ingest(config: &LensConfig, adapter: &str, input: &Path) -> Result
     )
     .with_context(|| format!("parsing external evidence {}", input.display()))?;
     validate(adapter, &document)?;
-    let output = config.output_dir.join(format!("external_{adapter}.json"));
-    let envelope = json!({
-        "schema_version": 1,
-        "generated_from": "rqlens-external-ingest",
-        "generated_at": chrono::Utc::now().to_rfc3339(),
-        "adapter": adapter,
-        "source_file": input,
-        "data": document,
+    let complete = document["status"] == "completed" && document["confidence"]["complete"] == true;
+    let confidence = json!({
+        "complete": complete,
+        "partial": !complete,
+        "confidence_scope": "imported_external_report",
+        "required_inputs": ["producer input fingerprint"],
+        "missing_input": if complete { Vec::<String>::new() } else { vec![format!("{adapter} report is not complete")] },
     });
-    write_json(&output, &envelope)?;
-    Ok(output)
+    let mut findings = document["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|raw| external_finding(adapter, &document["tool"], raw))
+        .collect::<Vec<_>>();
+    crate::findings::normalize_records(config, &mut findings);
+    crate::findings::policy_context(config, &mut findings);
+    let mut rows = Rows::default();
+    rows.add(vec![ExternalReport {
+        adapter: adapter.into(),
+        producer_name: document["tool"]["name"].as_str().unwrap_or_default().into(),
+        producer_version: document["tool"]["version"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+        status: document["status"].as_str().unwrap_or_default().into(),
+        source_file: crate::util::normalize_slashes(input),
+        scope: document["scope"].to_string(),
+    }])
+    .add(findings.iter().map(Finding::from_value).collect::<Vec<_>>())
+    .add(
+        document["metrics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|metric| ExternalMetric {
+                adapter: adapter.into(),
+                detail: metric.to_string(),
+            })
+            .collect::<Vec<_>>(),
+    );
+    let snapshot = InputSnapshot {
+        fingerprint: document["input_fingerprint"].clone(),
+        toolchain: crate::toolchain::snapshot(&config.project_root),
+    };
+    let store = crate::store::Store::open(&config.output_dir)?;
+    store.transaction(|transaction| {
+        crate::measurement::publish_in(
+            transaction,
+            config,
+            &snapshot,
+            &Publication::rows(tool(adapter), confidence, rows),
+        )
+    })?;
+    Ok(store.path().to_path_buf())
 }
 
 fn validate(adapter: &str, document: &Value) -> Result<()> {
@@ -65,96 +118,45 @@ fn validate(adapter: &str, document: &Value) -> Result<()> {
 
 #[derive(Default)]
 pub(crate) struct ExternalEvidence {
-    pub(crate) findings: Vec<Value>,
+    pub(crate) findings: Vec<Finding>,
     pub(crate) reasons: Vec<String>,
     pub(crate) documents: BTreeMap<String, Value>,
 }
 
 /// Imported reports enter policy/export only when their producer linked the current inputs.
-pub(crate) fn current_findings(config: &LensConfig) -> ExternalEvidence {
-    let mut evidence = ExternalEvidence::default();
-    let mut paths = fs::read_dir(&config.output_dir)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("external_") && name.ends_with(".json"))
-        })
-        .collect::<Vec<_>>();
-    paths.sort();
-    if paths.is_empty() {
-        evidence
+pub(crate) fn current_findings(config: &LensConfig, evidence: &Evidence) -> ExternalEvidence {
+    let mut external = ExternalEvidence::default();
+    let reports = evidence.tagged_rows::<ExternalReport>().unwrap_or_default();
+    if reports.is_empty() {
+        external
             .reasons
             .push("No imported external reports are available".into());
     }
     for adapter in config.policy.external_adapters() {
-        if !config
-            .output_dir
-            .join(format!("external_{adapter}.json"))
-            .is_file()
-        {
-            evidence.reasons.push(format!(
+        if !reports.iter().any(|(_, report)| report.adapter == adapter) {
+            external.reasons.push(format!(
                 "Required external adapter {adapter} has no imported report"
             ));
         }
     }
-    let current = config.input_fingerprint();
-    for path in paths {
-        match current_report(config, &path, &current) {
-            Ok((rows, document)) => {
-                evidence.findings.extend(rows);
-                evidence.documents.insert(
-                    document["adapter"].as_str().unwrap_or_default().to_string(),
-                    document,
-                );
-            }
-            Err(error) => evidence
-                .reasons
-                .push(format!("{}: {error}", path.display())),
+    for (tool, report) in reports {
+        let state = evidence.state(&tool);
+        if state.status != InputStatus::Available {
+            external.reasons.push(format!(
+                "{}: external evidence is incomplete, stale or not source-linked ({:?})",
+                report.adapter, state.status
+            ));
+            continue;
         }
+        external
+            .findings
+            .extend(evidence.findings(&tool).unwrap_or_default());
+        external.documents.insert(
+            report.adapter.clone(),
+            serde_json::to_value(&report).unwrap_or_default(),
+        );
     }
-    evidence
-}
-
-fn current_report(
-    config: &LensConfig,
-    path: &Path,
-    current: &Value,
-) -> Result<(Vec<Value>, Value)> {
-    let envelope: Value = serde_json::from_slice(&fs::read(path)?)?;
-    let adapter = envelope["adapter"]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("missing adapter"))?;
-    let document = &envelope["data"];
-    validate(adapter, document)?;
-    ensure!(
-        envelope["schema_version"] == 1
-            && path.file_name().and_then(|name| name.to_str())
-                == Some(format!("external_{adapter}.json").as_str()),
-        "external schema version or adapter/filename mismatch"
-    );
-    ensure!(
-        document["status"] == "completed"
-            && document["confidence"]["complete"] == true
-            && crate::fingerprint::freshness(document, current)
-                == crate::fingerprint::Freshness::Current,
-        "external evidence is incomplete, stale or not source-linked"
-    );
-    let mut rows = document["findings"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|raw| external_finding(adapter, &document["tool"], raw))
-        .collect::<Vec<_>>();
-    crate::findings::normalize_records(config, &mut rows);
-    crate::findings::policy_context(config, &mut rows);
-    for (index, row) in rows.iter_mut().enumerate() {
-        row["origin"] = json!({"adapter": adapter, "record_index": index});
-    }
-    Ok((rows, envelope))
+    external
 }
 
 fn external_finding(adapter: &str, producer: &Value, raw: &Value) -> Value {
@@ -168,6 +170,7 @@ fn external_finding(adapter: &str, producer: &Value, raw: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::validate;
+    use crate::evidence::Evidence;
     use serde_json::json;
 
     #[test]
@@ -185,20 +188,23 @@ mod tests {
             .is_ok()
         );
         let (root, config) = crate::test_support::source_project(Some("pub fn a() {}"))?;
+        let current = || -> anyhow::Result<super::ExternalEvidence> {
+            Ok(super::current_findings(&config, &Evidence::load(&config)?))
+        };
         let report = root.path().join("report.json");
         let mut evidence = json!({"tool":{"name":"other","version":"1"},"status":"completed","scope":{},
             "confidence":{"complete":true},"metrics":[],"findings":[{"rule_id":"rule","message":"problem","severity":"warning","path":"src/lib.rs","line":1}]});
         std::fs::write(&report, serde_json::to_vec(&evidence)?)?;
         super::ingest(&config, "other", &report)?;
-        assert!(super::current_findings(&config).findings.is_empty());
+        assert!(current()?.findings.is_empty());
         evidence["input_fingerprint"] = config.input_fingerprint();
         std::fs::write(&report, serde_json::to_vec(&evidence)?)?;
         super::ingest(&config, "other", &report)?;
-        let current = super::current_findings(&config);
-        assert!(current.reasons.is_empty(), "{:?}", current.reasons);
-        assert_eq!(current.findings[0]["rule_id"], "external.other.rule");
+        let imported = current()?;
+        assert!(imported.reasons.is_empty(), "{:?}", imported.reasons);
+        assert_eq!(imported.findings[0].rule_id, "external.other.rule");
         std::fs::write(root.path().join("src/lib.rs"), "pub fn changed() {}")?;
-        assert!(super::current_findings(&config).findings.is_empty());
+        assert!(current()?.findings.is_empty());
         Ok(())
     }
 }

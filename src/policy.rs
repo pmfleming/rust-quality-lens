@@ -43,7 +43,7 @@ pub(crate) fn evaluate(
     max_total_score: f64,
 ) -> Result<Value> {
     let evidence = Evidence::load(config)?;
-    let inputs = inputs::Inputs::load(config, &evidence);
+    let inputs = inputs::Inputs::load(&evidence);
     let mut input_failures = inputs.failures(config, fail_on, &evidence);
     let stale_artifacts = inputs
         .status
@@ -51,7 +51,6 @@ pub(crate) fn evaluate(
         .filter(|(_, state)| state.status == InputStatus::Stale)
         .map(|(name, _)| name.clone())
         .collect::<Vec<_>>();
-    let documents = &inputs.documents;
     let partial_artifacts = partial_artifacts(&inputs);
     let test_failures = test_failures(&evidence);
     let classify_tool = |tool| -> Result<FindingClassification> {
@@ -62,16 +61,9 @@ pub(crate) fn evaluate(
     let reliability = classify_tool("reliability")?;
     let architecture = classify_tool("architecture-rules")?;
     let test_quality = classify_tool("test-quality")?;
-    let operational_failures = operational_failures(documents);
-    let external_evidence = crate::external::current_findings(config);
-    let external = classify_findings(
-        config,
-        external_evidence
-            .findings
-            .iter()
-            .map(Finding::from_value)
-            .collect(),
-    );
+    let operational_failures = operational_failures(&evidence);
+    let external_evidence = crate::external::current_findings(config, &evidence);
+    let external = classify_findings(config, external_evidence.findings.clone());
     let design_review = crate::design_review::evaluate(config);
     let design_findings = classify_findings(
         config,
@@ -346,15 +338,13 @@ fn test_failures(evidence: &Evidence) -> Vec<Value> {
     }
 }
 
-fn operational_failures(documents: &std::collections::BTreeMap<String, Value>) -> Vec<Value> {
-    documents
-        .get("operational_evidence.json")
-        .map(artifact_payload)
-        .and_then(|data| data["records"].as_array())
+fn operational_failures(evidence: &Evidence) -> Vec<Value> {
+    evidence
+        .rows::<crate::schema::OperationalSignal>("operational-evidence")
+        .unwrap_or_default()
         .into_iter()
-        .flatten()
-        .filter(|record| record["status"] == "breached")
-        .cloned()
+        .filter(|signal| signal.status == "breached")
+        .filter_map(|signal| serde_json::to_value(signal).ok())
         .collect()
 }
 
@@ -458,11 +448,4 @@ fn threshold_violations(nodes: &[crate::schema::MapNode], maximum: f64) -> Vec<V
                 .then(|| json!({"module": node.id, "score": score, "maximum": maximum}))
         })
         .collect()
-}
-
-fn artifact_payload(value: &Value) -> &Value {
-    value
-        .get("data")
-        .or_else(|| value.get("records"))
-        .unwrap_or(value)
 }

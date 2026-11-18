@@ -7,7 +7,9 @@ use std::process::Command;
 
 use crate::config::LensConfig;
 use crate::measurement::module_for_path;
-use crate::util::{normalize_slashes, write_json};
+use crate::measurement::{Publication, Rows};
+use crate::schema::RepositoryOutcome;
+use crate::util::normalize_slashes;
 
 pub(crate) fn collect(config: &LensConfig, labels: Option<PathBuf>) -> Result<PathBuf> {
     let output = crate::command_runner::checked_output(
@@ -38,37 +40,47 @@ pub(crate) fn collect(config: &LensConfig, labels: Option<PathBuf>) -> Result<Pa
         .filter(|record| record["evidence_class"] == "repository-inferred")
         .count();
     let labeled = records.len().saturating_sub(inferred);
-    let document = json!({
-        "schema_version": 1,
-        "generated_from": "rqlens",
-        "generated_at": chrono::Utc::now().to_rfc3339(),
-        "generator_version": env!("CARGO_PKG_VERSION"),
-        "input_fingerprint": config.input_fingerprint(),
-        "tool": "repository-outcomes",
-        "measurement_confidence": {
-            "complete": true,
-            "partial": false,
-            "confidence_scope": "repository_outcome_history",
-            "required_inputs": ["git_history"],
-            "observed_inputs": {"inferred_records": inferred, "reviewed_labels": labeled},
-            "missing_input": [],
-            "stale_input": [],
-            "unsupported_pattern": [],
-        },
-        "summary": {
-            "outcome_count": records.len(),
-            "inferred_count": inferred,
-            "reviewed_label_count": labeled,
-            "defect_count": records.iter().filter(|record| record["kind"] == "defect").count(),
-            "revert_count": records.iter().filter(|record| record["kind"] == "revert").count(),
-            "security_count": records.iter().filter(|record| record["kind"] == "security").count(),
-        },
-        "data": {"records": records},
+    let confidence = json!({
+        "complete": true,
+        "partial": false,
+        "confidence_scope": "repository_outcome_history",
+        "required_inputs": ["git_history"],
+        "observed_inputs": {"inferred_records": inferred, "reviewed_labels": labeled},
     });
-    fs::create_dir_all(&config.output_dir)?;
-    let path = config.output_dir.join("repository_outcomes.json");
-    write_json(&path, &document)?;
-    Ok(path)
+    let mut rows = Rows::default();
+    rows.add(records.iter().map(outcome_row).collect::<Vec<_>>());
+    crate::measurement::publish(
+        config,
+        &crate::measurement::InputSnapshot::capture(config),
+        &[Publication::rows(
+            "repository-outcomes".into(),
+            confidence,
+            rows,
+        )],
+    )
+}
+
+fn outcome_row(record: &Value) -> RepositoryOutcome {
+    let text = |key: &str| record[key].as_str().map(String::from);
+    let lines = |key: &str| {
+        record[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    RepositoryOutcome {
+        commit: text("commit").unwrap_or_default(),
+        timestamp: text("timestamp").filter(|timestamp| !timestamp.is_empty()),
+        kind: text("kind").unwrap_or_default(),
+        subject: text("subject"),
+        paths: lines("paths"),
+        modules: lines("modules"),
+        evidence_class: text("evidence_class").unwrap_or_default(),
+        source: text("source"),
+    }
 }
 
 fn parse_outcomes(text: &str) -> Vec<Value> {

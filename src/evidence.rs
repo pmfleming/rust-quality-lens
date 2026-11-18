@@ -54,6 +54,11 @@ impl Evidence {
         self.store.rows(tool)
     }
 
+    /// Every tool's rows of `T`, tagged with the tool that wrote them.
+    pub(crate) fn tagged_rows<T: Table>(&self) -> Result<Vec<(String, T)>> {
+        self.store.all_rows_with_tool()
+    }
+
     pub(crate) fn findings(&self, tool: &str) -> Result<Vec<Finding>> {
         self.store.rows(tool)
     }

@@ -7,6 +7,7 @@ mod hotspots;
 mod map;
 mod practices;
 mod semantic;
+mod side;
 mod testing;
 mod tests;
 mod topology;
@@ -29,6 +30,10 @@ pub(crate) use practices::{
 pub(crate) use semantic::{
     ApiContext, ApiDependency, ApiExport, ApiInventory, ApiItem, ApiRelationship, ExpansionSummary,
     GeneratedDeclaration, MacroExpansion,
+};
+pub(crate) use side::{
+    Benchmark, BenchmarkRun, ExternalMetric, ExternalReport, OperationalSignal, RepositoryOutcome,
+    TelemetryWindow,
 };
 pub(crate) use testing::{
     BehaviorObservation, BehaviorReview, ContextualEvidence, FaultExperiment, TestQuality,
@@ -256,6 +261,13 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<ExpansionSummary>(),
     TableSpec::of::<MacroExpansion>(),
     TableSpec::of::<GeneratedDeclaration>(),
+    TableSpec::of::<BenchmarkRun>(),
+    TableSpec::of::<Benchmark>(),
+    TableSpec::of::<TelemetryWindow>(),
+    TableSpec::of::<OperationalSignal>(),
+    TableSpec::of::<RepositoryOutcome>(),
+    TableSpec::of::<ExternalReport>(),
+    TableSpec::of::<ExternalMetric>(),
 ];
 
 /// Header rows describing one published artifact.

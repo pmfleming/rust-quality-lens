@@ -8,8 +8,8 @@ use crate::tool::MeasureTool;
 
 mod evidence;
 pub(crate) use evidence::{
-    ArtifactHeader, BenchmarkRecord, CoveragePayload, InputState, InputStatus,
-    MeasurementConfidence, benchmark_index, benchmark_records,
+    ArtifactHeader, CoveragePayload, InputState, InputStatus, MeasurementConfidence,
+    benchmark_records,
 };
 mod current;
 pub(crate) use current::read_current;

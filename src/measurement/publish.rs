@@ -68,19 +68,20 @@ pub(crate) fn publish_in(
 }
 
 /// Re-checks the input snapshot, then atomically replaces every published
-/// tool's rows.
-#[cfg(test)]
+/// tool's rows. Returns the evidence store's path.
 pub(crate) fn publish(
     config: &LensConfig,
     snapshot: &InputSnapshot,
     publications: &[Publication],
-) -> Result<()> {
-    crate::store::Store::open(&config.output_dir)?.transaction(|transaction| {
+) -> Result<std::path::PathBuf> {
+    let store = crate::store::Store::open(&config.output_dir)?;
+    store.transaction(|transaction| {
         snapshot.ensure_unchanged(config)?;
         publications
             .iter()
             .try_for_each(|publication| publish_in(transaction, config, snapshot, publication))
-    })
+    })?;
+    Ok(store.path().to_path_buf())
 }
 
 #[cfg(test)]

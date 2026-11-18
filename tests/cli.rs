@@ -1019,12 +1019,12 @@ fn telemetry_command_preserves_observed_operational_evidence() -> anyhow::Result
         "--config",
         "rqlens.toml",
     ])?;
-    let document = read_document(repo_root().join("target/analysis/operational_evidence.json"))?;
-    assert_eq!(document["summary"]["healthy"], 1);
-    assert_eq!(
-        document["data"]["records"][0]["evidence_class"],
-        "operational-observed"
-    );
+    let signal = query_one(
+        &repo_root().join("target/analysis"),
+        "SELECT signal_id, status FROM operational_signal WHERE tool = 'operational-evidence'",
+    )?;
+    assert_eq!(signal["signal_id"], "api-errors");
+    assert_eq!(signal["status"], "healthy");
 
     Ok(())
 }

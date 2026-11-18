@@ -1,7 +1,7 @@
 mod output;
 mod publish;
 pub(crate) use output::{Produced, Rows};
-pub(crate) use publish::{Publication, publish_in};
+pub(crate) use publish::{Publication, publish, publish_in};
 mod confidence;
 mod paths;
 mod scoring;

@@ -35,13 +35,8 @@ pub(crate) fn write(config: &LensConfig, output: Option<PathBuf>) -> Result<Path
         .map(Finding::from_value)
         .collect::<Vec<_>>();
     add_findings(config, &design, &mut rules, &mut results);
-    let external = crate::external::current_findings(config);
-    let imported = external
-        .findings
-        .iter()
-        .map(Finding::from_value)
-        .collect::<Vec<_>>();
-    add_findings(config, &imported, &mut rules, &mut results);
+    let external = crate::external::current_findings(config, &evidence);
+    add_findings(config, &external.findings, &mut rules, &mut results);
     let document = json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",

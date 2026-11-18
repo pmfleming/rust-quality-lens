@@ -157,8 +157,6 @@ impl CoveragePayload {
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum InputStatus {
     Missing,
-    Unreadable,
-    Incompatible,
     Stale,
     Partial,
     Available,

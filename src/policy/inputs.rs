@@ -1,64 +1,51 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::fs;
 
 use super::FailPolicy;
 use crate::config::{LensConfig, PolicyRuleLevel};
-use crate::contracts::{ArtifactHeader, InputState, InputStatus, validate_artifact};
+use crate::contracts::{InputState, InputStatus};
 use crate::evidence::Evidence;
 use crate::tool::MeasureTool;
 
-/// JSON artifacts not yet stored as tables; read until their producers move.
-const FILE_TOOLS: [(&str, &str); 3] = [
-    ("performance", "performance.json"),
-    ("repository-outcomes", "repository_outcomes.json"),
-    ("operational-evidence", "operational_evidence.json"),
-];
+/// Evidence collected by commands other than `measure`.
+const SIDE_TOOLS: [&str; 3] = ["performance", "repository-outcomes", "operational-evidence"];
 
 #[derive(Default)]
 pub(super) struct Inputs {
-    pub(super) documents: BTreeMap<String, Value>,
     /// Availability keyed by tool name.
     pub(super) status: BTreeMap<String, InputState>,
 }
 
-/// Tool that publishes a legacy artifact file name.
+/// Tool that published a contract's legacy artifact file name.
 pub(super) fn tool_for_file(file: &str) -> Option<String> {
     MeasureTool::schema_tools()
         .into_iter()
         .find(|tool| tool.output_file() == file)
         .map(|tool| tool.name())
-        .or_else(|| {
-            FILE_TOOLS
-                .iter()
-                .find(|(_, name)| *name == file)
-                .map(|(tool, _)| (*tool).to_string())
-        })
 }
 
 impl Inputs {
-    pub(super) fn load(config: &LensConfig, evidence: &Evidence) -> Self {
+    pub(super) fn load(evidence: &Evidence) -> Self {
         let mut inputs = Self::default();
-        for tool in MeasureTool::schema_tools() {
-            let file = tool.output_file();
-            if let Ok((document, _)) = read_document(config, file) {
-                inputs.documents.insert(file.to_string(), document);
-            }
-            inputs
-                .status
-                .insert(tool.name(), evidence.state(&tool.name()));
+        let tools = MeasureTool::schema_tools()
+            .into_iter()
+            .map(|tool| tool.name())
+            .chain(SIDE_TOOLS.map(String::from));
+        for tool in tools {
+            let state = evidence.state(&tool);
+            inputs.status.insert(tool, state);
         }
-        let current = config.input_fingerprint();
-        for (tool, file) in FILE_TOOLS {
-            let state = match read_document(config, file) {
-                Ok((document, header)) => {
-                    let state = document_state(file, &document, &header, &current);
-                    inputs.documents.insert(file.to_string(), document);
-                    state
-                }
-                Err(state) => state,
-            };
-            inputs.status.insert(tool.to_string(), state);
+        // Telemetry also ages out by wall clock, independent of inputs.
+        let window = evidence
+            .rows::<crate::schema::TelemetryWindow>("operational-evidence")
+            .unwrap_or_default();
+        if let Some(window) = window.first()
+            && let Err(error) = crate::telemetry::validate_freshness(window, chrono::Utc::now())
+        {
+            inputs.status.insert(
+                "operational-evidence".into(),
+                InputState::new(InputStatus::Stale, Some(error.to_string())),
+            );
         }
         inputs
     }
@@ -207,43 +194,4 @@ fn required_tools(policy: &FailPolicy) -> Vec<String> {
         FailPolicy::OperationalFailure => vec!["operational-evidence".into()],
         FailPolicy::Threshold => vec!["map".into()],
     }
-}
-
-// Failed reads/validation have no usable document; stale but valid documents
-// remain available for diagnostics, classified separately by document_state.
-fn read_document(config: &LensConfig, file: &str) -> Result<(Value, ArtifactHeader), InputState> {
-    let text = fs::read_to_string(config.output_dir.join(file)).map_err(|error| {
-        let status = if error.kind() == std::io::ErrorKind::NotFound {
-            InputStatus::Missing
-        } else {
-            InputStatus::Unreadable
-        };
-        InputState::new(status, Some(error.to_string()))
-    })?;
-    let document = serde_json::from_str(&text)
-        .map_err(|error| InputState::new(InputStatus::Unreadable, Some(error.to_string())))?;
-    let header = validate_artifact(file, &document)
-        .map_err(|error| InputState::new(InputStatus::Incompatible, Some(error.to_string())))?;
-    Ok((document, header))
-}
-
-fn document_state(
-    file: &str,
-    document: &Value,
-    header: &ArtifactHeader,
-    current: &Value,
-) -> InputState {
-    if file == "operational_evidence.json"
-        && let Err(error) = crate::telemetry::validate_freshness(document, chrono::Utc::now())
-    {
-        return InputState::new(InputStatus::Stale, Some(error.to_string()));
-    }
-    use crate::fingerprint::Freshness;
-    let status = match crate::fingerprint::freshness(document, current) {
-        Freshness::Stale => InputStatus::Stale,
-        Freshness::Incomplete => InputStatus::Partial,
-        Freshness::Current if !header.measurement_confidence.is_complete() => InputStatus::Partial,
-        Freshness::Current => InputStatus::Available,
-    };
-    InputState::new(status, None)
 }

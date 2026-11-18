@@ -5,7 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::LensConfig;
-use crate::util::{stable_hash, write_json};
+use crate::measurement::{Publication, Rows};
+use crate::schema::{OperationalSignal, TelemetryWindow};
+use crate::util::stable_hash;
 
 const MAX_FUTURE_SKEW_SECONDS: i64 = 300;
 
@@ -29,52 +31,39 @@ pub(crate) fn ingest(config: &LensConfig, input: &Path, max_age_hours: u64) -> R
         .iter()
         .map(normalize_signal)
         .collect::<Result<Vec<_>>>()?;
-    let breached = records
-        .iter()
-        .filter(|record| record["status"] == "breached")
-        .count();
     let unknown = records
         .iter()
-        .filter(|record| record["status"] == "unknown")
+        .filter(|record| record.status == "unknown")
         .count();
-    let document = json!({
-        "schema_version": 1,
-        "generated_from": "rqlens",
-        "generated_at": Utc::now().to_rfc3339(),
-        "generator_version": env!("CARGO_PKG_VERSION"),
-        "input_fingerprint": config.input_fingerprint(),
-        "telemetry_input": {
-            "algorithm": "fnv1a64-content-v1",
-            "digest": stable_hash(&text),
-            "path": input,
-            "window": value["window"],
-            "age_hours": age_hours,
-            "max_age_hours": max_age_hours,
-        },
-        "tool": "operational-evidence",
-        "measurement_confidence": {
-            "complete": !stale && unknown == 0,
-            "partial": stale || unknown > 0,
-            "confidence_scope": "observed_production_telemetry",
-            "required_inputs": ["normalized_telemetry_signals", "observation_window"],
-            "observed_inputs": {"signal_count": records.len(), "window_end": window_end},
-            "missing_input": [],
-            "stale_input": if stale { vec![format!("telemetry window ended {age_hours} hours ago")] } else { Vec::<String>::new() },
-            "unsupported_pattern": if unknown > 0 { vec![format!("{unknown} signals have unknown status")] } else { Vec::<String>::new() },
-        },
-        "summary": {
-            "signal_count": records.len(),
-            "healthy": records.len().saturating_sub(breached + unknown),
-            "breached": breached,
-            "unknown": unknown,
-            "window_end": window_end,
-        },
-        "data": {"records": records},
+    let confidence = json!({
+        "complete": !stale && unknown == 0,
+        "partial": stale || unknown > 0,
+        "confidence_scope": "observed_production_telemetry",
+        "required_inputs": ["normalized_telemetry_signals", "observation_window"],
+        "observed_inputs": {"signal_count": records.len(), "window_end": window_end},
+        "missing_input": [],
+        "stale_input": if stale { vec![format!("telemetry window ended {age_hours} hours ago")] } else { Vec::<String>::new() },
+        "unsupported_pattern": if unknown > 0 { vec![format!("{unknown} signals have unknown status")] } else { Vec::<String>::new() },
     });
-    fs::create_dir_all(&config.output_dir)?;
-    let output = config.output_dir.join("operational_evidence.json");
-    write_json(&output, &document)?;
-    Ok(output)
+    let window = TelemetryWindow {
+        input_path: crate::util::normalize_slashes(input),
+        input_digest: stable_hash(&text),
+        window_start: value["window"]["start"].as_str().map(String::from),
+        window_end: window_end.into(),
+        age_hours,
+        max_age_hours,
+    };
+    let mut rows = Rows::default();
+    rows.add(vec![window]).add(records);
+    crate::measurement::publish(
+        config,
+        &crate::measurement::InputSnapshot::capture(config),
+        &[Publication::rows(
+            "operational-evidence".into(),
+            confidence,
+            rows,
+        )],
+    )
 }
 
 fn telemetry_age_hours(end: DateTime<Utc>, now: DateTime<Utc>) -> Result<u64> {
@@ -97,15 +86,9 @@ fn telemetry_expired(end: DateTime<Utc>, now: DateTime<Utc>, max_age_hours: u64)
     Ok(now.signed_duration_since(end) > maximum)
 }
 
-pub(crate) fn validate_freshness(document: &Value, now: DateTime<Utc>) -> Result<()> {
-    let input = &document["telemetry_input"];
-    let end = input["window"]["end"]
-        .as_str()
-        .context("telemetry evidence is missing window.end")?;
-    let end = DateTime::parse_from_rfc3339(end)?.with_timezone(&Utc);
-    let maximum = input["max_age_hours"]
-        .as_u64()
-        .context("telemetry evidence is missing max_age_hours")?;
+pub(crate) fn validate_freshness(window: &TelemetryWindow, now: DateTime<Utc>) -> Result<()> {
+    let end = DateTime::parse_from_rfc3339(&window.window_end)?.with_timezone(&Utc);
+    let maximum = window.max_age_hours;
     anyhow::ensure!(
         !telemetry_expired(end, now, maximum)?,
         "telemetry observation window exceeds the {maximum} hour age limit"
@@ -113,7 +96,7 @@ pub(crate) fn validate_freshness(document: &Value, now: DateTime<Utc>) -> Result
     Ok(())
 }
 
-fn normalize_signal(signal: &Value) -> Result<Value> {
+fn normalize_signal(signal: &Value) -> Result<OperationalSignal> {
     let id = required_string(signal, "id")?;
     let kind = required_string(signal, "kind")?;
     let status = required_string(signal, "status")?;
@@ -121,23 +104,26 @@ fn normalize_signal(signal: &Value) -> Result<Value> {
         bail!("telemetry signal {id} has invalid status {status}");
     }
     let source = required_string(signal, "source")?;
-    let value = signal
-        .get("value")
-        .filter(|value| value.is_number())
-        .cloned()
+    let value = signal["value"]
+        .as_f64()
         .ok_or_else(|| anyhow::anyhow!("telemetry signal {id} requires a numeric value"))?;
-    Ok(json!({
-        "id": id,
-        "kind": kind,
-        "status": status,
-        "value": value,
-        "unit": signal.get("unit").cloned().unwrap_or(Value::Null),
-        "threshold": signal.get("threshold").cloned().unwrap_or(Value::Null),
-        "modules": signal.get("modules").cloned().unwrap_or_else(|| json!([])),
-        "service": signal.get("service").cloned().unwrap_or(Value::Null),
-        "source": source,
-        "evidence_class": "operational-observed",
-    }))
+    Ok(OperationalSignal {
+        signal_id: id.into(),
+        kind: kind.into(),
+        status: status.into(),
+        value,
+        unit: signal["unit"].as_str().map(String::from),
+        threshold: signal["threshold"].as_f64(),
+        modules: signal["modules"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(","),
+        service: signal["service"].as_str().map(String::from),
+        source: source.into(),
+    })
 }
 
 fn required_string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
@@ -165,9 +151,14 @@ mod tests {
             telemetry_age_hours(end - chrono::Duration::hours(25), end).ok(),
             Some(25)
         );
-        let document = json!({"telemetry_input": {
-            "window": {"end": end.to_rfc3339()}, "max_age_hours": 24
-        }});
+        let document = crate::schema::TelemetryWindow {
+            input_path: String::new(),
+            input_digest: String::new(),
+            window_start: None,
+            window_end: end.to_rfc3339(),
+            age_hours: 0,
+            max_age_hours: 24,
+        };
         let boundary = end + chrono::Duration::hours(24);
         assert!(validate_freshness(&document, boundary).is_ok());
         assert!(
@@ -179,7 +170,6 @@ mod tests {
             24
         )?);
         assert!(validate_freshness(&document, end + chrono::Duration::days(30)).is_err());
-        assert!(validate_freshness(&json!({}), end).is_err());
         assert!(telemetry_expired(end, end, u64::MAX).is_err());
         Ok(())
     }
@@ -195,8 +185,8 @@ mod tests {
             "source": "prometheus"
         }));
         assert_eq!(
-            signal.ok().map(|value| value["evidence_class"].clone()),
-            Some(json!("operational-observed"))
+            signal.ok().map(|value| value.status),
+            Some("breached".to_string())
         );
         assert!(
             normalize_signal(&json!({

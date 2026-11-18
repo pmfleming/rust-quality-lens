@@ -1,22 +1,10 @@
 use super::{FailPolicy, evaluate, run_check};
-use crate::measurement::MODEL_VERSION;
-use crate::util::write_json;
 use crate::{config::LensConfig, contracts::InputStatus};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::fs;
 
 fn fixture() -> anyhow::Result<(tempfile::TempDir, LensConfig)> {
     crate::test_support::source_project(Some("pub fn value() {}"))
-}
-
-fn document(config: &LensConfig, tool: &str, data: Value) -> Value {
-    json!({
-        "schema_version": if matches!(tool, "performance" | "operational-evidence" | "repository-outcomes") { 1 } else { 3 },
-        "risk_model_version": MODEL_VERSION, "tool": tool,
-        "measurement_confidence": {"complete": true, "partial": false},
-        "input_fingerprint": config.input_fingerprint(),
-        "data": data,
-    })
 }
 
 fn stored_outcome(config: &LensConfig) -> anyhow::Result<crate::schema::PolicyOutcome> {
@@ -145,22 +133,19 @@ fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()>
 #[test]
 fn operational_policy_rechecks_observation_age() -> anyhow::Result<()> {
     let (_root, config) = fixture()?;
-    let mut evidence = document(
-        &config,
-        "operational-evidence",
-        json!({"records": [{"status": "healthy"}]}),
-    );
-    evidence["telemetry_input"] = json!({
-        "window": {"end": (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339()},
-        "max_age_hours": 24
-    });
-    write_json(
-        &config.output_dir.join("operational_evidence.json"),
-        &evidence,
-    )?;
+    let mut rows = crate::measurement::Rows::default();
+    rows.add(vec![crate::schema::TelemetryWindow {
+        input_path: "telemetry.json".into(),
+        input_digest: String::new(),
+        window_start: None,
+        window_end: (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339(),
+        age_hours: 0,
+        max_age_hours: 24,
+    }]);
+    crate::test_support::publish_rows(&config, "operational-evidence", true, rows)?;
     assert!(run_check(&config, &[FailPolicy::OperationalFailure], 600.0).is_err());
     let evidence = crate::evidence::Evidence::load(&config)?;
-    let inputs = super::inputs::Inputs::load(&config, &evidence);
+    let inputs = super::inputs::Inputs::load(&evidence);
     assert_eq!(
         inputs.status["operational-evidence"].status,
         InputStatus::Stale

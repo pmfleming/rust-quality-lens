@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 
 use serde_json::{Value, json};
 
@@ -9,44 +9,36 @@ use walkdir::WalkDir;
 
 use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run};
 use crate::config::LensConfig;
-use crate::contracts::{BenchmarkRecord, benchmark_index};
-use crate::util::{normalize_slashes, write_json};
+use crate::measurement::{Publication, Rows};
+use crate::schema::{Benchmark, BenchmarkRun};
+use crate::util::normalize_slashes;
 
 pub(crate) fn run_benchmarks(config: &LensConfig, no_run: bool) -> Result<PathBuf> {
     let target = cargo_target_directory(config)?;
     let snapshot = crate::measurement::InputSnapshot::capture(config);
     let (criterion_root, command) = execute_benchmarks(config, &target, no_run)?;
-    let (mut records, read_errors) = criterion_records(&criterion_root);
-    let environment = json!({"os": std::env::consts::OS, "arch": std::env::consts::ARCH,
-        "host": hostname::get().ok().map(|host| host.to_string_lossy().into_owned()),
-        "toolchain": crate::toolchain::as_json(&snapshot.toolchain)});
-    for record in &mut records {
-        record
-            .details
-            .insert("environment".into(), environment.clone());
-    }
+    let (records, read_errors) = criterion_records(&criterion_root);
     let confidence = benchmark_confidence(no_run, command.as_ref(), records.len(), read_errors);
-    let document = json!({
-        "schema_version": 1,
-        "generated_from": "rqlens",
-        "generated_at": chrono::Utc::now().to_rfc3339(),
-        "generator_version": env!("CARGO_PKG_VERSION"),
-        "input_fingerprint": snapshot.fingerprint,
-        "tool": "performance",
-        "measurement_confidence": confidence,
-        "summary": {
-            "benchmark_count": records.len(),
-            "command_status": command.as_ref().map(|outcome| outcome.status),
-        },
-        "data": {
-            "records": records,
-            "command": command,
-        }
-    });
-    let output = config.output_dir.join("performance.json");
-    snapshot.ensure_unchanged(config)?;
-    write_json(&output, &document)?;
-    Ok(output)
+    let run = BenchmarkRun {
+        executed: !no_run,
+        command_status: command
+            .as_ref()
+            .and_then(|outcome| serde_json::to_value(outcome.status).ok())
+            .and_then(|status| status.as_str().map(String::from)),
+        benchmark_count: records.len() as u64,
+        os: std::env::consts::OS.into(),
+        arch: std::env::consts::ARCH.into(),
+        host: hostname::get()
+            .ok()
+            .map(|host| host.to_string_lossy().into_owned()),
+    };
+    let mut rows = Rows::default();
+    rows.add(vec![run]).add(records);
+    crate::measurement::publish(
+        config,
+        &snapshot,
+        &[Publication::rows("performance".into(), confidence, rows)],
+    )
 }
 
 fn benchmark_confidence(
@@ -106,7 +98,7 @@ fn cargo_target_directory(config: &LensConfig) -> Result<PathBuf> {
         .context("Cargo metadata is missing target_directory")
 }
 
-fn criterion_records(root: &Path) -> (Vec<BenchmarkRecord>, Vec<String>) {
+fn criterion_records(root: &Path) -> (Vec<Benchmark>, Vec<String>) {
     let mut rows = Vec::new();
     let mut errors = Vec::new();
     for entry in WalkDir::new(root) {
@@ -125,7 +117,7 @@ fn criterion_records(root: &Path) -> (Vec<BenchmarkRecord>, Vec<String>) {
     (rows, errors)
 }
 
-fn criterion_record(root: &Path, path: &Path) -> Result<BenchmarkRecord> {
+fn criterion_record(root: &Path, path: &Path) -> Result<Benchmark> {
     let estimates: Value = serde_json::from_str(&fs::read_to_string(path)?)?;
     let estimate_data = if estimates["slope"]["point_estimate"].is_number() {
         &estimates["slope"]
@@ -135,6 +127,10 @@ fn criterion_record(root: &Path, path: &Path) -> Result<BenchmarkRecord> {
     let estimate = estimate_data["point_estimate"]
         .as_f64()
         .context("missing Criterion point estimate")?;
+    ensure!(
+        estimate.is_finite() && estimate > 0.0,
+        "benchmark estimate must be a positive finite number"
+    );
     let sample = path
         .parent()
         .map(|parent| parent.join("sample.json"))
@@ -143,32 +139,46 @@ fn criterion_record(root: &Path, path: &Path) -> Result<BenchmarkRecord> {
     let samples = sample
         .as_ref()
         .and_then(|sample| sample["times"].as_array())
-        .map(Vec::len);
+        .map(|times| times.len() as u64);
     let benchmark_dir = path
         .parent()
         .and_then(Path::parent)
         .context("invalid Criterion path")?;
-    let record = BenchmarkRecord {
-        id: normalize_slashes(benchmark_dir.strip_prefix(root)?),
+    let id = normalize_slashes(benchmark_dir.strip_prefix(root)?);
+    ensure!(!id.trim().is_empty(), "benchmark requires a nonempty ID");
+    let interval = &estimate_data["confidence_interval"];
+    Ok(Benchmark {
+        id,
         estimate_nanoseconds: estimate,
-        details: serde_json::Map::from_iter([
-            ("source".to_string(), json!(normalize_slashes(path))),
-            ("engine".to_string(), json!("criterion")),
-            (
-                "confidence_interval".to_string(),
-                estimate_data["confidence_interval"].clone(),
-            ),
-            ("samples".to_string(), json!(samples)),
-        ]),
-    };
-    benchmark_index(std::slice::from_ref(&record))?;
-    Ok(record)
+        engine: "criterion".into(),
+        source: normalize_slashes(path),
+        samples,
+        confidence_level: interval["confidence_level"].as_f64(),
+        lower_bound: interval["lower_bound"].as_f64(),
+        upper_bound: interval["upper_bound"].as_f64(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{benchmark_confidence, run_benchmarks};
-    use serde_json::json;
+    use crate::schema::{Artifact, Benchmark, BenchmarkRun};
+    use crate::store::Store;
+
+    fn stored(
+        config: &crate::config::LensConfig,
+    ) -> anyhow::Result<(bool, Vec<BenchmarkRun>, Vec<Benchmark>)> {
+        let store = Store::open(&config.output_dir)?;
+        let complete = store
+            .rows::<Artifact>("performance")?
+            .first()
+            .is_some_and(|artifact| artifact.complete);
+        Ok((
+            complete,
+            store.rows("performance")?,
+            store.rows("performance")?,
+        ))
+    }
 
     #[test]
     fn benchmark_confidence_requires_execution_and_estimates() {
@@ -231,15 +241,15 @@ mod tests {
                 .ok_or_else(|| anyhow::anyhow!("missing parent"))?,
         )?;
         std::fs::write(old, r#"{"mean":{"point_estimate":123}}"#)?;
-        let path = run_benchmarks(&config, true)?;
-        let reused: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
-        assert_eq!(reused["measurement_confidence"]["complete"], false);
-        assert_eq!(reused["data"]["records"][0]["id"], "removed");
+        run_benchmarks(&config, true)?;
+        let (complete, _, records) = stored(&config)?;
+        assert!(!complete);
+        assert_eq!(records[0].id, "removed");
         run_benchmarks(&config, false)?;
-        let fresh: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-        assert_eq!(fresh["summary"]["command_status"], "passed");
-        assert_eq!(fresh["measurement_confidence"]["complete"], false);
-        assert_eq!(fresh["data"]["records"], json!([]));
+        let (complete, runs, records) = stored(&config)?;
+        assert_eq!(runs[0].command_status.as_deref(), Some("passed"));
+        assert!(!complete);
+        assert!(records.is_empty());
         Ok(())
     }
 
@@ -280,13 +290,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 "#,
             )],
         )?;
-        let output = run_benchmarks(&config, false)?;
-        let document: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(output)?)?;
-        assert_eq!(document["measurement_confidence"]["complete"], true);
-        assert_eq!(document["data"]["records"][0]["id"], "probe");
-        let source = document["data"]["records"][0]["source"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("missing estimate source"))?;
+        run_benchmarks(&config, false)?;
+        let (complete, _, records) = stored(&config)?;
+        assert!(complete);
+        assert_eq!(records[0].id, "probe");
+        let source = &records[0].source;
         assert!(std::path::Path::new(source).is_file());
         assert!(source.contains("rqlens-bench-runs"));
         Ok(())
