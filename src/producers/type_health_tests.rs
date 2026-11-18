@@ -44,12 +44,14 @@ fn type_implementations_are_package_and_target_local() -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("expected package-local implementation"))?;
         assert_eq!(summary.method_count, methods);
         assert_eq!(summary.block_count, 1);
-        let mut components = Vec::new();
-        let row = super::type_row(fact, &fact.items.types[0], &index, true, &mut components);
+        let mut builder = super::Builder::default();
+        builder.syntax_row(fact, &fact.items.types[0], &index, true);
+        let row = &builder.rows[0];
         assert_eq!(row.method_count, Some(methods));
         assert_eq!(row.package_name, fact.package_name);
         assert_eq!(row.qualified_name, "lib::Widget");
-        let spread = components
+        let spread = builder
+            .components
             .iter()
             .find(|component| component.signal == "impl_spread")
             .ok_or_else(|| anyhow::anyhow!("impl spread component"))?;

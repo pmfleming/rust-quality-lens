@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::command_runner::{CommandRequest, CommandStatus, run};
 use crate::config::LensConfig;
 
-mod capture;
+pub(crate) mod capture;
 mod graph;
 mod joins;
 mod rustdoc;

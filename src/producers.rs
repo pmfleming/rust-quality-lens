@@ -19,7 +19,7 @@ mod hotspots;
 mod map;
 mod practices;
 mod reliability;
-mod semantic_api;
+pub(crate) mod semantic_api;
 mod test_quality;
 mod topology;
 mod type_health;
@@ -59,7 +59,7 @@ pub(crate) fn produce_measurement(
         MeasureTool::Reliability => return Ok(reliability::produce(config, context)),
         MeasureTool::Clones => return clones::produce(config, context),
         MeasureTool::EscapeHatches => return Ok(escape_hatches::produce(context)),
-        MeasureTool::TypeHealth => return Ok(type_health::produce(context)),
+        MeasureTool::TypeHealth => return Ok(type_health::produce(config, context)),
         _ => {}
     }
     document(match tool {

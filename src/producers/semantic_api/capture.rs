@@ -10,15 +10,15 @@ use std::{
     time::Duration,
 };
 
-pub(super) fn command(config: &LensConfig, program: &str, args: &[String]) -> CommandOutcome {
+pub(crate) fn command(config: &LensConfig, program: &str, args: &[String]) -> CommandOutcome {
     let mut request = CommandRequest::new(program, args, &config.project_root);
     request.timeout = Duration::from_secs(config.verification.timeout_seconds);
     run(request)
 }
-pub(super) fn successful(outcome: &CommandOutcome) -> bool {
+pub(crate) fn successful(outcome: &CommandOutcome) -> bool {
     outcome.status == CommandStatus::Passed && outcome.completed()
 }
-pub(super) fn probes(config: &LensConfig) -> Value {
+pub(crate) fn probes(config: &LensConfig) -> Value {
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
     let rustdoc = std::env::var("RUSTDOC").unwrap_or_else(|_| "rustdoc".into());
     let version = vec!["--version".into(), "--verbose".into()];
@@ -30,7 +30,7 @@ pub(super) fn probes(config: &LensConfig) -> Value {
         "rustdoc_release": if successful(&rustdoc_version) { rustdoc_version.stdout.split_whitespace().nth(1) } else { None },
         "host": rustc_version.stdout.lines().find_map(|line| line.strip_prefix("host: "))})
 }
-pub(super) fn metadata(config: &LensConfig, target: Option<&str>) -> (Value, CommandOutcome) {
+pub(crate) fn metadata(config: &LensConfig, target: Option<&str>) -> (Value, CommandOutcome) {
     let Some(target) = target else {
         return (
             Value::Null,
@@ -61,7 +61,7 @@ pub(super) fn metadata(config: &LensConfig, target: Option<&str>) -> (Value, Com
     };
     (data, outcome)
 }
-pub(super) fn selected_target(
+pub(crate) fn selected_target(
     config: &LensConfig,
     environment: &Value,
     probes: &Value,
@@ -104,7 +104,7 @@ pub(super) fn selected_target(
         "probed-host",
     ))
 }
-pub(super) fn libraries<'a>(
+pub(crate) fn libraries<'a>(
     config: &LensConfig,
     metadata: &'a Value,
 ) -> Result<Vec<(&'a Value, &'a Value)>> {
@@ -186,7 +186,7 @@ fn selected_packages(
         .map(str::to_string)
         .collect())
 }
-pub(super) fn arguments(
+pub(crate) fn arguments(
     config: &LensConfig,
     package: &Value,
     directory: &Path,
@@ -212,7 +212,7 @@ pub(super) fn arguments(
     args.extend(["--", "-Z", "unstable-options", "--output-format", "json"].map(str::to_string));
     args
 }
-pub(super) fn owned_output(
+pub(crate) fn owned_output(
     directory: &Path,
     target: &Value,
     package: &Value,

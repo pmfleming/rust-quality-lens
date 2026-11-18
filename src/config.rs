@@ -37,6 +37,7 @@ struct RawRustConfig {
     identity_timeout_seconds: Option<u64>,
     identity_offline: Option<bool>,
     identity_build_macros: Option<bool>,
+    type_inventory: Option<TypeInventory>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -462,6 +463,19 @@ pub(crate) enum SemanticIdentityMode {
     Disabled,
 }
 
+/// Source of the type-health inventory.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TypeInventory {
+    /// Authored syntax; macro-generated types and impls stay unknown.
+    #[default]
+    Syntax,
+    /// rustdoc JSON with private items: types and impls after macro
+    /// expansion and derives, for library targets. Needs unstable rustdoc
+    /// support from the caller (a nightly toolchain or RUSTC_BOOTSTRAP=1).
+    Rustdoc,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct LensConfig {
     pub(crate) project_name: String,
@@ -482,6 +496,7 @@ pub(crate) struct LensConfig {
     pub(crate) identity_timeout_seconds: u64,
     pub(crate) identity_offline: bool,
     pub(crate) identity_build_macros: bool,
+    pub(crate) type_inventory: TypeInventory,
     pub(crate) verification: VerificationConfig,
     pub(crate) architecture: ArchitectureConfig,
     pub(crate) history: HistoryConfig,
@@ -513,6 +528,7 @@ impl LensConfig {
             identity_timeout_seconds: 1,
             identity_offline: true,
             identity_build_macros: false,
+            type_inventory: TypeInventory::Syntax,
             verification: Default::default(),
             architecture: Default::default(),
             history: Default::default(),
@@ -733,6 +749,7 @@ impl LensConfig {
             identity_timeout_seconds,
             identity_offline,
             identity_build_macros: rust.identity_build_macros.unwrap_or(false),
+            type_inventory: rust.type_inventory.unwrap_or_default(),
             verification,
             architecture,
             history,
@@ -1126,7 +1143,8 @@ pub(crate) fn config_schema() -> Result<Value> {
                     "identity_timeout_seconds": {"type": "integer", "minimum": 1, "default": 60},
                     "identity_offline": {"type": "boolean", "default": true},
                     "identity_build_macros": {"type": "boolean", "default": false,
-                        "description": "Trusted projects only: allow rust-analyzer to execute build scripts and procedural macros"}
+                        "description": "Trusted projects only: allow rust-analyzer to execute build scripts and procedural macros"},
+                    "type_inventory": {"type": "string", "enum": ["syntax", "rustdoc"], "default": "syntax", "description": "Type-health inventory: authored syntax, or rustdoc JSON after macro expansion (library targets; needs unstable rustdoc support from the caller)."}
                 }
             },
             "verification": {
