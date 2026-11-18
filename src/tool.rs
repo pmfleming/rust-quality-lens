@@ -87,6 +87,8 @@ impl MeasureTool {
                 | Self::ModuleCohesion
                 | Self::Map
                 | Self::ArchitectureRules
+                | Self::ApiHealth
+                | Self::Practices
         )
     }
 

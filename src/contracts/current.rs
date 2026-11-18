@@ -9,7 +9,6 @@ pub(crate) enum ArtifactReadError {
 }
 
 pub(crate) struct CurrentArtifact {
-    pub(crate) document: Value,
     pub(crate) current: bool,
     pub(crate) complete: bool,
 }
@@ -24,7 +23,7 @@ pub(crate) fn read_current(
     validated_current(document, file, fingerprint).map_err(|_| ArtifactReadError::Incompatible)
 }
 
-pub(crate) fn validated_current(
+fn validated_current(
     document: Value,
     file: &str,
     fingerprint: &Value,
@@ -34,6 +33,5 @@ pub(crate) fn validated_current(
         current: crate::fingerprint::freshness(&document, fingerprint)
             == crate::fingerprint::Freshness::Current,
         complete: header.measurement_confidence.is_complete(),
-        document,
     })
 }

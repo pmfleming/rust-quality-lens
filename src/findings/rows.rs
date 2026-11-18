@@ -1,6 +1,10 @@
 //! Typed finding and practice-check rows, and their policy semantics.
 use crate::config::{LensConfig, PolicyWaiver};
-use crate::schema::{Finding, PracticeCheck};
+use crate::measurement::Rows;
+use crate::schema::{
+    ApiCoverageFile, ApiDocumentation, ApiRuleCoverage, Finding, LintOverride, LintSelected,
+    LintSelection, PracticeCheck, PracticeMetric, PracticeSummary,
+};
 use serde_json::{Map, Value, json};
 
 /// Fields promoted to typed columns; everything else becomes display detail.
@@ -24,6 +28,7 @@ const COLUMNS: &[&str] = &[
     "module_key",
     "source",
     "counting_unit",
+    "code",
     "policy_selected",
     // Bulky or derived envelopes are not finding detail.
     "measurement_confidence",
@@ -127,6 +132,7 @@ impl Finding {
             help_uri: text("source"),
             counting_unit: text("counting_unit")
                 .or_else(|| text("rule_id").as_deref().and_then(super::counting_unit)),
+            code: text("code"),
             policy_selected: value["policy_selected"] != false,
             detail,
         }
@@ -156,7 +162,7 @@ impl PracticeCheck {
             exit_code: evidence["exit_code"].as_i64(),
             duration_ms: evidence["duration_ms"].as_i64(),
             reason: text(&evidence["reason"]).or_else(|| text(&check["reason"])),
-            lint_profile: text(&check["lint_profile"]["identity"]),
+            lint_profile: lint_identity(&check["lint_profile"]["identity"]),
         }
     }
 
@@ -166,40 +172,284 @@ impl PracticeCheck {
     }
 }
 
-/// Finding and check rows for a published artifact, derived with the same
-/// projections policy and SARIF previously applied to the document.
-pub(crate) fn published_rows(
-    config: &LensConfig,
-    file: &str,
-    document: &Value,
-) -> (Vec<Finding>, Vec<PracticeCheck>) {
-    if file == "rust_practices.json" {
-        let projection = super::practices::project(config, Some(document));
-        let checks = document["data"]["checks"]
+/// Legacy documents projected entirely into rows; no JSON file is written.
+pub(crate) const PROJECTED_FILES: [&str; 2] = ["api_health.json", "rust_practices.json"];
+
+/// Typed rows for a document produced by a not-yet-typed producer: its
+/// findings, and for practices and API health the full evidence.
+pub(crate) fn projected_rows(config: &LensConfig, file: &str, document: &Value) -> Rows {
+    let mut rows = Rows::default();
+    match file {
+        "rust_practices.json" => {
+            let projection = super::practices::project(config, Some(document));
+            let checks = document["data"]["checks"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            rows.add(
+                projection
+                    .findings
+                    .iter()
+                    .map(Finding::from_value)
+                    .collect::<Vec<_>>(),
+            )
+            .add(
+                checks
+                    .iter()
+                    .map(PracticeCheck::from_value)
+                    .collect::<Vec<_>>(),
+            )
+            .add(checks.iter().flat_map(practice_metrics).collect::<Vec<_>>())
+            .add(vec![practice_summary(&document["data"])])
+            .add(rule_coverage(config, "rust_practices.json", document));
+            lint_rows(&checks, &mut rows);
+        }
+        "api_health.json" => {
+            rows.add(source_findings(config, file, document))
+                .add(
+                    document["records"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(api_documentation)
+                        .collect::<Vec<_>>(),
+                )
+                .add(rule_coverage(config, "api_health.json", document))
+                .add(
+                    document["api_policy_coverage"]["files"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(api_coverage_file)
+                        .collect::<Vec<_>>(),
+                );
+        }
+        _ if super::SOURCE_FILES.iter().any(|(name, _)| *name == file) => {
+            rows.add(source_findings(config, file, document));
+        }
+        _ => {}
+    }
+    rows
+}
+
+fn source_findings(config: &LensConfig, file: &str, document: &Value) -> Vec<Finding> {
+    super::source(config, file, Some(document))
+        .iter()
+        .map(Finding::from_value)
+        .collect()
+}
+
+/// Evaluation coverage of the API rules whose evidence `file` carries.
+fn rule_coverage(config: &LensConfig, file: &str, document: &Value) -> Vec<ApiRuleCoverage> {
+    let registry = super::api::contracts();
+    std::iter::once(super::api::DOCS_RULE)
+        .chain(
+            registry["profile_rules"]
+                .as_object()
+                .into_iter()
+                .flat_map(|rules| rules.keys().map(String::as_str)),
+        )
+        .filter(|rule| super::api::artifact(rule) == Some(file))
+        .map(|rule| {
+            let reason = super::api::unavailability(config, rule, document);
+            ApiRuleCoverage {
+                rule_id: rule.into(),
+                counting_unit: super::api::counting_unit(rule),
+                evaluation_complete: reason.is_none(),
+                reason,
+            }
+        })
+        .collect()
+}
+
+fn api_coverage_file(file: &Value) -> ApiCoverageFile {
+    let text = |key: &str| file[key].as_str().unwrap_or_default().to_string();
+    ApiCoverageFile {
+        path: text("path"),
+        package_name: text("package_name"),
+        target_name: text("target_name"),
+        status: text("status"),
+        reason: file["reason"].as_str().map(str::to_string),
+        test_scope: file["test_scope"] == true,
+        hidden_ancestry: file["hidden_ancestry"] == true,
+        ambiguous_mount: file["ambiguous_mount"] == true,
+        cargo_root_count: file["cargo_roots"].as_array().map_or(0, Vec::len),
+        is_crate_root: file["is_crate_root"].as_bool(),
+        public_item_count: file["public_item_count"].as_u64(),
+        documented_public_item_count: file["documented_public_item_count"].as_u64(),
+        missing_public_item_count: file["missing_public_item_count"].as_u64(),
+        missing_crate_documentation: file["missing_crate_documentation"].as_bool(),
+    }
+}
+
+fn api_documentation(record: &Value) -> ApiDocumentation {
+    let text = |key: &str| record[key].as_str().unwrap_or_default().to_string();
+    let list = |key: &str, separator: &str| {
+        record[key]
             .as_array()
             .into_iter()
             .flatten()
-            .map(PracticeCheck::from_value)
-            .collect();
-        return (
-            projection
-                .findings
-                .iter()
-                .map(Finding::from_value)
-                .collect(),
-            checks,
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(separator)
+    };
+    ApiDocumentation {
+        path: text("path"),
+        module_key: text("module_key"),
+        module_id: text("module_id"),
+        package_name: text("package_name"),
+        target_name: text("target_name"),
+        is_crate_root: record["is_crate_root"].as_bool(),
+        crate_level_documentation: record["crate_level_documentation"].as_bool(),
+        public_item_count: record["public_item_count"].as_u64(),
+        documented_public_item_count: record["documented_public_item_count"].as_u64(),
+        missing_documentation_count: record["missing_documentation_count"].as_u64(),
+        documentation_percent: record["documentation_percent"].as_f64(),
+        observed_public_item_count: record["observed_public_item_count"].as_u64(),
+        observed_documented_public_item_count: record["observed_documented_public_item_count"]
+            .as_u64(),
+        signals: list("signals", ","),
+        limitations: list("documentation_limitations", "; "),
+    }
+}
+
+/// Numeric leaves of a check's metrics, named by their dotted path.
+fn practice_metrics(check: &Value) -> Vec<PracticeMetric> {
+    fn walk(prefix: &str, value: &Value, rule: &str, output: &mut Vec<PracticeMetric>) {
+        match value {
+            Value::Object(object) => {
+                for (key, child) in object {
+                    if key == "measurement_confidence" {
+                        continue;
+                    }
+                    let name = if prefix.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{prefix}.{key}")
+                    };
+                    walk(&name, child, rule, output);
+                }
+            }
+            Value::Number(number) => output.push(PracticeMetric {
+                rule_id: rule.into(),
+                name: prefix.into(),
+                value: number.as_f64().unwrap_or_default(),
+            }),
+            _ => {}
+        }
+    }
+    let mut output = Vec::new();
+    let rule = check["rule_id"].as_str().unwrap_or_default();
+    walk("", &check["metrics"]["summary"], rule, &mut output);
+    output
+}
+
+fn practice_summary(data: &Value) -> PracticeSummary {
+    let summary = &data["summary"];
+    let count = |key: &str| summary[key].as_u64().unwrap_or_default();
+    PracticeSummary {
+        check_count: count("check_count"),
+        diagnostic_count: count("diagnostic_count"),
+        passed: count("passed"),
+        failed_errors: count("failed_errors"),
+        failed_warnings: count("failed_warnings"),
+        unavailable: count("unavailable"),
+        skipped: count("skipped"),
+        conformant: summary["conformant"] == true,
+        lint_profile: lint_identity(&data["lint_profile"]),
+    }
+}
+
+/// `id@version` of a selected lint profile.
+fn lint_identity(identity: &Value) -> Option<String> {
+    Some(format!(
+        "{}@{}",
+        identity["id"].as_str()?,
+        identity["version"].as_u64()?
+    ))
+}
+
+/// Lint-profile selection, selected lints and authored overrides of the
+/// Clippy profile checks in a practices document.
+fn lint_rows(checks: &[Value], rows: &mut Rows) {
+    let mut selections = Vec::new();
+    let mut selected = Vec::new();
+    let mut overrides = Vec::new();
+    for check in checks {
+        let selection = &check["lint_profile"];
+        if lint_identity(&selection["identity"]).is_none() {
+            continue;
+        }
+        let profile_id = selection["identity"]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let versions = &selection["backend"]["versions"];
+        let first_line = |name: &str| {
+            versions[name]["stdout_tail"]
+                .as_str()
+                .or_else(|| versions[name]["stdout"].as_str())
+                .and_then(|text| text.lines().next())
+                .map(str::to_string)
+        };
+        selections.push(LintSelection {
+            rule_id: check["rule_id"].as_str().unwrap_or_default().into(),
+            profile_id: profile_id.clone(),
+            profile_version: selection["identity"]["version"]
+                .as_u64()
+                .unwrap_or_default(),
+            registry_digest: selection["identity"]["registry_digest"]
+                .as_str()
+                .unwrap_or_default()
+                .into(),
+            target_selection: selection["scope"]["target_selection"]
+                .as_str()
+                .unwrap_or_default()
+                .into(),
+            all_targets: selection["scope"]["all_targets"] == true,
+            execution_attempted: selection["execution_attempted"] == true,
+            tested_backend_version_match: selection["tested_backend_version_match"].as_bool(),
+            clippy_version: first_line("clippy_driver"),
+            rustc_version: first_line("rustc"),
+        });
+        selected.extend(
+            selection["selected_lints"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|lint| LintSelected {
+                    profile_id: profile_id.clone(),
+                    name: lint["name"].as_str().unwrap_or_default().into(),
+                    requested_level: lint["requested_level"].as_str().unwrap_or_default().into(),
+                    default_level_observed: lint["default_level_observed"]
+                        .as_str()
+                        .map(str::to_string),
+                    local_override_possible: lint["local_override_possible"] == true,
+                }),
+        );
+        overrides.extend(
+            selection["local_overrides"]["records"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|record| LintOverride {
+                    path: record["path"].as_str().unwrap_or_default().into(),
+                    line: record["line"].as_u64().unwrap_or_default(),
+                    column: record["column"].as_u64().unwrap_or_default(),
+                    level: record["level"].as_str().unwrap_or_default().into(),
+                    lints: record["lints"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    reason: record["reason"].as_str().map(str::to_string),
+                    conditional: record["conditional"] == true,
+                }),
         );
     }
-    if !super::SOURCE_FILES.iter().any(|(name, _)| *name == file) {
-        return (Vec::new(), Vec::new());
-    }
-    (
-        super::source(config, file, Some(document))
-            .iter()
-            .map(Finding::from_value)
-            .collect(),
-        Vec::new(),
-    )
+    rows.add(selections).add(selected).add(overrides);
 }
 
 #[cfg(test)]

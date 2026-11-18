@@ -59,10 +59,10 @@ pub(crate) fn publish_in(
             file.ends_with(".json") && !file.contains(['/', '\\', ':']),
             "artifact must be a JSON basename"
         );
-        let (findings, checks) = crate::findings::rows::published_rows(config, file, document);
-        transaction.insert(tool, &findings)?;
-        transaction.insert(tool, &checks)?;
-        write_json(&config.output_dir.join(file), document)?;
+        crate::findings::rows::projected_rows(config, file, document).insert(transaction, tool)?;
+        if !crate::findings::rows::PROJECTED_FILES.contains(&file.as_str()) {
+            write_json(&config.output_dir.join(file), document)?;
+        }
     }
     Ok(())
 }

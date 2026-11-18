@@ -2,7 +2,7 @@
 mod native;
 pub(crate) mod profile;
 use crate::config::LensConfig;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub(crate) const DOCS_RULE: &str = "rust.api.public-docs";
 pub(crate) const DOCS_UNIT: &str = "source-file-with-missing-authored-public-documentation";
@@ -45,22 +45,4 @@ pub(crate) fn unavailability(config: &LensConfig, rule: &str, document: &Value) 
     } else {
         profile::unavailability(config, rule, document)
     }
-}
-
-pub(crate) fn coverage_view(
-    config: &LensConfig,
-    documents: &std::collections::BTreeMap<String, Value>,
-) -> Value {
-    let registry = contracts();
-    let rules = std::iter::once(DOCS_RULE).chain(
-        registry["profile_rules"]
-            .as_object()
-            .into_iter()
-            .flat_map(|rules| rules.keys().map(String::as_str)),
-    );
-    rules.map(|rule| {
-        let document = artifact(rule).and_then(|file| documents.get(file));
-        let reason = document.map_or_else(|| Some("required evidence missing".into()), |document| unavailability(config, rule, document));
-        (rule.to_string(), json!({"counting_unit": counting_unit(rule), "evaluation_complete": reason.is_none(), "reason": reason}))
-    }).collect::<serde_json::Map<String, Value>>().into()
 }

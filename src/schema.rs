@@ -4,6 +4,7 @@ mod cohesion;
 mod coverage;
 mod hotspots;
 mod map;
+mod practices;
 mod tests;
 mod topology;
 mod types;
@@ -17,6 +18,10 @@ pub(crate) use cohesion::{
 pub(crate) use coverage::{CoverageLine, CoverageMetric, FunctionRisk};
 pub(crate) use hotspots::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
 pub(crate) use map::{MapEdge, MapInput, MapNode};
+pub(crate) use practices::{
+    ApiCoverageFile, ApiDocumentation, ApiRuleCoverage, LintOverride, LintSelected, LintSelection,
+    PracticeMetric, PracticeSummary,
+};
 pub(crate) use tests::{TestCase, TestLayer, TestRun};
 pub(crate) use topology::{Leverage, Locality};
 pub(crate) use types::TypeHealth;
@@ -96,6 +101,8 @@ pub(crate) struct Finding {
     pub(crate) module_key: Option<String>,
     pub(crate) help_uri: Option<String>,
     pub(crate) counting_unit: Option<String>,
+    /// Diagnostic or lint code for compiler and Clippy findings.
+    pub(crate) code: Option<String>,
     pub(crate) policy_selected: bool,
     pub(crate) detail: Option<String>,
 }
@@ -210,6 +217,14 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<MapNode>(),
     TableSpec::of::<MapEdge>(),
     TableSpec::of::<MapInput>(),
+    TableSpec::of::<ApiRuleCoverage>(),
+    TableSpec::of::<ApiDocumentation>(),
+    TableSpec::of::<PracticeMetric>(),
+    TableSpec::of::<PracticeSummary>(),
+    TableSpec::of::<LintSelection>(),
+    TableSpec::of::<LintSelected>(),
+    TableSpec::of::<LintOverride>(),
+    TableSpec::of::<ApiCoverageFile>(),
 ];
 
 /// Header rows describing one published artifact.

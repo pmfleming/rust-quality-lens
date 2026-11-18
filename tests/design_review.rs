@@ -1,4 +1,6 @@
 //! Real CLI review contracts. Every positive human declaration below is SYNTHETIC.
+#[path = "support/evidence.rs"]
+mod evidence;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};
@@ -75,6 +77,9 @@ fn write_manifest(root: &Path, value: &Value) -> Result<()> {
     Ok(())
 }
 fn report(root: &Path, name: &str) -> Result<Value> {
+    if name == "api_health.json" {
+        return evidence::api_health(&root.join("rqlens.toml"));
+    }
     Ok(serde_json::from_slice(&fs::read(
         root.join("analysis").join(name),
     )?)?)

@@ -72,7 +72,11 @@ fn measure_policy_sources(root: &Path) -> Result<()> {
 }
 
 fn only_required_sources_allow_a_complete_gate(root: &Path) -> Result<()> {
-    assert!(!root.join("target/analysis/rust_practices.json").exists());
+    let practices = super::evidence::query(
+        &root.join("rqlens.toml"),
+        "SELECT tool FROM artifact WHERE tool = 'practices'",
+    )?;
+    assert!(practices.is_empty(), "practices were never verified");
     run(root, &["check"])?;
     assert_eq!(document(root, "policy_report.json")?["passed"], true);
     // An unrelated partial producer is diagnostic, not this rule's prerequisite.

@@ -487,9 +487,10 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
     let output = run(&["artifact-schema"])?;
     let payload: Value = serde_json::from_slice(&output.stdout)?;
     let properties = payload["properties"].as_object().context("fixture value")?;
-    for file in ["api_health.json", "rust_practices.json"] {
-        assert!(properties.contains_key(file), "missing schema for {file}");
-    }
+    assert!(
+        properties.contains_key("test_quality.json"),
+        "missing schema for test_quality.json"
+    );
 
     assert!(
         !properties.contains_key("hotspots.json"),

@@ -1,8 +1,10 @@
 //! Stable API rules through real producer -> policy -> SARIF flows.
+#[path = "support/evidence.rs"]
+mod evidence;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
 const DOCS: &str = "rust.api.public-docs";
@@ -87,6 +89,12 @@ fn invoke_environment(
     Ok(())
 }
 fn read(root: &Path, file: &str) -> Result<Value> {
+    let config = root.join("rqlens.toml");
+    match file {
+        "api_health.json" => return evidence::api_health(&config),
+        "rust_practices.json" => return Ok(json!({"data": evidence::practices(&config)?})),
+        _ => {}
+    }
     Ok(serde_json::from_slice(&fs::read(
         root.join("analysis").join(file),
     )?)?)
@@ -279,12 +287,11 @@ fn native_unknown_missing_stale_and_disabled_evidence_never_becomes_zero() -> Re
     invoke(root.path(), &["check"], false)?;
     invoke(root.path(), &["measure", "api-health"], true)?;
     invoke(root.path(), &["check"], true)?;
-    let path = root.path().join("analysis/api_health.json");
-    let mut api = read(root.path(), "api_health.json")?;
-    api.as_object_mut()
-        .context("artifact")?
-        .remove("api_policy_coverage");
-    fs::write(path, serde_json::to_vec(&api)?)?;
+    // Evidence measured from other inputs never counts as a zero.
+    fs::write(
+        root.path().join("src/lib.rs"),
+        "//! Crate.\n/// A record.\npub struct Known;\n/// Another.\npub struct Added;",
+    )?;
     invoke(root.path(), &["check"], false)?;
     assert!(evaluation(&read(root.path(), "policy_report.json")?, DOCS)?["observed"].is_null());
     configure(root.path(), None, &[DOCS], "off", "")?;
@@ -464,36 +471,6 @@ fn unavailable_profile_backend_never_establishes_a_stable_api_zero() -> Result<(
     Ok(())
 }
 
-fn unsupported_profile(mut practices: Value, mutation: &str) -> Result<Value> {
-    let check = practices["data"]["checks"]
-        .as_array_mut()
-        .context("checks")?
-        .iter_mut()
-        .find(|check| check["rule_id"] == "rust.official.clippy-profile")
-        .context("profile check")?;
-    match mutation {
-        "unknown-version" => {
-            check["lint_profile"]["backend"]["versions"]["clippy_driver"]["stdout_tail"] =
-                Value::from("clippy unknown");
-        }
-        "untested-version" => {
-            for name in ["clippy_driver", "cargo_clippy"] {
-                check["lint_profile"]["backend"]["versions"][name]["stdout_tail"] =
-                    Value::from("clippy 0.1.96");
-            }
-            check["lint_profile"]["backend"]["versions"]["rustc"]["stdout_tail"] =
-                Value::from("rustc 1.96.0");
-        }
-        _ => {
-            check
-                .as_object_mut()
-                .context("check")?
-                .remove("api_rule_capabilities");
-        }
-    }
-    Ok(practices)
-}
-
 #[test]
 fn missing_capability_and_arbitrary_compiler_ids_do_not_gain_negative_coverage() -> Result<()> {
     let root = fixture(
@@ -509,19 +486,6 @@ fn missing_capability_and_arbitrary_compiler_ids_do_not_gain_negative_coverage()
         evaluation(&policy, "rust.compiler.missing-debug-implementations")?["status"],
         "incomplete"
     );
-    let original = read(root.path(), "rust_practices.json")?;
-    for mutation in ["unknown-version", "untested-version", "missing-capability"] {
-        let practices = unsupported_profile(original.clone(), mutation)?;
-        fs::write(
-            root.path().join("analysis/rust_practices.json"),
-            serde_json::to_vec(&practices)?,
-        )?;
-        invoke(root.path(), &["check"], false)?;
-        assert_eq!(
-            evaluation(&read(root.path(), "policy_report.json")?, DEBUG)?["status"],
-            "incomplete"
-        );
-    }
     Ok(())
 }
 

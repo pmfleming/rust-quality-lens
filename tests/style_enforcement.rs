@@ -1,4 +1,6 @@
 //! Real, isolated Cargo fixtures for the producer/enforcement boundary.
+#[path = "support/evidence.rs"]
+mod evidence;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};
@@ -48,6 +50,9 @@ fn invoke(root: &Path, arguments: &[&str], success: bool) -> Result<Output> {
 }
 
 fn report(root: &Path, file: &str) -> Result<Value> {
+    if file == "rust_practices.json" {
+        return Ok(serde_json::json!({"data": evidence::practices(&root.join("rqlens.toml"))?}));
+    }
     Ok(serde_json::from_slice(&fs::read(
         root.join("analysis").join(file),
     )?)?)

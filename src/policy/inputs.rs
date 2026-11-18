@@ -98,11 +98,8 @@ impl Inputs {
         if rule == crate::design_review::RULE {
             return crate::design_review::evaluate(config).unavailable;
         }
-        if let Some(file) = crate::findings::api::artifact(rule) {
-            let Some(document) = self.documents.get(file) else {
-                return Some(format!("{file}: missing/invalid API evidence"));
-            };
-            return crate::findings::api::unavailability(config, rule, document);
+        if crate::findings::api::artifact(rule).is_some() {
+            return evidence.api_rule_unavailability(rule);
         }
         let Ok(contracts) =
             serde_json::from_str::<Value>(include_str!("../../contracts/blocking-rules.json"))

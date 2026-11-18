@@ -175,7 +175,7 @@ pub(crate) fn evaluate(
         "input_failures": input_failures,
         "test_failures": test_failures,
         "api_findings": view(&api_findings),
-        "api_rule_coverage": crate::findings::api::coverage_view(config, documents),
+        "api_rule_coverage": evidence.api_rule_coverage(),
         "design_review": design_review.evidence,
         "design_review_findings": view(&design_findings.active),
         "practice_checks": evidence.checks()?,

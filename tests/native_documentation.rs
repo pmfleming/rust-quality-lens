@@ -1,4 +1,6 @@
 //! End-to-end authored documentation/safety evidence and abstention regressions.
+#[path = "support/evidence.rs"]
+mod evidence;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::fs;
@@ -37,6 +39,9 @@ fn measure(root: &Path, tool: &str, file: &str) -> Result<Value> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    if tool == "api-health" {
+        return evidence::api_health(&root.join("rqlens.toml"));
+    }
     Ok(serde_json::from_slice(&fs::read(
         root.join("analysis").join(file),
     )?)?)
@@ -106,11 +111,6 @@ impl Service for Empty { fn undocumented_method() {} }
     assert_eq!(row["documented_public_item_count"], 5);
     assert_eq!(row["missing_documentation_count"], 4);
     assert_eq!(row["crate_level_documentation"], true);
-    assert_eq!(
-        row["visibility_scope"],
-        "syntactic_pub_excluding_doc_hidden"
-    );
-    assert_eq!(row["documentation_model_version"], 2);
     assert_eq!(report["measurement_confidence"]["complete"], true);
     Ok(())
 }
@@ -141,13 +141,12 @@ create_items!();
     assert_eq!(row["observed_public_item_count"], 2);
     assert_eq!(row["observed_documented_public_item_count"], 0);
     assert!(
-        !row["documentation_limitations"]
-            .as_array()
+        !row["limitations"]
+            .as_str()
             .context("limitations")?
             .is_empty()
     );
     assert_eq!(report["measurement_confidence"]["complete"], false);
-    assert_eq!(report["capabilities"][0]["status"], "partial");
     let (complete, findings) = measure_findings(root.path(), "reliability")?;
     assert!(!complete);
     assert!(findings.is_empty());

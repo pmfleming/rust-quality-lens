@@ -265,3 +265,53 @@ fn package_name(config: &LensConfig, id: Option<&str>) -> Value {
         .find(|package| package["id"].as_str() == id && id.is_some())
         .map_or(Value::Null, |package| package["name"].clone())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{tested_backend_supported, version_identities_supported};
+    use serde_json::{Value, json};
+
+    fn meta(clippy: &str, rustc: &str) -> anyhow::Result<Value> {
+        let registry = crate::lint_profiles::registry()?;
+        let probe = |stdout: &str| {
+            json!({"status": "passed", "exit_code": 0, "reason": null,
+            "stdout_truncated": false, "stderr_truncated": false, "stdout_tail": stdout})
+        };
+        Ok(json!({
+            "tested_backend": registry.tested_backend,
+            "tested_backend_version_match": true,
+            "backend": {"inventory": probe(""), "versions": {
+                "cargo_clippy": probe(clippy), "clippy_driver": probe(clippy), "rustc": probe(rustc)}},
+        }))
+    }
+
+    #[test]
+    fn only_the_tested_backend_supports_stable_negative_coverage() -> anyhow::Result<()> {
+        let registry = crate::lint_profiles::registry()?;
+        let clippy = format!(
+            "{} (hash)",
+            registry.tested_backend["clippy_version"]
+                .as_str()
+                .unwrap_or_default()
+        );
+        let rustc = format!(
+            "rustc {} (hash)",
+            registry.tested_backend["rustc_release"]
+                .as_str()
+                .unwrap_or_default()
+        );
+        let tested = meta(&clippy, &rustc)?;
+        assert!(version_identities_supported(&tested));
+        assert!(tested_backend_supported(&json!({"lint_profile": tested})));
+        // An unknown identity and an untested release both abstain.
+        let unknown = meta("clippy unknown", &rustc)?;
+        assert!(!version_identities_supported(&unknown));
+        assert!(!tested_backend_supported(&json!({"lint_profile": unknown})));
+        let untested = meta("clippy 0.1.999 (hash)", "rustc 1.999.0 (hash)")?;
+        assert!(version_identities_supported(&untested));
+        assert!(!tested_backend_supported(
+            &json!({"lint_profile": untested})
+        ));
+        Ok(())
+    }
+}

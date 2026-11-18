@@ -56,6 +56,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
                 module_key: source.map(|module| module.module_key.clone()),
                 help_uri: Some("configured_architecture_rule".into()),
                 counting_unit: None,
+                code: None,
                 policy_selected: true,
                 detail: Some(detail.to_string()),
             }

@@ -115,3 +115,53 @@ pub(crate) fn state_in(
         current_digest,
     )
 }
+
+impl Evidence {
+    /// Whether an API rule could be evaluated: the producing tool must be
+    /// current with complete provenance, then its stored coverage decides.
+    pub(crate) fn api_rule_unavailability(&self, rule: &str) -> Option<String> {
+        let file = crate::findings::api::artifact(rule)?;
+        let tool = if file == "api_health.json" {
+            "api-health"
+        } else {
+            "practices"
+        };
+        let Some(artifact) = self.artifacts.get(tool) else {
+            return Some(format!("{file}: missing/invalid API evidence"));
+        };
+        if artifact.input_digest != self.current_digest || !artifact.input_complete {
+            return Some("API evidence has stale/incomplete provenance".into());
+        }
+        match self
+            .rows::<crate::schema::ApiRuleCoverage>(tool)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|coverage| coverage.rule_id == rule)
+        {
+            Some(coverage) => coverage.reason.filter(|_| !coverage.evaluation_complete),
+            None => Some("required evidence missing".into()),
+        }
+    }
+
+    /// Evaluation coverage of every native and profile API rule.
+    pub(crate) fn api_rule_coverage(&self) -> serde_json::Value {
+        let registry = crate::findings::api::contracts();
+        std::iter::once(crate::findings::api::DOCS_RULE)
+            .chain(
+                registry["profile_rules"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|rules| rules.keys().map(String::as_str)),
+            )
+            .map(|rule| {
+                let reason = self.api_rule_unavailability(rule);
+                (
+                    rule.to_string(),
+                    serde_json::json!({"counting_unit": crate::findings::api::counting_unit(rule),
+                        "evaluation_complete": reason.is_none(), "reason": reason}),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    }
+}

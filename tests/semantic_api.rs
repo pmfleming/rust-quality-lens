@@ -1,3 +1,5 @@
+#[path = "support/evidence.rs"]
+mod evidence;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};
@@ -62,6 +64,9 @@ fn measure(root: &Path, bootstrap: bool, environment: &[(&str, &str)]) -> Result
     read(root, "semantic_api.json").map(|value| value["data"].clone())
 }
 fn read(root: &Path, file: &str) -> Result<Value> {
+    if file == "rust_practices.json" {
+        return evidence::practices(&root.join("rqlens.toml"));
+    }
     Ok(serde_json::from_slice(&fs::read(
         root.join("analysis").join(file),
     )?)?)

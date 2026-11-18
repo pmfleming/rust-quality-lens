@@ -12,7 +12,7 @@ pub(crate) use evidence::{
     MeasurementConfidence, benchmark_index, benchmark_records,
 };
 mod current;
-pub(crate) use current::{read_current, validated_current};
+pub(crate) use current::read_current;
 mod validation;
 pub(crate) use validation::{validate_artifact, validate_diagnostics};
 pub(crate) mod schema;

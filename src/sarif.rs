@@ -1,7 +1,6 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 
 use crate::config::LensConfig;
@@ -29,10 +28,6 @@ pub(crate) fn write(config: &LensConfig, output: Option<PathBuf>) -> Result<Path
         }
         artifact_status.insert(tool, state);
     }
-    let coverage_documents = ["api_health.json", "rust_practices.json"]
-        .into_iter()
-        .filter_map(|file| Some((file.to_string(), read_optional(config, file)?)))
-        .collect();
     let design_review = crate::design_review::evaluate(config);
     let design = design_review
         .findings
@@ -59,7 +54,7 @@ pub(crate) fn write(config: &LensConfig, output: Option<PathBuf>) -> Result<Path
                 }
             },
             "results": results,
-            "properties": {"design_review": design_review.evidence, "api_rule_coverage": crate::findings::api::coverage_view(config, &coverage_documents), "external_evidence_reasons": external.reasons, "external_evidence": external.documents, "practice_checks": evidence.checks()?, "artifact_status": artifact_status},
+            "properties": {"design_review": design_review.evidence, "api_rule_coverage": evidence.api_rule_coverage(), "external_evidence_reasons": external.reasons, "external_evidence": external.documents, "practice_checks": evidence.checks()?, "artifact_status": artifact_status},
         }]
     });
     let output = output.unwrap_or_else(|| config.output_dir.join("rqlens.sarif"));
@@ -115,16 +110,4 @@ fn physical_location(path: &str, finding: &Finding) -> Value {
         }
     }
     location
-}
-
-fn read_optional(config: &LensConfig, file: &str) -> Option<Value> {
-    let path = config.output_dir.join(file);
-    let contents = fs::read_to_string(&path)
-        .with_context(|| format!("reading {}", path.display()))
-        .ok()?;
-    let document: Value = serde_json::from_str(&contents).ok()?;
-    crate::contracts::validated_current(document, file, &config.input_fingerprint())
-        .ok()
-        .filter(|artifact| artifact.current)
-        .map(|artifact| artifact.document)
 }

@@ -1,4 +1,6 @@
 //! Executed, isolated Cargo contracts for opt-in curated lint profiles.
+#[path = "support/evidence.rs"]
+mod evidence;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::fs;
@@ -66,9 +68,7 @@ fn invoke(
     Ok(output)
 }
 fn practices(root: &Path) -> Result<Value> {
-    let document: Value =
-        serde_json::from_slice(&fs::read(root.join("analysis/rust_practices.json"))?)?;
-    Ok(document["data"].clone())
+    evidence::practices(&root.join("rqlens.toml"))
 }
 fn check<'a>(report: &'a Value, rule: &str) -> Result<&'a Value> {
     report["checks"]
@@ -262,7 +262,7 @@ fn registry_inspection_and_config_schema_are_consistent_and_unknown_ids_fail() -
     let root = fixture("pub fn clean() {}", Some("imaginary-v1"))?;
     let output = invoke(root.path(), &["verify"], false, &[])?;
     assert!(String::from_utf8_lossy(&output.stderr).contains("unknown verification.lint_profile"));
-    assert!(!root.path().join("analysis/rust_practices.json").exists());
+    assert!(!root.path().join("analysis/lens.db").exists());
     Ok(())
 }
 

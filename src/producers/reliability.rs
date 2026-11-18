@@ -42,6 +42,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Produced {
                     module_key: Some(fact.module_key.clone()),
                     help_uri: Some(rule_source(&finding.rule_id).into()),
                     counting_unit: crate::findings::counting_unit(&finding.rule_id),
+                    code: None,
                     // Advisory test-code findings stay visible but outside policy.
                     policy_selected: !test_code,
                     detail: None,
