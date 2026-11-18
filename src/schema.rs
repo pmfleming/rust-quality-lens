@@ -6,6 +6,7 @@ mod coverage;
 mod hotspots;
 mod map;
 mod practices;
+mod profiles;
 mod research;
 mod semantic;
 mod side;
@@ -27,6 +28,10 @@ pub(crate) use map::{MapEdge, MapInput, MapNode};
 pub(crate) use practices::{
     ApiCoverageFile, ApiDocumentation, ApiRuleCoverage, LintOverride, LintSelected, LintSelection,
     PracticeMetric, PracticeSummary,
+};
+pub(crate) use profiles::{
+    CompatibilityResult, ProfileSummary, ResourceArtifact, ResourceBudget, ResourceMetric,
+    ResourceObservation, ResourceResult,
 };
 pub(crate) use research::{
     CalibrationDistribution, CalibrationHotspot, CalibrationProject, CalibrationThreshold,
@@ -278,6 +283,13 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<CalibrationThreshold>(),
     TableSpec::of::<CalibrationHotspot>(),
     TableSpec::of::<ValidationProject>(),
+    TableSpec::of::<ProfileSummary>(),
+    TableSpec::of::<CompatibilityResult>(),
+    TableSpec::of::<ResourceResult>(),
+    TableSpec::of::<ResourceObservation>(),
+    TableSpec::of::<ResourceMetric>(),
+    TableSpec::of::<ResourceBudget>(),
+    TableSpec::of::<ResourceArtifact>(),
 ];
 
 /// Header rows describing one published artifact.

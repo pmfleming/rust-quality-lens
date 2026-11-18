@@ -485,11 +485,6 @@ fn artifact_schema_prints_known_output_contracts() -> anyhow::Result<()> {
     let payload: Value = serde_json::from_slice(&output.stdout)?;
     let properties = payload["properties"].as_object().context("fixture value")?;
     assert!(
-        properties.contains_key("quality_profiles.json"),
-        "missing schema for quality_profiles.json"
-    );
-
-    assert!(
         !properties.contains_key("hotspots.json"),
         "hotspots are stored as tables"
     );

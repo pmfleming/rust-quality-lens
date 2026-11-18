@@ -158,9 +158,6 @@ pub(crate) struct ProfileArgs {
     /// Reject skipped profiles and any incomplete measurement after writing the report.
     #[arg(long)]
     pub(crate) require_complete: bool,
-    /// Print the quality_profiles.json schema without executing commands.
-    #[arg(long)]
-    pub(crate) schema: bool,
     #[arg(long)]
     pub(crate) config: Option<PathBuf>,
 }

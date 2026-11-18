@@ -15,7 +15,6 @@ pub(super) fn run(command: Commands) -> Result<()> {
             performance::run_benchmarks(&LensConfig::load(args.config)?, args.no_run),
             "performance evidence",
         ),
-        Commands::Profiles(args) if args.schema => super::print_json(&crate::profiles::schema()),
         Commands::Profiles(args) => write_report(
             crate::profiles::run(&LensConfig::load(args.config)?, args.require_complete),
             "quality profiles",

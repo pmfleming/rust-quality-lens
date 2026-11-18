@@ -1,8 +1,9 @@
 //! Opt-in executed compatibility and resource profiles; separate from static risk.
 use crate::{
     config::LensConfig,
-    measurement::InputSnapshot,
-    util::{lock_file, round2, write_json},
+    measurement::{InputSnapshot, Publication, Rows},
+    schema::ProfileSummary,
+    util::{lock_file, round2},
 };
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -11,6 +12,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 mod compatibility;
 pub(crate) mod config;
 mod resources;
+mod rows;
 pub(crate) use config::ProfileConfig;
 
 pub(crate) fn run(config: &LensConfig, require_complete: bool) -> Result<PathBuf> {
@@ -56,21 +58,18 @@ pub(crate) fn run(config: &LensConfig, require_complete: bool) -> Result<PathBuf
             )
         })
         .count();
-    let document = json!({"schema_version": 1, "tool": "quality-profiles", "generated_from": "rqlens",
-        "generator_version": env!("CARGO_PKG_VERSION"), "generated_at": chrono::Utc::now().to_rfc3339(),
-        "input_fingerprint": snapshot.fingerprint,
-        "environment": {"os": std::env::consts::OS, "arch": std::env::consts::ARCH,
-            "host": hostname::get().ok().map(|host| host.to_string_lossy().into_owned()),
-            "toolchain": snapshot.toolchain, "compiler_environment": compiler_environment()},
-        "measurement_confidence": confidence("declared_quality_profiles", &reasons),
-        "summary": {"profile_count": rows.len(), "failed_or_unavailable": failed,
-            "compatibility": compatibility_summary(&compatibility)},
-        "units": {"elapsed_ms": "milliseconds", "peak_rss_bytes": "bytes", "artifact_bytes": "bytes",
-            "allocations": "count", "allocated_bytes": "bytes", "instructions": "count", "cache_misses": "count"},
-        "data": {"compatibility": compatibility, "resources": resources}});
-    snapshot.ensure_unchanged(config)?;
-    let path = config.output_dir.join("quality_profiles.json");
-    write_json(&path, &document)?;
+    let mut table = Rows::default();
+    table.add(vec![summary(&compatibility, rows.len(), failed)]);
+    rows::add(&compatibility, &resources, &mut table);
+    let path = crate::measurement::publish(
+        config,
+        &snapshot,
+        &[Publication::rows(
+            "quality-profiles".into(),
+            confidence("declared_quality_profiles", &reasons),
+            table,
+        )],
+    )?;
     ensure!(
         failed == 0,
         "{failed} quality profiles failed or were unavailable; evidence written to {}",
@@ -103,7 +102,7 @@ fn compiler_environment() -> BTreeMap<String, String> {
     .collect()
 }
 
-fn compatibility_summary(rows: &[Value]) -> Value {
+fn summary(rows: &[Value], profile_count: usize, failed: usize) -> ProfileSummary {
     let declared = rows.len();
     let passed = rows.iter().filter(|row| row["status"] == "passed").count();
     let executed = rows.iter().filter(|row| row["executed"] == true).count();
@@ -115,11 +114,28 @@ fn compatibility_summary(rows: &[Value]) -> Value {
         .iter()
         .filter(|row| row["profile"]["operation"] == "test" && row["status"] == "passed")
         .count();
-    json!({"declared_profiles": declared, "executed_profiles": executed, "passed_profiles": passed,
-        "compilation_confirmed_profiles": rows.iter().filter(|row| row["compilation_confirmed"] == true).count(),
-        "test_profiles_declared": tests_declared, "test_profiles_passed": tests_passed,
-        "declared_profiles_pass_percent": (declared > 0).then(|| round2(100.0 * passed as f64 / declared as f64)),
-        "declared_test_profiles_pass_percent": (tests_declared > 0).then(|| round2(100.0 * tests_passed as f64 / tests_declared as f64))})
+    ProfileSummary {
+        profile_count: profile_count as u64,
+        failed_or_unavailable: failed as u64,
+        declared_compatibility: declared as u64,
+        executed_compatibility: executed as u64,
+        passed_compatibility: passed as u64,
+        compilation_confirmed: rows
+            .iter()
+            .filter(|row| row["compilation_confirmed"] == true)
+            .count() as u64,
+        test_profiles_declared: tests_declared as u64,
+        test_profiles_passed: tests_passed as u64,
+        pass_percent: (declared > 0).then(|| round2(100.0 * passed as f64 / declared as f64)),
+        test_pass_percent: (tests_declared > 0)
+            .then(|| round2(100.0 * tests_passed as f64 / tests_declared as f64)),
+        os: std::env::consts::OS.into(),
+        arch: std::env::consts::ARCH.into(),
+        host: hostname::get()
+            .ok()
+            .map(|host| host.to_string_lossy().into_owned()),
+        compiler_environment: json!(compiler_environment()).to_string(),
+    }
 }
 
 fn confidence(scope: &str, reasons: &[String]) -> Value {
@@ -129,19 +145,4 @@ fn confidence(scope: &str, reasons: &[String]) -> Value {
         reasons,
         &[],
     )
-}
-
-pub(crate) fn schema() -> Value {
-    let confidence = json!({"type": "object", "required": ["complete", "partial", "confidence_scope"],
-        "properties": {"complete": {"type": "boolean"}, "partial": {"type": "boolean"}, "confidence_scope": {"type": "string"}}});
-    let row = json!({"type": "object", "required": ["id", "profile", "status", "measurement_confidence"],
-        "properties": {"id": {"type": "string"}, "profile": {"type": "object"},
-            "status": {"enum": ["passed", "failed", "unavailable", "timed-out", "skipped"]},
-            "measurement_confidence": confidence}});
-    json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "title": "quality_profiles.json",
-        "type": "object", "required": ["schema_version", "tool", "input_fingerprint", "environment", "measurement_confidence", "summary", "data"],
-        "properties": {"schema_version": {"const": 1}, "tool": {"const": "quality-profiles"},
-            "measurement_confidence": confidence, "summary": {"type": "object"}, "environment": {"type": "object"},
-            "data": {"type": "object", "required": ["compatibility", "resources"], "properties": {
-                "compatibility": {"type": "array", "items": row}, "resources": {"type": "array", "items": row}}}}})
 }
