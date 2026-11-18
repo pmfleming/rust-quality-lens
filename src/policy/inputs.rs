@@ -112,8 +112,8 @@ impl Inputs {
             .and_then(|name| contracts["families"][name]["artifact"].as_str())
             .and_then(tool_for_file)
             .map(|tool| {
-                if tool == "practices" && crate::producers::practices::is_slow_rule(rule) {
-                    "practices-slow".to_string()
+                if tool == "practices" {
+                    MeasureTool::for_practice_rule(rule).name()
                 } else {
                     tool
                 }

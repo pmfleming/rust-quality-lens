@@ -100,6 +100,23 @@ impl MeasureTool {
         )
     }
 
+    /// The tool that evaluates a practice rule: slow-tier rules (`verify --slow`)
+    /// belong to `practices-slow`, every other practice rule to `practices`.
+    pub(crate) fn for_practice_rule(rule: &str) -> Self {
+        let slow = matches!(
+            rule,
+            "rust.tests.mutation"
+                | "rust.tests.flaky-repeat"
+                | "rust.safety.miri"
+                | "rust.safety.fuzz"
+        ) || rule.starts_with("rust.safety.sanitizer");
+        if slow {
+            Self::SlowPractices
+        } else {
+            Self::Practices
+        }
+    }
+
     pub(crate) fn requires_source_facts(&self) -> bool {
         !matches!(
             self,

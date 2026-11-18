@@ -91,6 +91,8 @@ enum Tier {
 #[derive(Clone, Copy)]
 struct Freshness {
     tool: &'static str,
+    /// The command that refreshes it.
+    command: &'static str,
     /// Practice-check rules that must have executed (not been skipped).
     rules: &'static [&'static str],
 }
@@ -236,6 +238,7 @@ const CAPABILITIES: &[Capability] = &[
         applies: always,
         freshness: Some(Freshness {
             tool: "practices-slow",
+            command: "rqlens verify --slow",
             rules: &["rust.tests.mutation"],
         }),
     },
@@ -247,6 +250,7 @@ const CAPABILITIES: &[Capability] = &[
         applies: always,
         freshness: Some(Freshness {
             tool: "practices-slow",
+            command: "rqlens verify --slow",
             rules: &["rust.tests.flaky-repeat"],
         }),
     },
@@ -258,6 +262,7 @@ const CAPABILITIES: &[Capability] = &[
         applies: |project| project.unsafe_code.then_some(()).ok_or("no unsafe code"),
         freshness: Some(Freshness {
             tool: "practices-slow",
+            command: "rqlens verify --slow",
             rules: &["rust.safety.miri"],
         }),
     },
@@ -269,6 +274,7 @@ const CAPABILITIES: &[Capability] = &[
         applies: |project| project.unsafe_code.then_some(()).ok_or("no unsafe code"),
         freshness: Some(Freshness {
             tool: "practices-slow",
+            command: "rqlens verify --slow",
             rules: &["rust.safety.sanitizer"],
         }),
     },
@@ -280,6 +286,7 @@ const CAPABILITIES: &[Capability] = &[
         applies: |project| project.fuzz.then_some(()).ok_or("no fuzz/ crate"),
         freshness: Some(Freshness {
             tool: "practices-slow",
+            command: "rqlens verify --slow",
             rules: &["rust.safety.fuzz"],
         }),
     },
@@ -293,6 +300,7 @@ const CAPABILITIES: &[Capability] = &[
         applies: |project| project.msrv.then_some(()).ok_or("no declared rust-version"),
         freshness: Some(Freshness {
             tool: "quality-profiles",
+            command: "rqlens profiles",
             rules: &[],
         }),
     },
@@ -305,6 +313,7 @@ const CAPABILITIES: &[Capability] = &[
         applies: |project| project.benches.then_some(()).ok_or("no bench targets"),
         freshness: Some(Freshness {
             tool: "performance",
+            command: "rqlens performance",
             rules: &[],
         }),
     },
@@ -371,18 +380,44 @@ impl Project {
                 continue;
             };
             project.rust_files += 1;
-            for line in text.lines() {
-                let code = line.split("//").next().unwrap_or_default();
-                if !line.trim().is_empty() {
-                    project.rust_lines += 1;
-                }
-                project.unsafe_code |= code
-                    .split(|character: char| !character.is_alphanumeric() && character != '_')
-                    .any(|word| word == "unsafe");
-            }
+            project.rust_lines +=
+                text.lines().filter(|line| !line.trim().is_empty()).count() as u64;
+            project.unsafe_code |= has_unsafe(&text);
         }
         project
     }
+}
+
+/// Whether the source declares or uses `unsafe` (not merely mentions it).
+fn has_unsafe(text: &str) -> bool {
+    use syn::visit::Visit;
+    #[derive(Default)]
+    struct Finder(bool);
+    impl<'ast> Visit<'ast> for Finder {
+        fn visit_expr_unsafe(&mut self, _: &'ast syn::ExprUnsafe) {
+            self.0 = true;
+        }
+        fn visit_signature(&mut self, signature: &'ast syn::Signature) {
+            self.0 |= signature.unsafety.is_some();
+        }
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            self.0 |= item.unsafety.is_some();
+            syn::visit::visit_item_impl(self, item);
+        }
+        fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+            self.0 |= item.unsafety.is_some();
+            syn::visit::visit_item_trait(self, item);
+        }
+        fn visit_item_foreign_mod(&mut self, _: &'ast syn::ItemForeignMod) {
+            self.0 = true;
+        }
+    }
+    // Unparseable sources may hide unsafe code: assume they might.
+    syn::parse_file(text).map_or(true, |file| {
+        let mut finder = Finder::default();
+        finder.visit_file(&file);
+        finder.0
+    })
 }
 
 fn rust_files(config: &LensConfig) -> Vec<std::path::PathBuf> {
@@ -479,7 +514,10 @@ fn evaluate_one(
     if let Some(freshness) = capability.freshness {
         slow_freshness(&mut row, freshness, config, project, evidence);
         if row.status == "never-run" {
-            row.detail = Some(format!("never run: {}", capability.enable));
+            row.detail = Some(format!(
+                "enabled but never run; run `{}` periodically",
+                freshness.command
+            ));
         }
     }
     row
@@ -508,7 +546,8 @@ fn slow_freshness(
     if !ran {
         row.status = "never-run".into();
         row.detail = Some("enabled but never run".into());
-        row.gate = "fail".into();
+        // Never running a slow check is a warning; only measured drift fails.
+        row.gate = "warn".into();
         return;
     }
     let revision = evidence

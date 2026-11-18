@@ -17,7 +17,7 @@ mod escape_hatches;
 mod function_risk;
 mod hotspots;
 mod map;
-pub(crate) mod practices;
+mod practices;
 mod reliability;
 pub(crate) mod semantic_api;
 mod test_quality;

@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+# Bundled with rqlens and built from source at run time; never published.
+publish = false
 
 [dependencies]
 proc-macro2 = { version = "1.0", features = ["span-locations"] }

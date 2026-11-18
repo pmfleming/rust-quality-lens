@@ -27,22 +27,56 @@ evidence_inputs = ["docs/testing-policy.md", "docs/quality-model.md", "contracts
 identity_resolution = "auto"
 identity_offline = true
 
+# RQL uses every capability that applies to it; `rqlens adoption` lists them.
 [verification]
-timeout_seconds = 600
+# The full suite spawns many cargo and rqlens processes.
+timeout_seconds = 1800
 workspace = true
 all_targets = true
 all_features = false
 locked = true
-audit = false
-deny = false
-semver = false
-feature_matrix = false
-mutation = false
-flaky_test_runs = 1
+lint_profile = "application-v1"
+audit = true
+deny = true
+geiger = true
+unused_dependencies = true
+unused_dependency_backend = "cargo-shear"
+# Slow tier (`rqlens verify --slow`, weekly in CI):
+mutation = true
+flaky_test_runs = 3
 fuzz_targets = []
 fuzz_seconds = 30
 sanitizers = []
 miri = false
+
+[adoption.opt_out]
+design-review = "Design reviews are human judgments; none has been recorded yet, and AI-prepared drafts are not reviews."
+
+# Compatibility with the declared rust-version (`rqlens profiles`, weekly in CI).
+[[profiles.compatibility]]
+id = "msrv"
+toolchain = "msrv"
+operation = "test"
+
+# Layering: storage and schema are leaves; producers measure, they do not
+# decide; policy and reports read evidence, they do not measure.
+[[architecture.rules]]
+id = "storage-is-a-leaf"
+from = ["*::rqlens::store::**", "*::rqlens::schema::**"]
+deny = ["*::rqlens::producers::**", "*::rqlens::commands::**", "*::rqlens::policy::**", "*::rqlens::review::**", "*::rqlens::sarif::**", "*::rqlens::adoption::**", "*::rqlens::cli::**"]
+level = "error"
+
+[[architecture.rules]]
+id = "producers-do-not-decide"
+from = ["*::rqlens::producers::**"]
+deny = ["*::rqlens::commands::**", "*::rqlens::cli::**", "*::rqlens::policy::**", "*::rqlens::sarif::**", "*::rqlens::review::**"]
+level = "error"
+
+[[architecture.rules]]
+id = "policy-reads-evidence"
+from = ["*::rqlens::policy::**", "*::rqlens::sarif::**", "*::rqlens::evidence::**"]
+deny = ["*::rqlens::producers::**", "*::rqlens::commands::**", "*::rqlens::cli::**"]
+level = "error"
 
 [policy.rules."rust.testing.required-owner"]
 level = "error"

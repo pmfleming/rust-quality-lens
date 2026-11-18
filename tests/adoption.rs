@@ -123,7 +123,7 @@ fn slow_checks_age_by_changed_rust_lines_since_they_ran() -> Result<()> {
     let root = fixture("[verification]\nflaky_test_runs = 2\n")?;
     let never = capability(root.path(), "flaky-tests")?;
     assert_eq!(never["status"], "never-run");
-    assert_eq!(never["gate"], "fail");
+    assert_eq!(never["gate"], "warn");
 
     let slow = rqlens(root.path(), &["measure", "practices-slow"])?;
     assert!(

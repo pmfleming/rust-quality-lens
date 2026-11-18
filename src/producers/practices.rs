@@ -22,14 +22,6 @@ fn behavior_confidence(scope: &str, reasons: &[String]) -> Value {
     )
 }
 
-/// Rules run only by the slow tier (`verify --slow`), never on every run.
-pub(crate) fn is_slow_rule(rule: &str) -> bool {
-    matches!(
-        rule,
-        "rust.tests.mutation" | "rust.tests.flaky-repeat" | "rust.safety.miri" | "rust.safety.fuzz"
-    ) || rule.starts_with("rust.safety.sanitizer")
-}
-
 /// The fast tier, run by every `verify` and `enforce`.
 pub(super) fn produce(config: &LensConfig, context: &crate::facts::RunContext) -> Result<Value> {
     let mut checks = official_checks(config, context)?;
