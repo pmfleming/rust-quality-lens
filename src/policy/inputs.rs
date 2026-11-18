@@ -88,66 +88,15 @@ impl Inputs {
         if crate::findings::api::artifact(rule).is_some() {
             return evidence.api_rule_unavailability(rule);
         }
-        let Ok(contracts) =
-            serde_json::from_str::<Value>(include_str!("../../contracts/blocking-rules.json"))
-        else {
-            return Some("The blocking-rule contract inventory is malformed".into());
-        };
-        let architecture = config
-            .architecture
-            .rules
-            .iter()
-            .find(|entry| entry.id == rule);
-        if architecture.is_some_and(|entry| {
-            entry.level == PolicyRuleLevel::Off || contracts["rules"].get(rule).is_some()
-        }) {
-            return Some(
-                "The architecture check is disabled or its ID collides with a native rule".into(),
-            );
-        }
-        let family = contracts["rules"][rule]
-            .as_str()
-            .or_else(|| architecture.map(|_| "architecture"));
-        let Some(tool) = family
-            .and_then(|name| contracts["families"][name]["artifact"].as_str())
-            .and_then(tool_for_file)
-            .map(|tool| {
-                if tool == "practices" {
-                    MeasureTool::for_practice_rule(rule).name()
-                } else {
-                    tool
-                }
-            })
-        else {
-            return Some("No supported per-rule evaluation coverage; finding absence is not a negative result".into());
+        let tool = match rule_tool(config, rule) {
+            Ok(tool) => tool,
+            Err(reason) => return Some(reason.into()),
         };
         let state = &self.status[&tool];
         if state.status != InputStatus::Available {
             return Some(format!("{tool}: {:?}", state.status));
         }
-        if rule == crate::testing_policy::REQUIRED_OWNER_RULE {
-            let reviews = evidence
-                .rows::<crate::schema::TestingPolicyReview>("test-quality")
-                .unwrap_or_default();
-            let behaviors = evidence
-                .rows::<crate::schema::BehaviorReview>("test-quality")
-                .unwrap_or_default();
-            return crate::testing_policy::required_owner_unavailability(
-                reviews.first(),
-                &behaviors,
-            );
-        }
-        if tool.starts_with("practices") {
-            let checks = evidence.checks().unwrap_or_default();
-            let matching = checks
-                .iter()
-                .filter(|check| check.rule_id == rule)
-                .collect::<Vec<_>>();
-            if matching.is_empty() || matching.iter().any(|check| !check.executed()) {
-                return Some("The practice check is absent, disabled, unavailable or has an unknown execution status".into());
-            }
-        }
-        None
+        rule_evidence_gap(rule, &tool, evidence)
     }
 
     fn semantic_failure(&self, policy: &FailPolicy, evidence: &Evidence) -> Option<Value> {
@@ -202,4 +151,63 @@ fn required_tools(policy: &FailPolicy) -> Vec<String> {
         FailPolicy::Threshold => vec!["map".into()],
         FailPolicy::Adoption => Vec::new(),
     }
+}
+
+/// The tool whose evidence evaluates `rule`, per the blocking-rule contract
+/// (or the configured architecture rules).
+fn rule_tool(config: &LensConfig, rule: &str) -> Result<String, &'static str> {
+    let contracts =
+        serde_json::from_str::<Value>(include_str!("../../contracts/blocking-rules.json"))
+            .map_err(|_| "The blocking-rule contract inventory is malformed")?;
+    let architecture = config
+        .architecture
+        .rules
+        .iter()
+        .find(|entry| entry.id == rule);
+    if architecture.is_some_and(|entry| {
+        entry.level == PolicyRuleLevel::Off || contracts["rules"].get(rule).is_some()
+    }) {
+        return Err("The architecture check is disabled or its ID collides with a native rule");
+    }
+    let family = contracts["rules"][rule]
+        .as_str()
+        .or_else(|| architecture.map(|_| "architecture"));
+    let tool = family
+        .and_then(|name| contracts["families"][name]["artifact"].as_str())
+        .and_then(tool_for_file)
+        .ok_or(
+            "No supported per-rule evaluation coverage; finding absence is not a negative result",
+        )?;
+    Ok(if tool == "practices" {
+        MeasureTool::for_practice_rule(rule).name()
+    } else {
+        tool
+    })
+}
+
+/// Rule-specific evidence beyond the tool being current: required owners
+/// need a reviewed policy; practice rules need their check to have executed.
+fn rule_evidence_gap(rule: &str, tool: &str, evidence: &Evidence) -> Option<String> {
+    if rule == crate::testing_policy::REQUIRED_OWNER_RULE {
+        let reviews = evidence
+            .rows::<crate::schema::TestingPolicyReview>("test-quality")
+            .unwrap_or_default();
+        let behaviors = evidence
+            .rows::<crate::schema::BehaviorReview>("test-quality")
+            .unwrap_or_default();
+        return crate::testing_policy::required_owner_unavailability(reviews.first(), &behaviors);
+    }
+    if !tool.starts_with("practices") {
+        return None;
+    }
+    let checks = evidence.checks().unwrap_or_default();
+    let mut matching = checks
+        .iter()
+        .filter(|check| check.rule_id == rule)
+        .peekable();
+    let executed = matching.peek().is_some() && matching.all(|check| check.executed());
+    (!executed).then(|| {
+        "The practice check is absent, disabled, unavailable or has an unknown execution status"
+            .into()
+    })
 }
