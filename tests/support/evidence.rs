@@ -8,6 +8,7 @@ use std::process::Command;
 
 pub fn query(config: &Path, sql: &str) -> Result<Vec<Value>> {
     let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .env("RQLENS_RUNS_DB", "off")
         .args(["query", "--config"])
         .arg(config)
         .arg(sql)

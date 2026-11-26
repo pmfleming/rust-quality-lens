@@ -23,11 +23,12 @@ pub(crate) fn run(command: Commands) -> Result<()> {
         | Commands::DesignReview(_)
         | Commands::Query(_)
         | Commands::Schema => inspect::run(command),
+        Commands::Runs(args) => crate::runs::command(args.action),
         _ => project::run(command),
     }
 }
 
-fn print_json(value: &serde_json::Value) -> Result<()> {
+pub(crate) fn print_json(value: &serde_json::Value) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
 }

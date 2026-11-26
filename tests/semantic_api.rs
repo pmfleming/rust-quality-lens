@@ -40,6 +40,7 @@ fn run(
     environment: &[(&str, &str)],
 ) -> Result<Output> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
+    command.env("RQLENS_RUNS_DB", "off");
     command
         .current_dir(root)
         .args(args)

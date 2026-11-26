@@ -27,6 +27,8 @@ pub(crate) enum Commands {
     Query(QueryArgs),
     /// Print the evidence database schema (every table and column).
     Schema,
+    /// Review the per-machine history of rqlens runs (never used by gates).
+    Runs(RunsArgs),
     /// Which RQL capabilities apply here, which are in use, and how stale periodic checks are.
     Adoption(ConfigArgs),
     /// Produce practice evidence only; failed child checks do not fail report publication.
@@ -56,6 +58,28 @@ pub(crate) struct QueryArgs {
     /// Read the evidence database in this directory instead of the configured one.
     #[arg(long)]
     pub(crate) output_dir: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct RunsArgs {
+    #[command(subcommand)]
+    pub(crate) action: Option<RunsAction>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RunsAction {
+    /// Recent runs, newest first (the default).
+    List {
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// Only runs of the project at this directory.
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// Run a read-only SQL query against the run history; prints JSON rows.
+    Query { sql: String },
+    /// Print where the run history is kept.
+    Path,
 }
 
 #[derive(Args)]

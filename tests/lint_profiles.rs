@@ -222,6 +222,7 @@ fn google_profile_uses_finite_import_checks_with_test_super_glob_exception() -> 
 #[test]
 fn registry_inspection_and_config_schema_are_consistent_and_unknown_ids_fail() -> Result<()> {
     let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .env("RQLENS_RUNS_DB", "off")
         .arg("lint-profiles")
         .output()?;
     assert!(output.status.success());
@@ -233,6 +234,7 @@ fn registry_inspection_and_config_schema_are_consistent_and_unknown_ids_fail() -
         .map(|profile| profile["id"].clone())
         .collect::<Vec<_>>();
     let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .env("RQLENS_RUNS_DB", "off")
         .arg("config-schema")
         .output()?;
     assert!(output.status.success());

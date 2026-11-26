@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use turso::{Builder, Connection, Database, IoBackend, Value};
 
 mod columns;
-pub(crate) use columns::{ColumnSpec, Kind};
+#[cfg(test)]
+pub(crate) use columns::decode;
+pub(crate) use columns::{ColumnSpec, Kind, columns as traced_columns, encode};
 
 /// File name of the evidence database inside the configured output directory.
 pub(crate) const FILE_NAME: &str = "lens.db";
@@ -84,20 +86,7 @@ impl TableSpec {
         let columns =
             (self.columns)().with_context(|| format!("tracing columns of {}", self.name))?;
         let columns = std::iter::once("tool TEXT NOT NULL".to_string())
-            .chain(columns.iter().map(|column| {
-                let (sql, check) = match column.kind {
-                    Kind::Text => ("TEXT", None),
-                    Kind::Integer => ("INTEGER", None),
-                    Kind::Real => ("REAL", None),
-                    Kind::Bool => (
-                        "INTEGER",
-                        Some(format!("CHECK(\"{0}\" IN (0, 1))", column.name)),
-                    ),
-                };
-                let null = if column.nullable { "" } else { " NOT NULL" };
-                let check = check.map(|check| format!(" {check}")).unwrap_or_default();
-                format!("\"{}\" {sql}{null}{check}", column.name)
-            }))
+            .chain(columns.iter().map(column_ddl))
             .collect::<Vec<_>>()
             .join(", ");
         Ok(format!(
@@ -105,6 +94,23 @@ impl TableSpec {
             self.name
         ))
     }
+}
+
+/// One column's definition: its storage class, nullability and, for booleans,
+/// the 0-or-1 check.
+pub(crate) fn column_ddl(column: &ColumnSpec) -> String {
+    let (sql, check) = match column.kind {
+        Kind::Text => ("TEXT", None),
+        Kind::Integer => ("INTEGER", None),
+        Kind::Real => ("REAL", None),
+        Kind::Bool => (
+            "INTEGER",
+            Some(format!("CHECK(\"{0}\" IN (0, 1))", column.name)),
+        ),
+    };
+    let null = if column.nullable { "" } else { " NOT NULL" };
+    let check = check.map(|check| format!(" {check}")).unwrap_or_default();
+    format!("\"{}\" {sql}{null}{check}", column.name)
 }
 
 /// The complete schema of this binary.
@@ -156,11 +162,7 @@ impl Store {
     }
 
     fn is_current(path: &Path) -> bool {
-        let mut header = [0_u8; 16];
-        let sqlite = std::fs::File::open(path)
-            .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut header))
-            .is_ok_and(|()| &header == b"SQLite format 3\0");
-        sqlite
+        is_sqlite_file(path)
             && Self::connect(path).is_ok_and(|store| {
                 store.pragma("application_id").ok() == Some(APPLICATION_ID)
                     && store.pragma("user_version").ok() == schema_version().ok()
@@ -168,38 +170,12 @@ impl Store {
     }
 
     fn connect(path: &Path) -> Result<Self> {
-        let name = path.to_str().context("database path must be UTF-8")?;
-        let deadline = Instant::now() + OPEN_TIMEOUT;
-        loop {
-            // Turso briefly holds an exclusive lock while another process opens
-            // the file; retry until the deadline instead of failing at once.
-            let attempt = block_on(async {
-                let database = Builder::new_local(name)
-                    .with_io(IoBackend::Default)
-                    .experimental_multiprocess_wal(cfg!(unix))
-                    .build()
-                    .await?;
-                let connection = database.connect()?;
-                connection.busy_timeout(WRITE_TIMEOUT)?;
-                anyhow::Ok((database, connection))
-            });
-            match attempt {
-                Ok((database, connection)) => {
-                    return Ok(Self {
-                        connection,
-                        _database: database,
-                        path: path.to_path_buf(),
-                    });
-                }
-                Err(error) if Instant::now() < deadline => {
-                    let _ = error;
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                Err(error) => {
-                    return Err(error).with_context(|| format!("opening {}", path.display()));
-                }
-            }
-        }
+        let (database, connection) = connect(path, OPEN_TIMEOUT, WRITE_TIMEOUT)?;
+        Ok(Self {
+            connection,
+            _database: database,
+            path: path.to_path_buf(),
+        })
     }
 
     fn create(&self) -> Result<()> {
@@ -265,36 +241,7 @@ impl Store {
     /// Runs a read-only SQL query; each row becomes a JSON object keyed by
     /// column name, for `rqlens query` and tests.
     pub(crate) fn query_json(&self, sql: &str) -> Result<Vec<serde_json::Value>> {
-        block_on(async {
-            self.connection.execute("PRAGMA query_only = 1", ()).await?;
-            let result = self.collect_json(sql).await;
-            self.connection.execute("PRAGMA query_only = 0", ()).await?;
-            result
-        })
-        .with_context(|| format!("querying evidence: {sql}"))
-    }
-
-    async fn collect_json(&self, sql: &str) -> Result<Vec<serde_json::Value>> {
-        {
-            let mut rows = self.connection.query(sql, ()).await?;
-            let names = rows.column_names();
-            let mut output = Vec::new();
-            while let Some(row) = rows.next().await? {
-                let mut object = serde_json::Map::new();
-                for (index, name) in names.iter().enumerate() {
-                    let value = match row.get_value(index)? {
-                        Value::Null => serde_json::Value::Null,
-                        Value::Integer(number) => number.into(),
-                        Value::Real(number) => number.into(),
-                        Value::Text(text) => text.into(),
-                        Value::Blob(bytes) => bytes.len().into(),
-                    };
-                    object.insert(name.clone(), value);
-                }
-                output.push(serde_json::Value::Object(object));
-            }
-            Ok(output)
-        }
+        query_json(&self.connection, sql).with_context(|| format!("querying evidence: {sql}"))
     }
 
     /// Every row of `T` with its producing tool, in insertion order.
@@ -321,6 +268,38 @@ impl Store {
         })
         .with_context(|| format!("reading {}", T::NAME))
     }
+}
+
+/// Runs `sql` with the connection switched to read-only; each row becomes a
+/// JSON object keyed by column name. A BLOB is reported as its length.
+pub(crate) fn query_json(connection: &Connection, sql: &str) -> Result<Vec<serde_json::Value>> {
+    block_on(async {
+        connection.execute("PRAGMA query_only = 1", ()).await?;
+        let result = collect_json(connection, sql).await;
+        connection.execute("PRAGMA query_only = 0", ()).await?;
+        result
+    })
+}
+
+async fn collect_json(connection: &Connection, sql: &str) -> Result<Vec<serde_json::Value>> {
+    let mut rows = connection.query(sql, ()).await?;
+    let names = rows.column_names();
+    let mut output = Vec::new();
+    while let Some(row) = rows.next().await? {
+        let mut object = serde_json::Map::new();
+        for (index, name) in names.iter().enumerate() {
+            let value = match row.get_value(index)? {
+                Value::Null => serde_json::Value::Null,
+                Value::Integer(number) => number.into(),
+                Value::Real(number) => number.into(),
+                Value::Text(text) => text.into(),
+                Value::Blob(bytes) => bytes.len().into(),
+            };
+            object.insert(name.clone(), value);
+        }
+        output.push(serde_json::Value::Object(object));
+    }
+    Ok(output)
 }
 
 /// Write access inside [`Store::transaction`].
@@ -412,8 +391,51 @@ fn select<T: Table>(connection: &Connection, tool: Option<&str>) -> Result<Vec<T
     .with_context(|| format!("reading {}", T::NAME))
 }
 
+/// Opens a Turso database file shared with other processes through
+/// multiprocess WAL. Turso briefly holds an exclusive lock while another
+/// process opens the file, so failed opens are retried until `open_timeout`.
+pub(crate) fn connect(
+    path: &Path,
+    open_timeout: Duration,
+    busy_timeout: Duration,
+) -> Result<(Database, Connection)> {
+    let name = path.to_str().context("database path must be UTF-8")?;
+    let deadline = Instant::now() + open_timeout;
+    loop {
+        let attempt = block_on(async {
+            let database = Builder::new_local(name)
+                .with_io(IoBackend::Default)
+                .experimental_multiprocess_wal(cfg!(unix))
+                .build()
+                .await?;
+            let connection = database.connect()?;
+            connection.busy_timeout(busy_timeout)?;
+            anyhow::Ok((database, connection))
+        });
+        match attempt {
+            Ok(opened) => return Ok(opened),
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Err(error) => {
+                return Err(error).with_context(|| format!("opening {}", path.display()));
+            }
+        }
+    }
+}
+
+/// Every file Turso keeps beside a database: the database itself, then its
+/// WAL and coordination sidecars.
+pub(crate) const DATABASE_FILE_SUFFIXES: [&str; 5] = ["", "-wal", "-shm", "-tshm", "-log"];
+
+/// Whether `path` starts with the SQLite file header.
+pub(crate) fn is_sqlite_file(path: &Path) -> bool {
+    let mut header = [0_u8; 16];
+    std::fs::File::open(path)
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut header))
+        .is_ok_and(|()| &header == b"SQLite format 3\0")
+}
+
 fn remove_database(path: &Path) -> Result<()> {
-    for suffix in ["", "-wal", "-shm", "-tshm", "-log"] {
+    for suffix in DATABASE_FILE_SUFFIXES {
         let file = PathBuf::from(format!("{}{suffix}", path.display()));
         match std::fs::remove_file(&file) {
             Ok(()) => {}

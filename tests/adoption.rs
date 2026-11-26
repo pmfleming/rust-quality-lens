@@ -152,6 +152,7 @@ fn init_turns_on_every_applicable_capability_and_writes_ci() -> Result<()> {
     )?;
     let init = |force: bool| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
+        command.env("RQLENS_RUNS_DB", "off");
         command
             .args(["init", "--ci", "--path"])
             .arg(project.config_path());

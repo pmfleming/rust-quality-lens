@@ -8,6 +8,7 @@ use std::process::{Command, Output};
 /// `rqlens <args> --config <root>/rqlens.toml`, run from `root`.
 pub fn command(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
+    command.env("RQLENS_RUNS_DB", "off");
     command
         .args(args)
         .arg("--config")

@@ -17,6 +17,7 @@ fn rqlens() -> PathBuf {
 
 fn run(args: &[&str]) -> anyhow::Result<std::process::Output> {
     let output = Command::new(rqlens())
+        .env("RQLENS_RUNS_DB", "off")
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -403,6 +404,7 @@ fn rejected_calibration_preserves_report(
         ],
     ] {
         let mut command = Command::new(rqlens());
+        command.env("RQLENS_RUNS_DB", "off");
         command.args(["calibrate", "--output-dir"]).arg(output);
         for spec in specs {
             command.args(["--project", &spec]);
@@ -1214,6 +1216,7 @@ fn a_nested_run_cannot_wait_on_the_store_its_parent_is_writing() -> anyhow::Resu
     let store = project.path().join("target/analysis/lens.db");
     let started = std::time::Instant::now();
     let output = Command::new(rqlens())
+        .env("RQLENS_RUNS_DB", "off")
         .args(["measure", "hotspots", "--config"])
         .arg(&config)
         .env("RQLENS_ACTIVE_STORE", &store)

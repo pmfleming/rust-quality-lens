@@ -138,6 +138,9 @@ fn execute(
     if let Some(store) = crate::store::writing() {
         command.env(crate::store::ACTIVE_STORE_ENV, store);
     }
+    if let Some(run) = crate::runs::current_run_id() {
+        command.env(crate::runs::PARENT_RUN_ENV, run);
+    }
     let started = Instant::now();
     let mut outcome = CommandOutcome {
         command: std::iter::once(command.get_program())

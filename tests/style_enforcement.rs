@@ -137,6 +137,7 @@ fn failed_child_tests_publish_evidence_before_enforcement_fails() -> Result<()> 
 fn full_enforcement_also_refreshes_practices() -> Result<()> {
     let root = fixture(CLEAN, "")?;
     let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .env("RQLENS_RUNS_DB", "off")
         .args(["enforce", "--config"])
         .arg(root.path().join("rqlens.toml"))
         .current_dir(root.path())

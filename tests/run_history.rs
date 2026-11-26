@@ -1,0 +1,136 @@
+//! Run history: every run is recorded per machine with its project and
+//! outcome, recording never fails a command, and projects can opt out.
+#[path = "support/project.rs"]
+mod project;
+use anyhow::{Context, Result};
+use project::Project;
+use serde_json::Value;
+use std::path::Path;
+use std::process::{Command, Output};
+
+const RUNS_DB: &str = "RQLENS_RUNS_DB";
+
+/// `rqlens runs <args>` against the history at `db`.
+fn runs(db: &Path, args: &[&str]) -> Result<Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .env(RUNS_DB, db)
+        .arg("runs")
+        .args(args)
+        .output()?)
+}
+
+fn history(db: &Path, sql: &str) -> Result<Vec<Value>> {
+    let output = runs(db, &["query", sql])?;
+    anyhow::ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+fn recorded(project: &Project, db: &Path, args: &[&str]) -> Result<Output> {
+    Ok(project.command(args).env(RUNS_DB, db).output()?)
+}
+
+#[test]
+fn runs_are_recorded_with_their_project_and_outcome() -> Result<()> {
+    let project = Project::library("history-fixture", "pub fn value() -> u8 { 1 }\n")?;
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("state/runs.db");
+
+    let measured = project
+        .command(&["measure", "hotspots"])
+        .env(RUNS_DB, &db)
+        .env("RQLENS_PARENT_RUN", "parent-run")
+        .output()?;
+    assert!(measured.status.success());
+    let failed = recorded(&project, &db, &["query", "SELECT no_such_column"])?;
+    assert!(!failed.status.success(), "the failing query still fails");
+
+    let rows = history(
+        &db,
+        "SELECT r.command, r.status, r.error, r.parent_run_id, r.project_id, r.ended_at, \
+         r.duration_ms, p.name FROM run r JOIN project p USING (project_id) ORDER BY r.started_at",
+    )?;
+    // Without `project_name`, a project is named after its directory.
+    let name = project
+        .path()
+        .file_name()
+        .context("fixture directory name")?
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["command"], "measure");
+    assert_eq!(rows[0]["status"], "succeeded");
+    assert_eq!(rows[0]["parent_run_id"], "parent-run");
+    assert_eq!(rows[0]["name"], name.as_str());
+    assert!(rows[0]["ended_at"].is_string() && rows[0]["duration_ms"].is_i64());
+    assert_eq!(rows[1]["status"], "failed");
+    assert!(
+        rows[1]["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("no_such_column")),
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows[0]["project_id"], rows[1]["project_id"],
+        "one stable key"
+    );
+
+    let listed = runs(&db, &[])?;
+    let listed = String::from_utf8(listed.stdout)?;
+    assert!(listed.contains(&name) && listed.contains("measure hotspots"));
+    let count = history(&db, "SELECT COUNT(*) AS runs FROM run")?;
+    assert_eq!(count[0]["runs"], 2, "reading the history is not recorded");
+    Ok(())
+}
+
+#[test]
+fn opted_out_projects_and_switched_off_history_record_nothing() -> Result<()> {
+    let project = Project::library("private-fixture", "pub fn value() -> u8 { 1 }\n")?;
+    project.config("[runs]\nrecord = false\n")?;
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("runs.db");
+    assert!(
+        recorded(&project, &db, &["measure", "hotspots"])?
+            .status
+            .success()
+    );
+    let count = history(&db, "SELECT COUNT(*) AS runs FROM run")?;
+    assert_eq!(count[0]["runs"], 0);
+
+    let off = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .env(RUNS_DB, "off")
+        .args(["runs", "path"])
+        .output()?;
+    assert!(!off.status.success());
+    assert!(String::from_utf8_lossy(&off.stderr).contains("switched off"));
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_history_is_moved_aside_and_recording_continues() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("runs.db");
+    std::fs::write(&db, "not a database")?;
+    let temporary = directory.path().join("tmp");
+    std::fs::create_dir(&temporary)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .env(RUNS_DB, &db)
+        .env("TMPDIR", &temporary)
+        .arg("schema")
+        .output()?;
+    assert!(output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(stderr.contains("moved it to"), "{stderr}");
+    let moved = std::fs::read_dir(temporary.join("rqlens-runs"))?
+        .next()
+        .context("a moved file")??;
+    assert_eq!(std::fs::read_to_string(moved.path())?, "not a database");
+    let rows = history(&db, "SELECT command, project_id FROM run")?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["command"], "schema");
+    assert!(rows[0]["project_id"].is_null(), "schema loads no project");
+    Ok(())
+}

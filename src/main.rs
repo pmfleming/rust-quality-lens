@@ -32,6 +32,7 @@ mod producers;
 mod profiles;
 mod review;
 mod risk_model;
+mod runs;
 mod sarif;
 mod schema;
 mod semantic;
@@ -45,8 +46,29 @@ mod toolchain;
 mod util;
 mod validation;
 
-use cli::Cli;
+use cli::{Cli, Commands};
 
 fn main() -> Result<()> {
-    commands::run(Cli::parse().command)
+    let command = Cli::parse().command;
+    // Reading the run history is not itself a run worth recording.
+    if !matches!(command, Commands::Runs(_)) {
+        runs::start(&std::env::args().nth(1).unwrap_or_default());
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| commands::run(command))) {
+        Ok(result) => {
+            match &result {
+                Ok(()) => runs::finish(runs::Status::Succeeded, None),
+                Err(error) => runs::finish(runs::Status::Failed, Some(format!("{error:#}"))),
+            }
+            result
+        }
+        Err(panic) => {
+            let message = panic
+                .downcast_ref::<&str>()
+                .map(|message| message.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned());
+            runs::finish(runs::Status::Panicked, message);
+            std::panic::resume_unwind(panic)
+        }
+    }
 }

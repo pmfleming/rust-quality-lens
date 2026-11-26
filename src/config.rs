@@ -27,6 +27,7 @@ struct RawConfig {
     design_review: Option<crate::design_review::Config>,
     balance_risk: Option<crate::balance_risk::Config>,
     adoption: Option<crate::adoption::Config>,
+    runs: Option<crate::runs::Config>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -502,6 +503,9 @@ pub(crate) struct LensConfig {
     pub(crate) design_review: Option<crate::design_review::Config>,
     pub(crate) balance_risk: crate::balance_risk::Config,
     pub(crate) adoption: crate::adoption::Config,
+    /// Run history is not evidence, so it is not part of the config digest.
+    #[serde(skip)]
+    pub(crate) runs: crate::runs::Config,
 }
 
 impl LensConfig {
@@ -533,6 +537,7 @@ impl LensConfig {
             design_review: None,
             balance_risk: Default::default(),
             adoption: Default::default(),
+            runs: Default::default(),
         }
     }
 
@@ -732,7 +737,7 @@ impl LensConfig {
                 .to_string_lossy()
                 .to_string()
         });
-        Ok(Self {
+        let config = Self {
             project_name,
             project_root,
             source_roots,
@@ -757,7 +762,10 @@ impl LensConfig {
             design_review: raw.design_review,
             balance_risk,
             adoption,
-        })
+            runs: raw.runs.unwrap_or_default(),
+        };
+        crate::runs::project_loaded(&config);
+        Ok(config)
     }
 }
 
@@ -1076,6 +1084,7 @@ pub(crate) fn config_schema() -> Result<Value> {
             "design_review": crate::design_review::config_schema(),
             "balance_risk": crate::balance_risk::config_schema(),
             "adoption": crate::adoption::config_schema(),
+            "runs": crate::runs::config_schema(),
             "profiles": crate::profiles::config::schema(),
             "history": {
                 "type": "object", "additionalProperties": false,
