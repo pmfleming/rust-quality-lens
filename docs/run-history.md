@@ -26,14 +26,78 @@ reviewed later. It is a reference record only.
 ## What is recorded
 
 Typed STRICT tables with declared primary and foreign keys, so TursoBench's
-relationship view shows how they connect.
+relationship view shows how they connect. `rqlens runs query` reads them with
+SQL; column comments live on the row structs in `src/runs/schema.rs`.
 
-| Group | Tables |
+| Table | One row per |
 |---|---|
-| Identity | `project`, `run` |
-| The lens's performance | `run_tool`, `run_gap`, `run_phase`, `run_command` |
-| The project's state | `run_metric`, `run_module`, `run_policy` |
-| Recommendations | `finding`, `finding_event`, `run_capability`, `outcome`, `outcome_module` |
+| `project` | project, keyed by the repository's first root commit plus the project's directory in it (the canonical path outside Git), so clones and worktrees share a key |
+| `run` | invocation: command, arguments, revision, dirty flag, rqlens version and build, duration, `status` (`running` until it ends, so a killed run stays `running`), error |
+| `run_tool` | tool publication: whether its evidence transaction committed (`published`), completeness, duration under `measure`, row count and a digest of the published rows |
+| `run_gap` | reason a publication was partial |
+| `run_metric` | project-level metric from a committed publication: findings by severity, SLOC, scores, coverage, duplication, checks, tests and more |
+| `run_module` | source file per run: hotspot measurements and line coverage |
+| `run_policy` | `check` or `enforce` outcome |
+| `run_capability` | adoption capability state per run |
+| `run_phase` | internal step: `config`, `fingerprint`, `source-facts`, `helper-build`, `semantic-identity` (with cache hit or miss), `evidence-lock-wait`, `evidence-commit` |
+| `run_command` | child process: program, arguments, status, exit code, duration |
+| `finding` | finding per project, followed by its lens identity from first report to resolution |
+| `finding_event` | `opened`, `resolved`, `reopened` or `severity_changed`, at most one per finding and run |
+| `outcome`, `outcome_file` | defect, revert and security commits `rqlens outcomes` found, and the Rust files each touched |
+
+Each committed publication's findings update `finding`. A finding resolves
+only when a **complete** publication of its tool stops reporting it; a partial
+one never resolves anything. The resolution records the likely reason, in
+this order of precedence:
+
+| Resolution | Meaning |
+|---|---|
+| `removed` | its file no longer exists |
+| `lens_changed` | a different rqlens build ran; not credited to the project |
+| `config_changed` | the project's configuration changed; not credited to the project |
+| `fixed` | its file's contents changed |
+| `other_change` | none of the above: for example a fix in another file, or a flaky finding |
+
+Row digests skip `measured_at`, `generated_at` and `duration_ms`, the
+execution provenance `contracts/determinism.md` allows to differ.
+
+## Reviewing
+
+`rqlens runs report` prints two sections, each built on a view TursoBench
+also shows. `--project <dir>` narrows every view to one project.
+
+| View | Question |
+|---|---|
+| `review_failures` | Which runs failed, panicked or never finished? |
+| `review_nondeterminism` | Did a deterministic tool publish different rows for the same inputs, configuration and build? |
+| `review_gaps` | Which gaps keep making publications partial? |
+| `review_tool_time`, `review_phase_time`, `review_command_time` | Where does the time go, per rqlens version? |
+| `review_repeated_work` | Which deterministic tools were rerun on unchanged inputs? |
+| `review_rules` | Per rule: how many findings were fixed, removed, explained by lens or configuration changes, or reopened, and how long fixes took |
+| `review_open_findings` | Which recommendations have stood longest? |
+| `review_trajectory` | How did each project's metrics move from their first recorded value? |
+| `review_outcomes` | Did defect, revert and security commits touch files the lens had flagged beforehand, compared with how many files are flagged now? |
+
+The report ends with the blocking rules that have never reported a finding.
+A silent rule may simply be satisfied; it is a prompt to check that it can
+fire.
+
+`rqlens runs prune --older-than-days <n>` deletes phases, commands, gaps and
+per-file state of older runs. Runs, publications, metrics, findings and
+outcomes stay, so trends and effectiveness survive pruning.
+
+## Limits
+
+- A read-only TursoBench session opened while no rqlens process has the file
+  open blocks writers. rqlens waits three seconds, warns and records nothing
+  for that run. Open the database read-write in TursoBench instead.
+- An incompatible schema change moves the file aside while other rqlens
+  processes may still have it open; their remaining writes go to the moved
+  copy.
+- Identities change when a flagged line is edited or its file renamed, which
+  appears as a resolution (`fixed` or `removed`) plus a new finding.
+- `fixed` means the file changed, not that the change was made in response to
+  the finding.
 
 ## Spike results (Turso 0.8.3)
 

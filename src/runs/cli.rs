@@ -35,6 +35,16 @@ pub(crate) fn run(action: Option<RunsAction>) -> Result<()> {
         RunsAction::Query { sql } => {
             crate::commands::print_json(&serde_json::Value::Array(store.query_json(&sql)?))
         }
+        RunsAction::Report { project } => {
+            let project = project.map(|directory| super::project::identify(&directory).project_id);
+            super::review::report(&store, project.as_deref())
+        }
+        RunsAction::Prune { older_than_days } => {
+            for (table, removed) in super::review::prune(&store, older_than_days)? {
+                println!("{table}: removed {removed} rows");
+            }
+            Ok(())
+        }
         RunsAction::Path => Ok(()),
     }
 }

@@ -310,18 +310,18 @@ impl Record for Outcome {
     ];
 }
 
-/// A module an outcome commit touched.
+/// A Rust file an outcome commit touched, relative to the project root.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct OutcomeModule {
+pub(crate) struct OutcomeFile {
     pub(crate) project_id: String,
     pub(crate) commit_hash: String,
     pub(crate) kind: String,
-    pub(crate) module: String,
+    pub(crate) path: String,
 }
 
-impl Record for OutcomeModule {
-    const NAME: &'static str = "outcome_module";
-    const KEY: &'static [&'static str] = &["project_id", "commit_hash", "kind", "module"];
+impl Record for OutcomeFile {
+    const NAME: &'static str = "outcome_file";
+    const KEY: &'static [&'static str] = &["project_id", "commit_hash", "kind", "path"];
     const PARENTS: &'static [Parent] = &[Parent {
         columns: &["project_id", "commit_hash", "kind"],
         table: "outcome",
@@ -385,20 +385,27 @@ pub(crate) const SCHEMA: Schema = Schema {
         RecordSpec::of::<FindingEvent>(),
         RecordSpec::of::<RunCapability>(),
         RecordSpec::of::<Outcome>(),
-        RecordSpec::of::<OutcomeModule>(),
+        RecordSpec::of::<OutcomeFile>(),
         RecordSpec::of::<RunPhase>(),
         RecordSpec::of::<RunCommand>(),
     ],
-    derived: &[
-        Derived {
-            kind: "index",
-            name: "run_project",
-            sql: "CREATE INDEX run_project ON run(project_id, started_at)",
-        },
-        Derived {
-            kind: "index",
-            name: "run_tool_tool",
-            sql: "CREATE INDEX run_tool_tool ON run_tool(tool, project_id)",
-        },
-    ],
+    derived: &[INDEXES, super::review::VIEWS],
 };
+
+const INDEXES: &[Derived] = &[
+    Derived {
+        kind: "index",
+        name: "run_project",
+        sql: "CREATE INDEX run_project ON run(project_id, started_at)",
+    },
+    Derived {
+        kind: "index",
+        name: "run_tool_tool",
+        sql: "CREATE INDEX run_tool_tool ON run_tool(tool, project_id)",
+    },
+    Derived {
+        kind: "index",
+        name: "finding_tool",
+        sql: "CREATE INDEX finding_tool ON finding(project_id, tool, status)",
+    },
+];

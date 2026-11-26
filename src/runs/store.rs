@@ -128,7 +128,8 @@ pub(crate) struct Derived {
 /// The tables and derived objects of one database.
 pub(crate) struct Schema {
     pub(crate) tables: &'static [RecordSpec],
-    pub(crate) derived: &'static [Derived],
+    /// Groups of indexes and views, replaced in order.
+    pub(crate) derived: &'static [&'static [Derived]],
 }
 
 /// How an existing table relates to this binary's declaration.
@@ -296,7 +297,7 @@ impl RunStore {
                     &table.create()?,
                 )?;
             }
-            for object in schema.derived {
+            for object in schema.derived.iter().copied().flatten() {
                 store.replace_derived(object)?;
             }
             Ok(Ok(()))
@@ -575,11 +576,11 @@ mod tests {
     };
     const V1: Schema = Schema {
         tables: &[RecordSpec::of::<Parent1>(), RecordSpec::of::<Child1>()],
-        derived: &[VIEW],
+        derived: &[&[VIEW]],
     };
     const V2: Schema = Schema {
         tables: &[RecordSpec::of::<Parent1>(), RecordSpec::of::<Child2>()],
-        derived: &[VIEW],
+        derived: &[&[VIEW]],
     };
     const V3: Schema = Schema {
         tables: &[RecordSpec::of::<Parent1>(), RecordSpec::of::<Child3>()],

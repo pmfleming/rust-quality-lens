@@ -16,7 +16,7 @@ use super::capture::{ProjectRef, Staged, capture, deterministic};
 use super::lifecycle::{Sighting, follow};
 use super::project::{Identity, identify};
 use super::schema::{
-    Outcome, OutcomeModule, Project, Run, RunCapability, RunCommand, RunGap, RunMetric, RunModule,
+    Outcome, OutcomeFile, Project, Run, RunCapability, RunCommand, RunGap, RunMetric, RunModule,
     RunPhase, RunPolicy, RunTool, SCHEMA,
 };
 use super::store::{Opened, RunStore};
@@ -280,7 +280,17 @@ pub(crate) fn command(outcome: &crate::command_runner::CommandOutcome) {
         arguments.push('…');
     }
     send(Message::Command(Box::new(CommandRecord {
-        program: outcome.command.first().cloned().unwrap_or_default(),
+        // Helper binaries live under long cache paths; their name is enough.
+        program: outcome
+            .command
+            .first()
+            .map(|program| {
+                std::path::Path::new(program).file_name().map_or_else(
+                    || program.clone(),
+                    |name| name.to_string_lossy().into_owned(),
+                )
+            })
+            .unwrap_or_default(),
         arguments,
         status: match outcome.status {
             CommandStatus::Passed => "passed",
@@ -607,7 +617,8 @@ impl State {
         let Some(run_id) = self.run.as_ref().map(|run| run.run_id.clone()) else {
             return Ok(());
         };
-        let project_id = self.ensure_project(&staged.project)?.project_id;
+        let identity = self.ensure_project(&staged.project)?;
+        let project_id = identity.project_id.clone();
         self.ordinal += 1;
         let ordinal = self.ordinal;
         let tool = RunTool {
@@ -703,7 +714,7 @@ impl State {
                 detail: capability.detail,
             })
             .collect::<Vec<_>>();
-        let (outcomes, outcome_modules) = outcome_rows(&project_id, &run_id, staged.outcomes);
+        let (outcomes, outcome_files) = outcome_rows(&identity, &run_id, staged.outcomes);
         let sighting = Sighting {
             project_id: &project_id,
             root: &staged.project.root,
@@ -724,7 +735,7 @@ impl State {
                 store.upsert(&coverage, HOTSPOT_COLUMNS)?;
                 store.upsert(&capabilities, &[])?;
                 store.upsert(&outcomes, &["first_run_id"])?;
-                store.upsert(&outcome_modules, &[])?;
+                store.upsert(&outcome_files, &[])?;
                 follow(store, &sighting, staged.findings)?;
             }
             Ok(())
@@ -790,25 +801,37 @@ enum Step {
 }
 
 /// Outcome commits and the modules each touched.
+/// Outcome paths come from `git log`, relative to the repository; findings
+/// are relative to the project, which may be a subdirectory.
 fn outcome_rows(
-    project_id: &str,
+    identity: &Identity,
     run_id: &str,
     outcomes: Vec<crate::schema::RepositoryOutcome>,
-) -> (Vec<Outcome>, Vec<OutcomeModule>) {
-    let mut modules = Vec::new();
+) -> (Vec<Outcome>, Vec<OutcomeFile>) {
+    let project_id = identity.project_id.as_str();
+    let prefix = identity
+        .relative_root
+        .as_deref()
+        .filter(|root| *root != ".")
+        .map(|root| format!("{root}/"));
+    let mut files = Vec::new();
     let outcomes = outcomes
         .into_iter()
         .map(|outcome| {
-            modules.extend(
+            files.extend(
                 outcome
-                    .modules
+                    .paths
                     .lines()
-                    .filter(|module| !module.is_empty())
-                    .map(|module| OutcomeModule {
+                    .filter(|path| path.ends_with(".rs"))
+                    .filter_map(|path| match &prefix {
+                        Some(prefix) => path.strip_prefix(prefix.as_str()),
+                        None => Some(path),
+                    })
+                    .map(|path| OutcomeFile {
                         project_id: project_id.into(),
                         commit_hash: outcome.commit.clone(),
                         kind: outcome.kind.clone(),
-                        module: module.into(),
+                        path: path.into(),
                     }),
             );
             Outcome {
@@ -822,7 +845,7 @@ fn outcome_rows(
             }
         })
         .collect();
-    (outcomes, modules)
+    (outcomes, files)
 }
 
 /// `run_module` columns that only hotspots fill, kept when coverage merges in.

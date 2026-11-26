@@ -361,6 +361,30 @@ ceilings now pass and which evidence/size requirements remain open.
 
 Use `<command> --help` for input contracts and command-specific options.
 
+## Run history
+
+Every rqlens run is recorded in a per-machine Turso database,
+`$XDG_STATE_HOME/rqlens/runs.db` (normally `~/.local/state/rqlens/runs.db`):
+what ran, on which project and revision, how long each tool and internal step
+took, what each publication found, and what became of every finding. It is a
+reference record for reviewing the lens and the effectiveness of its
+recommendations. Nothing reads it to pass or fail a project.
+
+| Goal | Command |
+| --- | --- |
+| Recent runs | `rqlens runs` |
+| Review performance and recommendations | `rqlens runs report [--project .]` |
+| Query the history | `rqlens runs query "SELECT * FROM review_rules"` |
+| Locate the database | `rqlens runs path` |
+| Drop old per-step detail | `rqlens runs prune --older-than-days 90` |
+
+Set `[runs] record = false` in a project's `rqlens.toml`, or
+`RQLENS_RUNS_DB=off`, to record nothing; `RQLENS_RUNS_DB=<path>` uses another
+file. TursoBench finds the database under `$XDG_STATE_HOME`. Open it
+**read-write** there: a read-only TursoBench session blocks writers, so runs
+made meanwhile are not recorded (rqlens warns instead of waiting). See
+[run history](docs/run-history.md) for the tables, views and resolution reasons.
+
 ## Reading outputs
 
 Standard measurement files use artifact envelope version 3. Each envelope

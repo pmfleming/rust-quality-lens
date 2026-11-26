@@ -76,10 +76,22 @@ pub(crate) enum RunsAction {
         #[arg(long)]
         project: Option<PathBuf>,
     },
+    /// Review the lens's performance and how its recommendations fared.
+    Report {
+        /// Only the project at this directory.
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
     /// Run a read-only SQL query against the run history; prints JSON rows.
     Query { sql: String },
     /// Print where the run history is kept.
     Path,
+    /// Delete phases, commands, gaps and per-file state of old runs; runs,
+    /// metrics and findings stay.
+    Prune {
+        #[arg(long)]
+        older_than_days: u32,
+    },
 }
 
 #[derive(Args)]

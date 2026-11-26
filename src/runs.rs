@@ -13,6 +13,7 @@ mod cli;
 mod lifecycle;
 mod project;
 mod recorder;
+mod review;
 mod schema;
 mod store;
 

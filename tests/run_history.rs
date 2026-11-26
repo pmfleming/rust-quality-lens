@@ -204,7 +204,7 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     let db = directory.path().join("runs.db");
     git(&project, &["init", "-q"])?;
     git(&project, &["add", "."])?;
-    git(&project, &["commit", "-q", "-m", "fix crash in first"])?;
+    git(&project, &["commit", "-q", "-m", "initial version"])?;
     assert!(
         recorded(&project, &db, &["measure", "reliability"])?
             .status
@@ -220,10 +220,22 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
         "{open:?}"
     );
 
+    // Commit times have whole seconds; the fix must land after the first run.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     project.write(
         "src/lib.rs",
         "pub fn first(values: &[u8]) -> Option<u8> {\n    values.first().copied()\n}\n",
     )?;
+    git(&project, &["commit", "-q", "-am", "fix crash in first"])?;
+    assert!(recorded(&project, &db, &["outcomes"])?.status.success());
+    let outcomes = history(
+        &db,
+        "SELECT o.kind, f.path FROM outcome o JOIN outcome_file f USING (project_id, commit_hash, kind)",
+    )?;
+    assert_eq!(
+        outcomes,
+        vec![serde_json::json!({"kind": "defect", "path": "src/lib.rs"})]
+    );
     assert!(
         recorded(&project, &db, &["measure", "reliability"])?
             .status
@@ -239,19 +251,55 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
         assert_eq!(row["status"], "resolved");
         assert_eq!(row["resolution"], "fixed", "{resolved:?}");
     }
-
-    assert!(recorded(&project, &db, &["outcomes"])?.status.success());
-    let outcomes = history(
-        &db,
-        "SELECT o.kind, m.module FROM outcome o JOIN outcome_module m USING (project_id, commit_hash, kind)",
-    )?;
-    assert_eq!(
-        outcomes,
-        vec![serde_json::json!({"kind": "defect", "module": "lib"})]
-    );
     assert!(recorded(&project, &db, &["adoption"])?.status.success());
     let capabilities = history(&db, "SELECT COUNT(*) AS n FROM run_capability")?;
     assert!(capabilities[0]["n"].as_i64() > Some(0));
+
+    // The defect commit touched a file the lens had flagged beforehand.
+    let right = history(
+        &db,
+        "SELECT kind, outcome_files, flagged_files FROM review_outcomes",
+    )?;
+    assert_eq!(
+        right,
+        vec![serde_json::json!({"kind": "defect", "outcome_files": 1, "flagged_files": 1})]
+    );
+    let rules = history(
+        &db,
+        "SELECT fixed, open, days_to_fix FROM review_rules WHERE rule_id = 'rust.reliability.unwrap'",
+    )?;
+    assert_eq!(rules[0]["fixed"], 1, "{rules:?}");
+    assert_eq!(rules[0]["open"], 0);
+
+    let report = runs(&db, &["report", "--project"])?;
+    assert!(!report.status.success(), "--project needs a directory");
+    let report = Command::new(env!("CARGO_BIN_EXE_rqlens"))
+        .env(RUNS_DB, &db)
+        .args(["runs", "report", "--project"])
+        .arg(project.path())
+        .output()?;
+    assert!(report.status.success());
+    let report = String::from_utf8(report.stdout)?;
+    for section in [
+        "# Lens performance",
+        "Recommendations by rule",
+        "Was the lens right?",
+    ] {
+        assert!(report.contains(section), "{report}");
+    }
+    assert!(report.contains("rust.reliability.unwrap"));
+
+    let pruned = runs(&db, &["prune", "--older-than-days", "0"])?;
+    assert!(pruned.status.success());
+    let left = history(
+        &db,
+        "SELECT (SELECT COUNT(*) FROM run_phase) AS phases, (SELECT COUNT(*) FROM finding) AS findings",
+    )?;
+    assert_eq!(left[0]["phases"], 0);
+    assert!(
+        left[0]["findings"].as_i64() > Some(0),
+        "findings outlive pruning"
+    );
     Ok(())
 }
 
