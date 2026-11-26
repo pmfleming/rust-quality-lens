@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Throwaway fixtures do not belong in the run history.
+export RQLENS_RUNS_DB=off
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

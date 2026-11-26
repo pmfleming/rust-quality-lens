@@ -70,7 +70,7 @@ also shows. `--project <dir>` narrows every view to one project.
 |---|---|
 | `review_failures` | Which runs failed, panicked or never finished? |
 | `review_nondeterminism` | Did a deterministic tool publish different rows for the same inputs, configuration and build? |
-| `review_gaps` | Which gaps keep making publications partial? |
+| `review_gap_kinds`, `review_gaps` | Which gaps keep making publications partial, per tool and kind, and each one? |
 | `review_tool_time`, `review_phase_time`, `review_command_time` | Where does the time go, per rqlens version? |
 | `review_repeated_work` | Which deterministic tools were rerun on unchanged inputs? |
 | `review_rules` | Per rule: how many findings were fixed, removed, explained by lens or configuration changes, or reopened, and how long fixes took |
@@ -85,6 +85,38 @@ fire.
 `rqlens runs prune --older-than-days <n>` deletes phases, commands, gaps and
 per-file state of older runs. Runs, publications, metrics, findings and
 outcomes stay, so trends and effectiveness survive pruning.
+
+## First review (2026-11-26)
+
+Recording started on rust-quality-lens itself with its usual gate sequence:
+`measure all` twice, `verify`, `check`, `adoption`, `outcomes` and two
+`measure hotspots`. Eight runs left 460 KB.
+
+What the history showed about the lens:
+
+| Observation | Evidence |
+|---|---|
+| The test suite runs three times per `verify` plus `measure all` | `cargo test` 4 runs averaging 138 s (correctness-run and practices) and `cargo llvm-cov` 4 runs averaging 123 s (coverage): about 8 of 12 minutes |
+| Every process checks the `rust_facts` helper build | `helper-build` averages 3.2 s per process even when nothing changed; source-fact extraction averages 9.6 s for 185 files |
+| `measure all` recomputes deterministic tools on unchanged inputs | `review_repeated_work`: hotspots three repeats (8.7 s), clones 4.5 s, map 1.8 s |
+| Deterministic tools were deterministic | `review_nondeterminism` empty across the two full measurements |
+| The semantic identity cache works | one miss at 16.1 s, one hit at 0.5 s |
+| Toolchain and Git probes repeat | 79 `git rev-parse` and 26 `rustc --version` calls, each 10 to 20 ms |
+| Partial evidence is dominated by two kinds | module-cohesion `missing` (86 distinct macro-body and receiver gaps) and type-health `unsupported` (26) |
+
+What the review changed in run history itself:
+
+- Gaps are summarised per tool and kind (`review_gap_kinds`), since one row
+  per gap detail repeated instead of summarising.
+- Gap details and child-command programs drop the project root and cache
+  paths, and path arguments group as `(path)`, so the same gap or helper call
+  compares equal across runs and clones.
+- The trajectory section shows only metrics that moved.
+- The list of silent rules leaves out practice checks and design reviews,
+  which pass without reporting a finding.
+
+Recommendation effectiveness needs time: all 32 findings are open on the
+first day, and no defect commit has landed since recording began.
 
 ## Limits
 

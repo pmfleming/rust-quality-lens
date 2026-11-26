@@ -69,7 +69,8 @@ pub(super) const VIEWS: &[Derived] = &[
         "review_command_time",
         "CREATE VIEW review_command_time AS \
          SELECT r.project_id, p.name AS project, c.program, \
-         CASE WHEN instr(c.arguments, ' ') > 0 THEN substr(c.arguments, 1, instr(c.arguments, ' ') - 1) \
+         CASE WHEN c.arguments LIKE '/%' THEN '(path)' \
+         WHEN instr(c.arguments, ' ') > 0 THEN substr(c.arguments, 1, instr(c.arguments, ' ') - 1) \
          ELSE c.arguments END AS subcommand, \
          COUNT(*) AS runs, SUM(c.duration_ms) AS total_ms, CAST(AVG(c.duration_ms) AS INTEGER) AS average_ms, \
          MAX(c.duration_ms) AS max_ms, SUM(c.status <> 'passed') AS not_passed, \
@@ -77,7 +78,8 @@ pub(super) const VIEWS: &[Derived] = &[
          FROM run_command c JOIN run r ON r.run_id = c.run_id \
          LEFT JOIN project p ON p.project_id = r.project_id \
          GROUP BY r.project_id, c.program, \
-         CASE WHEN instr(c.arguments, ' ') > 0 THEN substr(c.arguments, 1, instr(c.arguments, ' ') - 1) \
+         CASE WHEN c.arguments LIKE '/%' THEN '(path)' \
+         WHEN instr(c.arguments, ' ') > 0 THEN substr(c.arguments, 1, instr(c.arguments, ' ') - 1) \
          ELSE c.arguments END",
     ),
     view(
@@ -89,6 +91,18 @@ pub(super) const VIEWS: &[Derived] = &[
          JOIN run r ON r.run_id = t.run_id \
          LEFT JOIN project p ON p.project_id = t.project_id \
          GROUP BY t.project_id, t.tool, g.kind, g.detail",
+    ),
+    view(
+        "review_gap_kinds",
+        "CREATE VIEW review_gap_kinds AS \
+         SELECT t.project_id, p.name AS project, t.tool, g.kind, \
+         COUNT(DISTINCT g.detail) AS distinct_gaps, \
+         COUNT(DISTINCT t.run_id || '/' || t.ordinal) AS publications, \
+         MAX(r.started_at) AS last_seen, MIN(g.detail) AS example \
+         FROM run_gap g JOIN run_tool t ON t.run_id = g.run_id AND t.ordinal = g.ordinal \
+         JOIN run r ON r.run_id = t.run_id \
+         LEFT JOIN project p ON p.project_id = t.project_id \
+         GROUP BY t.project_id, t.tool, g.kind",
     ),
     view(
         "review_failures",
@@ -172,6 +186,8 @@ struct Section {
     explanation: &'static str,
     view: &'static str,
     columns: &'static str,
+    /// Extra SQL condition on the view, or empty.
+    condition: &'static str,
     order: &'static str,
     limit: u32,
 }
@@ -182,6 +198,7 @@ const PERFORMANCE: &[Section] = &[
         explanation: "Runs still marked running were killed (or are running now).",
         view: "review_failures",
         columns: "project, command, status, runs, last_seen, error",
+        condition: "",
         order: "runs DESC, last_seen DESC",
         limit: 15,
     },
@@ -190,15 +207,17 @@ const PERFORMANCE: &[Section] = &[
         explanation: "Same inputs, configuration and rqlens build, but different published rows.",
         view: "review_nondeterminism",
         columns: "project, tool, publications, distinct_results, last_seen",
+        condition: "",
         order: "distinct_results DESC",
         limit: 15,
     },
     Section {
         title: "Recurring gaps",
-        explanation: "Why publications were partial, most frequent first.",
-        view: "review_gaps",
-        columns: "project, tool, kind, publications, last_seen, detail",
-        order: "publications DESC",
+        explanation: "Why publications were partial, per tool and kind; review_gaps lists each one.",
+        view: "review_gap_kinds",
+        columns: "project, tool, kind, distinct_gaps, publications, last_seen, example",
+        condition: "",
+        order: "publications DESC, distinct_gaps DESC",
         limit: 15,
     },
     Section {
@@ -206,6 +225,7 @@ const PERFORMANCE: &[Section] = &[
         explanation: "Producing and publishing each tool under measure, per rqlens version.",
         view: "review_tool_time",
         columns: "project, tool, rqlens_version, publications, average_ms, max_ms, total_ms",
+        condition: "",
         order: "total_ms DESC",
         limit: 15,
     },
@@ -214,6 +234,7 @@ const PERFORMANCE: &[Section] = &[
         explanation: "Internal steps of runs; cache misses and helper builds show here.",
         view: "review_phase_time",
         columns: "project, phase, detail, occurrences, average_ms, max_ms, total_ms",
+        condition: "",
         order: "total_ms DESC",
         limit: 15,
     },
@@ -222,6 +243,7 @@ const PERFORMANCE: &[Section] = &[
         explanation: "Processes runs started, grouped by program and first argument.",
         view: "review_command_time",
         columns: "project, program, subcommand, runs, average_ms, max_ms, not_passed, timed_out",
+        condition: "",
         order: "total_ms DESC",
         limit: 15,
     },
@@ -230,6 +252,7 @@ const PERFORMANCE: &[Section] = &[
         explanation: "Deterministic tools measured again with unchanged inputs and identical results.",
         view: "review_repeated_work",
         columns: "project, tool, repeats, repeated_ms, last_seen",
+        condition: "",
         order: "repeated_ms DESC",
         limit: 15,
     },
@@ -243,6 +266,7 @@ const EFFECTIVENESS: &[Section] = &[
         view: "review_rules",
         columns: "project, tool, rule_id, findings, open, fixed, removed, config_changed, \
                   lens_changed, other_change, reopened, days_to_fix",
+        condition: "",
         order: "findings DESC",
         limit: 25,
     },
@@ -251,14 +275,17 @@ const EFFECTIVENESS: &[Section] = &[
         explanation: "Recommendations still reported, longest-standing first.",
         view: "review_open_findings",
         columns: "project, tool, rule_id, severity, days_open, path, line",
+        condition: "",
         order: "days_open DESC",
         limit: 15,
     },
     Section {
         title: "How each project changed",
-        explanation: "Each metric's first recorded value against its latest.",
+        explanation: "Metrics whose latest value differs from their first recorded one; \
+                      review_trajectory lists every metric.",
         view: "review_trajectory",
         columns: "project, tool, metric, runs, first_value, latest_value, change",
+        condition: "change <> 0",
         order: "ABS(change) DESC",
         limit: 25,
     },
@@ -268,6 +295,7 @@ const EFFECTIVENESS: &[Section] = &[
                       Rust files had open findings, or a high hotspot risk, beforehand.",
         view: "review_outcomes",
         columns: "project, kind, outcome_files, flagged_files, high_risk_files, files_flagged_now, files_measured",
+        condition: "",
         order: "outcome_files DESC",
         limit: 15,
     },
@@ -287,9 +315,19 @@ pub(super) fn report(store: &RunStore, project: Option<&str>) -> Result<()> {
 }
 
 fn print_section(store: &RunStore, section: &Section, project: Option<&str>) -> Result<()> {
-    let (filter, parameters) = match project {
-        Some(project) => ("WHERE project_id = ?1", vec![Value::Text(project.into())]),
-        None => ("", Vec::new()),
+    let mut conditions = Vec::new();
+    let mut parameters = Vec::new();
+    if let Some(project) = project {
+        conditions.push("project_id = ?1");
+        parameters.push(Value::Text(project.into()));
+    }
+    if !section.condition.is_empty() {
+        conditions.push(section.condition);
+    }
+    let filter = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", conditions.join(" AND "))
     };
     let sql = format!(
         "SELECT {} FROM {} {filter} ORDER BY {} LIMIT {}",
@@ -334,11 +372,17 @@ fn silent_rules(store: &RunStore, project: Option<&str>) -> Result<()> {
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(rule, _)| !reported.contains(*rule))
+        // Practice checks and design reviews pass without reporting a
+        // finding; their results are checks, not silence.
+        .filter(|(rule, tool)| {
+            !reported.contains(*rule)
+                && !matches!(tool.as_str(), Some("practices" | "human-design-review"))
+        })
         .map(|(rule, tool)| format!("{rule} ({})", tool.as_str().unwrap_or("?")))
         .collect::<Vec<_>>();
     println!(
-        "## Blocking rules that have never reported a finding\nA silent rule may simply be satisfied; check it can fire.\n"
+        "## Finding rules that have never reported\nBlocking rules of static producers with no finding yet. A silent rule may simply be \
+         satisfied; check it can fire.\n"
     );
     if silent.is_empty() {
         println!("(none)\n");

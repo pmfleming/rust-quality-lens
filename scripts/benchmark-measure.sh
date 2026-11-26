@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Time source-only hotspots on disposable Rust files.
 set -euo pipefail
+# Throwaway fixtures do not belong in the run history.
+export RQLENS_RUNS_DB=off
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 scratch=$(mktemp -d)

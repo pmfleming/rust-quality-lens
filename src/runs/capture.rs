@@ -182,7 +182,7 @@ pub(super) fn capture(
         .rows::<ArtifactGap>(tool)?
         .into_iter()
         .filter(|gap| gap.kind != "required")
-        .map(|gap| (gap.kind, gap.detail))
+        .map(|gap| (gap.kind, without_root(config, &gap.detail)))
         .collect();
     let (row_count, rows_digest) = transaction.digest(tool);
     let mut metrics = Vec::new();
@@ -272,6 +272,13 @@ pub(super) fn capture(
     })
 }
 
+/// `text` with the project root removed from any paths it mentions, so the
+/// same gap compares equal across clones of the project.
+fn without_root(config: &LensConfig, text: &str) -> String {
+    let root = crate::util::normalize_slashes(&config.project_root);
+    text.replace(&format!("{root}/"), "")
+}
+
 /// `path` relative to the project root, so the same file compares equal
 /// across clones of the project.
 pub(super) fn relative(config: &LensConfig, path: &str) -> String {
@@ -306,4 +313,24 @@ fn metric_rows(transaction: &Transaction<'_>, sql: &str, tool: &str) -> Result<V
         }
     }
     Ok(metrics)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{relative, without_root};
+
+    #[test]
+    fn paths_are_kept_relative_to_the_project() {
+        let config = crate::config::LensConfig::test_config("p", std::path::Path::new("/work/p"));
+        assert_eq!(relative(&config, "/work/p/src/lib.rs"), "src/lib.rs");
+        assert_eq!(relative(&config, "src/lib.rs"), "src/lib.rs");
+        assert_eq!(relative(&config, "/elsewhere/lib.rs"), "/elsewhere/lib.rs");
+        assert_eq!(
+            without_root(
+                &config,
+                "/work/p/src/a.rs:3: unexpanded macro; /work/p/src/b.rs"
+            ),
+            "src/a.rs:3: unexpanded macro; src/b.rs"
+        );
+    }
 }
