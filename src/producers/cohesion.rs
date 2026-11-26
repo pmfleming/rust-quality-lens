@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::config::LensConfig;
-use crate::facts::RunContext;
+use crate::facts::{FileFacts, ModuleGraph, RunContext};
 use crate::measurement::{Produced, Rows};
 use crate::schema::{CohesionSummary, ModuleCohesion};
 use crate::util::{project_relative_path, round2};
@@ -29,34 +29,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
                 .as_ref()
                 .ok()
                 .map(|changes| changes.get(&path).copied().unwrap_or_default());
-            let change_share = changed_lines
-                .zip(total_changes.filter(|total| *total > 0))
-                .map(|(lines, total)| lines as f64 / total as f64);
-            let (outbound, inbound) = graph.dependency_counts(&fact.module_id);
-            let dimensions = [
-                fact.source.function_count > 0,
-                !fact.items.types.is_empty(),
-                !fact.items.impls.is_empty(),
-                fact.graph.public_api_count > 0,
-            ]
-            .into_iter()
-            .filter(|present| *present)
-            .count();
-            ModuleCohesion {
-                module_key: fact.module_key.clone(),
-                module_id: fact.module_id.clone(),
-                path,
-                declaration_category_count: dimensions,
-                responsibility_focus: round2(
-                    (1.0 - dimensions.saturating_sub(1) as f64 / 3.0).max(0.0) * 100.0,
-                ),
-                outbound_dependencies: outbound,
-                inbound_dependencies: inbound,
-                changed_lines,
-                change_share_percent: change_share.map(|share| round2(share * 100.0)),
-                change_entropy_contribution: change_share
-                    .map(|share| round2(entropy_contribution(share))),
-            }
+            module_row(graph, fact, path, changed_lines, total_changes)
         })
         .collect::<Vec<_>>();
     let git_available = changes.is_ok();
@@ -64,20 +37,16 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
     let structural = structural::produce(config, context);
     let mut confidence: crate::contracts::MeasurementConfidence =
         serde_json::from_value(cohesion_confidence(context, git_available)?)?;
-    for (part, evidence) in [
-        ("maintenance history", &maintenance.confidence),
-        ("structural cohesion", &structural.confidence),
-    ] {
-        if evidence["complete"] != true {
-            confidence.mark_partial(&format!("{part} is incomplete"));
-            for reason in ["missing_input", "unsupported_pattern"]
-                .into_iter()
-                .flat_map(|key| evidence[key].as_array().cloned().unwrap_or_default())
-            {
-                confidence.mark_partial(reason.as_str().unwrap_or_default());
-            }
-        }
-    }
+    inherit_partial(
+        &mut confidence,
+        "maintenance history",
+        &maintenance.confidence,
+    );
+    inherit_partial(
+        &mut confidence,
+        "structural cohesion",
+        &structural.confidence,
+    );
     let entropy = changes
         .as_ref()
         .ok()
@@ -111,6 +80,61 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
         rows,
         serde_json::to_value(confidence)?,
     ))
+}
+
+/// A module's declaration diversity, coupling and share of recent changes.
+fn module_row(
+    graph: &ModuleGraph,
+    fact: &FileFacts,
+    path: String,
+    changed_lines: Option<u64>,
+    total_changes: Option<u64>,
+) -> ModuleCohesion {
+    let change_share = changed_lines
+        .zip(total_changes.filter(|total| *total > 0))
+        .map(|(lines, total)| lines as f64 / total as f64);
+    let (outbound, inbound) = graph.dependency_counts(&fact.module_id);
+    let dimensions = [
+        fact.source.function_count > 0,
+        !fact.items.types.is_empty(),
+        !fact.items.impls.is_empty(),
+        fact.graph.public_api_count > 0,
+    ]
+    .into_iter()
+    .filter(|present| *present)
+    .count();
+    ModuleCohesion {
+        module_key: fact.module_key.clone(),
+        module_id: fact.module_id.clone(),
+        path,
+        declaration_category_count: dimensions,
+        responsibility_focus: round2(
+            (1.0 - dimensions.saturating_sub(1) as f64 / 3.0).max(0.0) * 100.0,
+        ),
+        outbound_dependencies: outbound,
+        inbound_dependencies: inbound,
+        changed_lines,
+        change_share_percent: change_share.map(|share| round2(share * 100.0)),
+        change_entropy_contribution: change_share.map(|share| round2(entropy_contribution(share))),
+    }
+}
+
+/// Marks `confidence` partial, with `part`'s reasons, when `part` is.
+fn inherit_partial(
+    confidence: &mut crate::contracts::MeasurementConfidence,
+    part: &str,
+    evidence: &Value,
+) {
+    if evidence["complete"] == true {
+        return;
+    }
+    confidence.mark_partial(&format!("{part} is incomplete"));
+    for reason in ["missing_input", "unsupported_pattern"]
+        .into_iter()
+        .flat_map(|key| evidence[key].as_array().cloned().unwrap_or_default())
+    {
+        confidence.mark_partial(reason.as_str().unwrap_or_default());
+    }
 }
 
 fn cohesion_confidence(context: &RunContext, git_available: bool) -> Result<Value> {

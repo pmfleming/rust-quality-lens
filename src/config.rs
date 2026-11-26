@@ -116,6 +116,18 @@ impl VerificationConfig {
         self
     }
 
+    fn validate(&self) -> Result<()> {
+        crate::lint_profiles::validate_selection(self.lint_profile.as_deref())?;
+        anyhow::ensure!(
+            self.public_api_backend
+                .as_deref()
+                .is_none_or(|backend| matches!(backend, "cargo-public-api" | "rustdoc-json-v1")),
+            "unsupported verification.public_api_backend"
+        );
+        validate_sanitizers(&self.sanitizers)?;
+        validate_unused_dependency_backend(&self.unused_dependency_backend)
+    }
+
     pub(crate) fn cargo_arguments(
         &self,
         command: &str,
@@ -660,14 +672,7 @@ impl LensConfig {
         let rust = raw.rust.unwrap_or_default();
         let identity_offline = rust.identity_offline.unwrap_or(true);
         let verification = raw.verification.unwrap_or_default().normalized();
-        crate::lint_profiles::validate_selection(verification.lint_profile.as_deref())?;
-        anyhow::ensure!(
-            verification
-                .public_api_backend
-                .as_deref()
-                .is_none_or(|backend| matches!(backend, "cargo-public-api" | "rustdoc-json-v1")),
-            "unsupported verification.public_api_backend"
-        );
+        verification.validate()?;
         // Resolve Cargo inputs once, before any measurement snapshot. Full
         // metadata may initialize Cargo.lock; the no-deps fallback stays useful
         // when optional dependencies are unavailable offline.
@@ -715,23 +720,6 @@ impl LensConfig {
             .rust_analyzer
             .unwrap_or_else(|| PathBuf::from("rust-analyzer"));
         let identity_timeout_seconds = rust.identity_timeout_seconds.unwrap_or(60).max(1);
-        validate_sanitizers(&verification.sanitizers)?;
-        validate_unused_dependency_backend(&verification.unused_dependency_backend)?;
-        let architecture = raw.architecture.unwrap_or_default();
-        architecture.validate()?;
-        let balance_risk = raw.balance_risk.unwrap_or_default();
-        balance_risk.validate()?;
-        let adoption = raw.adoption.unwrap_or_default();
-        adoption.validate()?;
-        let history = raw.history.unwrap_or_default();
-        history.validate()?;
-        let profiles = raw.profiles.unwrap_or_default();
-        profiles.validate()?;
-        let policy = raw.policy.unwrap_or_default();
-        policy.validate()?;
-        if let Some(testing) = &raw.testing_policy {
-            testing.validate(&project_root, &fingerprint_inputs)?;
-        }
         let project_name = raw.project_name.unwrap_or_else(|| {
             project_root
                 .file_name()
@@ -756,18 +744,33 @@ impl LensConfig {
             identity_build_macros: rust.identity_build_macros.unwrap_or(false),
             type_inventory: rust.type_inventory.unwrap_or_default(),
             verification,
-            architecture,
-            history,
-            profiles,
-            policy,
+            architecture: raw.architecture.unwrap_or_default(),
+            history: raw.history.unwrap_or_default(),
+            profiles: raw.profiles.unwrap_or_default(),
+            policy: raw.policy.unwrap_or_default(),
             testing_policy: raw.testing_policy,
             design_review: raw.design_review,
-            balance_risk,
-            adoption,
+            balance_risk: raw.balance_risk.unwrap_or_default(),
+            adoption: raw.adoption.unwrap_or_default(),
             runs: raw.runs.unwrap_or_default(),
         };
+        config.validate_sections()?;
         crate::runs::project_loaded(&config);
         Ok(config)
+    }
+
+    /// Checks each section's own rules.
+    fn validate_sections(&self) -> Result<()> {
+        self.architecture.validate()?;
+        self.balance_risk.validate()?;
+        self.adoption.validate()?;
+        self.history.validate()?;
+        self.profiles.validate()?;
+        self.policy.validate()?;
+        match &self.testing_policy {
+            Some(testing) => testing.validate(&self.project_root, &self.fingerprint_inputs),
+            None => Ok(()),
+        }
     }
 }
 

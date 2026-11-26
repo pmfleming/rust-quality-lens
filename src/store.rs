@@ -248,21 +248,16 @@ impl Store {
             column_list(spec),
             T::NAME
         );
-        block_on(async {
-            let mut rows = self.connection.query(&sql, ()).await?;
-            let mut output = Vec::new();
-            while let Some(row) = rows.next().await? {
-                let mut values = (0..=spec.len())
-                    .map(|index| row.get_value(index))
-                    .collect::<turso::Result<Vec<_>>>()?;
+        let (_, rows) = query_values(&self.connection, &sql, ())
+            .with_context(|| format!("reading {}", T::NAME))?;
+        rows.into_iter()
+            .map(|mut values| {
                 let Value::Text(tool) = values.remove(0) else {
                     anyhow::bail!("{} row without a producing tool", T::NAME);
                 };
-                output.push((tool, columns::decode(values, spec)?));
-            }
-            anyhow::Ok(output)
-        })
-        .with_context(|| format!("reading {}", T::NAME))
+                Ok((tool, columns::decode(values, spec)?))
+            })
+            .collect()
     }
 }
 
@@ -344,25 +339,9 @@ impl<'a> Transaction<'a> {
     }
 
     /// Runs a query inside the transaction: column names and raw values.
-    pub(crate) fn query(
-        &self,
-        sql: &str,
-        parameters: Vec<Value>,
-    ) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
-        block_on(async {
-            let mut rows = self.connection.query(sql, parameters).await?;
-            let names = rows.column_names();
-            let mut output = Vec::new();
-            while let Some(row) = rows.next().await? {
-                output.push(
-                    (0..names.len())
-                        .map(|index| row.get_value(index))
-                        .collect::<turso::Result<Vec<_>>>()?,
-                );
-            }
-            anyhow::Ok((names, output))
-        })
-        .with_context(|| format!("querying evidence: {sql}"))
+    pub(crate) fn query(&self, sql: &str, parameters: Vec<Value>) -> Result<QueryRows> {
+        query_values(self.connection, sql, parameters)
+            .with_context(|| format!("querying evidence: {sql}"))
     }
 
     fn fold_digest(&self, tool: &str, table: &str, spec: &[ColumnSpec], values: &[Value]) {
@@ -411,10 +390,7 @@ impl<'a> Transaction<'a> {
         }
         let spec = columns::columns::<T>()?;
         let columns = format!("tool, {}", column_list(spec));
-        let placeholders = (1..=spec.len() + 1)
-            .map(|index| format!("?{index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let placeholders = placeholders(spec.len() + 1);
         block_on(async {
             let mut statement = self
                 .connection
@@ -435,40 +411,72 @@ impl<'a> Transaction<'a> {
     }
 }
 
-fn column_list(spec: &[ColumnSpec]) -> String {
-    spec.iter()
-        .map(|column| format!("\"{}\"", column.name))
+/// Double-quoted identifiers, comma-separated.
+pub(crate) fn quoted<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    names
+        .into_iter()
+        .map(|name| format!("\"{name}\""))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
+fn column_list(spec: &[ColumnSpec]) -> String {
+    quoted(spec.iter().map(|column| column.name))
+}
+
+/// `?1, ?2, ...` for `count` positional parameters.
+pub(crate) fn placeholders(count: usize) -> String {
+    (1..=count)
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A query's column names and raw rows.
+pub(crate) type QueryRows = (Vec<String>, Vec<Vec<Value>>);
+
+/// Runs `sql` with positional parameters, collecting every row.
+pub(crate) fn query_values(
+    connection: &Connection,
+    sql: &str,
+    parameters: impl turso::IntoParams,
+) -> Result<QueryRows> {
+    block_on(async {
+        let mut rows = connection.query(sql, parameters).await?;
+        let names = rows.column_names();
+        let mut output = Vec::new();
+        while let Some(row) = rows.next().await? {
+            output.push(
+                (0..names.len())
+                    .map(|index| row.get_value(index))
+                    .collect::<turso::Result<Vec<_>>>()?,
+            );
+        }
+        anyhow::Ok((names, output))
+    })
+}
+
 fn select<T: Table>(connection: &Connection, tool: Option<&str>) -> Result<Vec<T>> {
     let spec = columns::columns::<T>()?;
-    let columns = column_list(spec);
     let filter = if tool.is_some() {
         " WHERE tool = ?1"
     } else {
         ""
     };
     let sql = format!(
-        "SELECT {columns} FROM \"{}\"{filter} ORDER BY rowid",
+        "SELECT {} FROM \"{}\"{filter} ORDER BY rowid",
+        column_list(spec),
         T::NAME
     );
-    block_on(async {
-        let mut rows = match tool {
-            Some(tool) => connection.query(&sql, [tool]).await?,
-            None => connection.query(&sql, ()).await?,
-        };
-        let mut output = Vec::new();
-        while let Some(row) = rows.next().await? {
-            let values = (0..spec.len())
-                .map(|index| row.get_value(index))
-                .collect::<turso::Result<Vec<_>>>()?;
-            output.push(columns::decode(values, spec)?);
-        }
-        anyhow::Ok(output)
-    })
-    .with_context(|| format!("reading {}", T::NAME))
+    let parameters = tool
+        .map(|tool| Value::Text(tool.into()))
+        .into_iter()
+        .collect::<Vec<_>>();
+    let (_, rows) = query_values(connection, &sql, parameters)
+        .with_context(|| format!("reading {}", T::NAME))?;
+    rows.into_iter()
+        .map(|values| columns::decode(values, spec))
+        .collect()
 }
 
 /// Opens a Turso database file shared with other processes through

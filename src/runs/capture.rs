@@ -12,7 +12,7 @@ use crate::schema::{
     AdoptionCapability, Artifact, ArtifactGap, CoverageMetric, Finding, ModuleHotspot,
     RepositoryOutcome,
 };
-use crate::store::Transaction;
+use crate::store::{Table, Transaction};
 
 /// One tool's publication, awaiting its transaction's outcome.
 pub(super) struct Staged {
@@ -178,80 +178,9 @@ pub(super) fn capture(
     tool: &str,
 ) -> Result<Staged> {
     let artifact = transaction.rows::<Artifact>(tool)?.into_iter().next();
-    let gaps = transaction
-        .rows::<ArtifactGap>(tool)?
-        .into_iter()
-        .filter(|gap| gap.kind != "required")
-        .map(|gap| (gap.kind, without_root(config, &gap.detail)))
-        .collect();
     let (row_count, rows_digest) = transaction.digest(tool);
-    let mut metrics = Vec::new();
-    for (owner, sql) in METRICS {
-        if *owner == "*" || *owner == tool {
-            metrics.extend(metric_rows(transaction, sql, tool)?);
-        }
-    }
-    let modules = if tool == "hotspots" {
-        let mut modules = transaction.rows::<ModuleHotspot>(tool)?;
-        for module in &mut modules {
-            module.path = relative(config, &module.path);
-        }
-        modules
-    } else {
-        Vec::new()
-    };
-    let coverage = if tool == "coverage" {
-        transaction
-            .rows::<CoverageMetric>(tool)?
-            .into_iter()
-            .filter_map(|row| match (row.path, row.percent) {
-                (Some(path), Some(percent)) if row.metric == "lines" => {
-                    Some((relative(config, &path), percent))
-                }
-                _ => None,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    // Review publishes scoped `review:<tool>` copies; only whole-project
-    // publications say anything about a finding's life.
-    let findings = if tool.contains(':') {
-        Vec::new()
-    } else {
-        transaction
-            .rows::<Finding>(tool)?
-            .into_iter()
-            .map(|finding| Seen {
-                path: finding
-                    .path
-                    .filter(|path| !path.is_empty())
-                    .map(|path| relative(config, &path)),
-                finding_id: finding.id,
-                identity_version: finding.identity_version,
-                rule_id: finding.rule_id,
-                severity: finding.severity,
-                line: finding.line,
-                module_key: finding.module_key,
-                message: finding.message,
-            })
-            .collect()
-    };
-    let capabilities = if tool == "adoption" {
-        transaction.rows::<AdoptionCapability>(tool)?
-    } else {
-        Vec::new()
-    };
-    let outcomes = if tool == "repository-outcomes" {
-        transaction.rows::<RepositoryOutcome>(tool)?
-    } else {
-        Vec::new()
-    };
     let text = |key: &str| snapshot.fingerprint[key].as_str().map(str::to_string);
     Ok(Staged {
-        findings,
-        capabilities,
-        outcomes,
         transaction: transaction.id(),
         tool: tool.to_string(),
         project: ProjectRef::of(config),
@@ -264,12 +193,82 @@ pub(super) fn capture(
         rustc_version: artifact.and_then(|artifact| artifact.rustc_version),
         row_count,
         rows_digest,
-        gaps,
-        metrics,
-        modules,
-        coverage,
+        gaps: gaps(transaction, config, tool)?,
+        metrics: metrics(transaction, tool)?,
+        modules: owned_rows::<ModuleHotspot>(transaction, tool, "hotspots")?
+            .into_iter()
+            .map(|module| ModuleHotspot {
+                path: relative(config, &module.path),
+                ..module
+            })
+            .collect(),
+        coverage: coverage(transaction, config, tool)?,
+        findings: findings(transaction, config, tool)?,
+        capabilities: owned_rows::<AdoptionCapability>(transaction, tool, "adoption")?,
+        outcomes: owned_rows::<RepositoryOutcome>(transaction, tool, "repository-outcomes")?,
         duration_ms: None,
     })
+}
+
+/// `tool`'s rows of `T` when `tool` is `owner`, the only tool that fills it.
+fn owned_rows<T: Table>(transaction: &Transaction<'_>, tool: &str, owner: &str) -> Result<Vec<T>> {
+    if tool == owner {
+        transaction.rows::<T>(tool)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// Why the publication is partial, with project paths made relative.
+fn gaps(
+    transaction: &Transaction<'_>,
+    config: &LensConfig,
+    tool: &str,
+) -> Result<Vec<(String, String)>> {
+    Ok(transaction
+        .rows::<ArtifactGap>(tool)?
+        .into_iter()
+        .filter(|gap| gap.kind != "required")
+        .map(|gap| (gap.kind, without_root(config, &gap.detail)))
+        .collect())
+}
+
+/// Line coverage per file.
+fn coverage(
+    transaction: &Transaction<'_>,
+    config: &LensConfig,
+    tool: &str,
+) -> Result<Vec<(String, f64)>> {
+    Ok(owned_rows::<CoverageMetric>(transaction, tool, "coverage")?
+        .into_iter()
+        .filter(|row| row.metric == "lines")
+        .filter_map(|row| Some((relative(config, &row.path?), row.percent?)))
+        .collect())
+}
+
+/// The findings a whole-project publication reported. Review publishes
+/// scoped `review:<tool>` copies, which say nothing about a finding's life.
+fn findings(transaction: &Transaction<'_>, config: &LensConfig, tool: &str) -> Result<Vec<Seen>> {
+    if tool.contains(':') {
+        return Ok(Vec::new());
+    }
+    Ok(transaction
+        .rows::<Finding>(tool)?
+        .into_iter()
+        .map(|finding| Seen {
+            path: finding
+                .path
+                .filter(|path| !path.is_empty())
+                .map(|path| relative(config, &path)),
+            finding_id: finding.id,
+            identity_version: finding.identity_version,
+            rule_id: finding.rule_id,
+            severity: finding.severity,
+            line: finding.line,
+            module_key: finding.module_key,
+            message: finding.message,
+        })
+        .collect())
 }
 
 /// `text` with the project root removed from any paths it mentions, so the
@@ -289,30 +288,46 @@ pub(super) fn relative(config: &LensConfig, path: &str) -> String {
     )
 }
 
-fn metric_rows(transaction: &Transaction<'_>, sql: &str, tool: &str) -> Result<Vec<(String, f64)>> {
-    let (names, rows) = transaction.query(sql, vec![Value::Text(tool.into())])?;
-    let number = |value: &Value| match value {
-        Value::Integer(number) => Some(*number as f64),
-        Value::Real(number) => Some(*number),
-        _ => None,
-    };
+/// Project-level metrics of `tool`'s publication.
+fn metrics(transaction: &Transaction<'_>, tool: &str) -> Result<Vec<(String, f64)>> {
     let mut metrics = Vec::new();
-    for row in rows {
-        if names.first().map(String::as_str) == Some("metric") {
-            if let (Some(Value::Text(name)), Some(value)) =
-                (row.first(), row.get(1).and_then(number))
-            {
-                metrics.push((name.clone(), value));
-            }
-        } else {
-            for (name, value) in names.iter().zip(&row) {
-                if let Some(value) = number(value) {
-                    metrics.push((name.clone(), value));
-                }
+    for (_, sql) in METRICS
+        .iter()
+        .filter(|(owner, _)| *owner == "*" || *owner == tool)
+    {
+        let (names, rows) = transaction.query(sql, vec![Value::Text(tool.into())])?;
+        let pairs = names.first().map(String::as_str) == Some("metric");
+        for row in &rows {
+            if pairs {
+                metrics.extend(named_metric(row));
+            } else {
+                metrics.extend(
+                    names
+                        .iter()
+                        .cloned()
+                        .zip(row.iter().map(number))
+                        .filter_map(|(name, value)| Some((name, value?))),
+                );
             }
         }
     }
     Ok(metrics)
+}
+
+/// A `(metric, value)` row.
+fn named_metric(row: &[Value]) -> Option<(String, f64)> {
+    match row {
+        [Value::Text(name), value, ..] => Some((name.clone(), number(value)?)),
+        _ => None,
+    }
+}
+
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Integer(number) => Some(*number as f64),
+        Value::Real(number) => Some(*number),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

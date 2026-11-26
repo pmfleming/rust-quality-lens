@@ -21,58 +21,52 @@ pub fn query(config: &Path, sql: &str) -> Result<Vec<Value>> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+/// Every row of `table` that `tool` published.
+pub fn tool_rows(config: &Path, table: &str, tool: &str) -> Result<Vec<Value>> {
+    query(
+        config,
+        &format!("SELECT * FROM {table} WHERE tool = '{tool}'"),
+    )
+}
+
 /// `{measurement_confidence: {complete, partial, <gap kind>: [...]}, records: [...]}`
 /// for `tool`, with records taken from `table`.
 pub fn document(config: &Path, tool: &str, table: &str) -> Result<Value> {
-    let artifact = query(
-        config,
-        &format!("SELECT complete, input_digest FROM artifact WHERE tool = '{tool}'"),
-    )?
-    .into_iter()
-    .next()
-    .unwrap_or_default();
+    let artifact = tool_rows(config, "artifact", tool)?
+        .into_iter()
+        .next()
+        .unwrap_or_default();
     let complete = artifact["complete"] == 1;
     let mut confidence = json!({"complete": complete, "partial": !complete,
         "missing_input": [], "stale_input": [], "unsupported_pattern": [], "required_inputs": []});
-    for gap in query(
-        config,
-        &format!("SELECT kind, detail FROM artifact_gap WHERE tool = '{tool}'"),
-    )? {
+    for gap in tool_rows(config, "artifact_gap", tool)? {
         let key = match gap["kind"].as_str() {
             Some("missing") => "missing_input",
             Some("stale") => "stale_input",
             Some("unsupported") => "unsupported_pattern",
             _ => "required_inputs",
         };
-        if let Some(list) = confidence[key].as_array_mut() {
-            list.push(gap["detail"].clone());
-        }
+        confidence[key]
+            .as_array_mut()
+            .into_iter()
+            .for_each(|list| list.push(gap["detail"].clone()));
     }
-    let inputs = query(
-        config,
-        &format!("SELECT name, count, text FROM artifact_input WHERE tool = '{tool}'"),
-    )?;
-    for input in inputs {
-        let value = if input["count"].is_null() {
-            input["text"].clone()
-        } else {
-            input["count"].clone()
-        };
+    for input in tool_rows(config, "artifact_input", tool)? {
         let name = input["name"].as_str().unwrap_or_default();
         let (group, name) = name.split_once('.').unwrap_or(("observed_inputs", name));
         if !confidence[group].is_object() {
             confidence[group] = json!({});
         }
-        confidence[group][name] = value;
+        confidence[group][name] = match &input["count"] {
+            Value::Null => input["text"].clone(),
+            count => count.clone(),
+        };
     }
-    let records = query(
-        config,
-        &format!("SELECT * FROM {table} WHERE tool = '{tool}'"),
-    )?;
-    Ok(
-        json!({"measurement_confidence": confidence, "records": records,
-        "input_fingerprint": {"digest": artifact["input_digest"]}}),
-    )
+    Ok(json!({
+        "measurement_confidence": confidence,
+        "records": tool_rows(config, table, tool)?,
+        "input_fingerprint": {"digest": artifact["input_digest"]},
+    }))
 }
 
 /// Practice checks rebuilt from lens.db in the shape tests inspect:
@@ -80,18 +74,9 @@ pub fn document(config: &Path, tool: &str, table: &str) -> Result<Value> {
 pub fn practices(config: &Path) -> Result<Value> {
     let document = document(config, "practices", "practice_check")?;
     let flag = |value: &Value| value == &json!(1);
-    let selections = query(
-        config,
-        "SELECT * FROM lint_selection WHERE tool = 'practices'",
-    )?;
-    let lints = query(
-        config,
-        "SELECT * FROM lint_selected WHERE tool = 'practices'",
-    )?;
-    let overrides = query(
-        config,
-        "SELECT * FROM lint_override WHERE tool = 'practices'",
-    )?;
+    let selections = tool_rows(config, "lint_selection", "practices")?;
+    let lints = tool_rows(config, "lint_selected", "practices")?;
+    let overrides = tool_rows(config, "lint_override", "practices")?;
     let diagnostics = query(
         config,
         "SELECT * FROM finding WHERE tool = 'practices' AND code IS NOT NULL",
@@ -206,29 +191,26 @@ pub fn api_health(config: &Path) -> Result<Value> {
 
 /// A tool's findings with their display detail flattened in and nulls omitted.
 pub fn findings(config: &Path, tool: &str) -> Result<Vec<Value>> {
-    Ok(query(
-        config,
-        &format!("SELECT * FROM finding WHERE tool = '{tool}'"),
-    )?
-    .into_iter()
-    .map(|finding| {
-        let mut flat = serde_json::Map::new();
-        if let Some(object) = finding.as_object() {
-            for (key, value) in object {
-                if key != "detail" && !value.is_null() {
-                    flat.insert(key.clone(), value.clone());
+    Ok(tool_rows(config, "finding", tool)?
+        .into_iter()
+        .map(|finding| {
+            let mut flat = serde_json::Map::new();
+            if let Some(object) = finding.as_object() {
+                for (key, value) in object {
+                    if key != "detail" && !value.is_null() {
+                        flat.insert(key.clone(), value.clone());
+                    }
                 }
             }
-        }
-        if let Some(Value::Object(detail)) = finding["detail"]
-            .as_str()
-            .and_then(|detail| serde_json::from_str::<Value>(detail).ok())
-        {
-            for (key, value) in detail {
-                flat.entry(key).or_insert(value);
+            if let Some(Value::Object(detail)) = finding["detail"]
+                .as_str()
+                .and_then(|detail| serde_json::from_str::<Value>(detail).ok())
+            {
+                for (key, value) in detail {
+                    flat.entry(key).or_insert(value);
+                }
             }
-        }
-        Value::Object(flat)
-    })
-    .collect())
+            Value::Object(flat)
+        })
+        .collect())
 }

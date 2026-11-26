@@ -460,12 +460,7 @@ fn command_check(
     outcome: CommandOutcome,
     diagnostics: Vec<Value>,
 ) -> Value {
-    let status = match outcome.status {
-        CommandStatus::Passed => "passed",
-        CommandStatus::Failed => "failed",
-        CommandStatus::Unavailable => "unavailable",
-        CommandStatus::TimedOut => "timed-out",
-    };
+    let status = outcome.status.as_str();
     json!({
         "rule_id": rule_id,
         "title": title,

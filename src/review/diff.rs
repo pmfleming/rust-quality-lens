@@ -239,6 +239,41 @@ fn decode_escape(bytes: &mut impl Iterator<Item = u8>) -> Result<u8> {
     }
 }
 
+/// The diff to review: `diff_file` when given, else `git diff` from
+/// `changed_since` (default `HEAD`).
+pub(super) fn read(
+    project_root: &Path,
+    changed_since: Option<&str>,
+    diff_file: Option<&Path>,
+) -> Result<String> {
+    if let Some(diff_file) = diff_file {
+        return std::fs::read_to_string(diff_file)
+            .with_context(|| format!("reading diff file {}", diff_file.display()));
+    }
+    git_diff(project_root, changed_since.unwrap_or("HEAD"))
+}
+
+fn git_diff(project_root: &Path, base: &str) -> Result<String> {
+    let output = crate::command_runner::checked_output(
+        std::process::Command::new("git")
+            .args([
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--relative",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--unified=0",
+                base,
+                "--",
+            ])
+            .current_dir(project_root),
+        std::time::Duration::from_secs(30),
+    )
+    .with_context(|| format!("running git diff from {}", project_root.display()))?;
+    Ok(output.stdout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse;

@@ -34,12 +34,7 @@ fn measure(root: &Path) -> Result<Value> {
 /// `{summary, measurement_confidence, data: {expansions: [{.., declarations}]}}`.
 fn stored(root: &Path) -> Result<Value> {
     let config = root.join("rqlens.toml");
-    let select = |table: &str| {
-        evidence::query(
-            &config,
-            &format!("SELECT * FROM {table} WHERE tool = 'source-expansion'"),
-        )
-    };
+    let select = |table: &str| evidence::tool_rows(&config, table, "source-expansion");
     let artifact = evidence::document(&config, "source-expansion", "expansion_summary")?;
     let declarations = select("generated_declaration")?;
     let expansions = select("macro_expansion")?

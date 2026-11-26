@@ -1,4 +1,5 @@
-use super::{changed_line_coverage, diff, git_diff};
+use super::diff;
+use crate::producers::coverage::Stored;
 use crate::test_support::source_project;
 use anyhow::Result;
 use std::{fs, process::Command};
@@ -31,7 +32,7 @@ fn git_quoted_unicode_filename_is_included_in_scope() -> Result<()> {
         )?;
     }
     fs::write(source, "pub fn after_() {}\n")?;
-    let text = git_diff(root.path(), "HEAD")?;
+    let text = diff::read(root.path(), Some("HEAD"), None)?;
     let scope = diff::parse(&text)?;
     assert!(scope.paths.contains("src/café file.rs"));
     assert_eq!(scope.additions["src/café file.rs"], [[1, 1]]);
@@ -57,7 +58,7 @@ fn covered_context_does_not_inflate_changed_line_coverage() -> Result<()> {
     let scope = diff::parse(
         "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,7 +1,7 @@\n one\n two\n three\n-old\n+new\n five\n six\n seven\n",
     )?;
-    let changed = || changed_line_coverage(&config, &scope.additions, &config.input_fingerprint());
+    let changed = || Stored::changed_lines(&config, &scope.additions, &config.input_fingerprint());
     assert_eq!(changed()["status"], "unavailable");
     publish(true)?;
     let evidence = changed();

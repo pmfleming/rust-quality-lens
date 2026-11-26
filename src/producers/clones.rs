@@ -430,7 +430,12 @@ fn ast_clone_row(
     facts: Vec<&AstCloneFact>,
     is_test: bool,
 ) {
-    if facts.len() < 2 {
+    let max_line_span = facts
+        .iter()
+        .map(|fact| fact.end_line.saturating_sub(fact.start_line) + 1)
+        .max()
+        .unwrap_or(0);
+    if facts.len() < 2 || max_line_span < MIN_CLONE_LINE_SPAN {
         return;
     }
     let file_count = facts
@@ -438,34 +443,8 @@ fn ast_clone_row(
         .map(|fact| normalize_slashes(&fact.file))
         .collect::<HashSet<_>>()
         .len();
-    let max_line_span = facts
-        .iter()
-        .map(|fact| fact.end_line.saturating_sub(fact.start_line) + 1)
-        .max()
-        .unwrap_or(0);
-    if max_line_span < MIN_CLONE_LINE_SPAN {
-        return;
-    }
     let base = facts.len() as f64 * max_line_span as f64;
-    let (engine, score, signals) = if is_test {
-        let signals = if file_count >= 2 {
-            format!("duplicated test body shape x{file_count}")
-        } else {
-            "same-file duplicated test body shape".to_string()
-        };
-        ("test-ast", round2(base * 2.0), signals)
-    } else {
-        let signals = if file_count >= 2 {
-            format!("ast cross-file x{file_count}")
-        } else {
-            "ast same-file repeat".to_string()
-        };
-        (
-            "ast",
-            round2(base * ast_cross_file_factor(file_count)),
-            signals,
-        )
-    };
+    let (engine, score, signals) = ast_score(is_test, file_count, base);
     let mut row = group(engine, hash, score, facts.len(), file_count, signals);
     row.max_line_span = Some(max_line_span);
     row.node_count = facts.iter().map(|fact| fact.node_count).max();
@@ -481,21 +460,42 @@ fn ast_clone_row(
         );
     }
     for fact in facts {
-        let mut member = instance(&row, normalize_slashes(&fact.file));
-        member.module_path = Some(project_relative_path(&config.project_root, &fact.file));
-        member.name = Some(fact.name.clone());
-        member.qualified_name = Some(fact.qualified_name.clone());
-        member.start_line = Some(fact.start_line);
-        member.end_line = Some(fact.end_line);
-        member.node_count = Some(fact.node_count);
-        member.snippet = Some(snippet_for_range(
-            &fact.file,
-            fact.start_line,
-            fact.end_line,
-        ));
-        groups.instances.push(member);
+        groups.instances.push(InstanceRow {
+            module_path: Some(project_relative_path(&config.project_root, &fact.file)),
+            name: Some(fact.name.clone()),
+            qualified_name: Some(fact.qualified_name.clone()),
+            start_line: Some(fact.start_line),
+            end_line: Some(fact.end_line),
+            node_count: Some(fact.node_count),
+            snippet: Some(snippet_for_range(
+                &fact.file,
+                fact.start_line,
+                fact.end_line,
+            )),
+            ..instance(&row, normalize_slashes(&fact.file))
+        });
     }
     groups.groups.push(row);
+}
+
+/// Engine, score and signal of an AST clone group of `base` instance lines
+/// spread over `file_count` files; test bodies weigh double.
+fn ast_score(is_test: bool, file_count: usize, base: f64) -> (&'static str, f64, String) {
+    let files = (file_count >= 2).then_some(file_count);
+    if is_test {
+        let signals = files.map_or_else(
+            || "same-file duplicated test body shape".to_string(),
+            |files| format!("duplicated test body shape x{files}"),
+        );
+        ("test-ast", round2(base * 2.0), signals)
+    } else {
+        let signals = files.map_or_else(
+            || "ast same-file repeat".to_string(),
+            |files| format!("ast cross-file x{files}"),
+        );
+        let score = round2(base * ast_cross_file_factor(file_count));
+        ("ast", score, signals)
+    }
 }
 
 fn ast_cross_file_factor(file_count: usize) -> f64 {

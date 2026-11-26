@@ -6,12 +6,11 @@ use crate::producers::produce_measurement;
 use crate::schema::{ReviewChange, ReviewEntrypoint, ReviewFile, ReviewFindingId, ReviewRun};
 use crate::tool::MeasureTool;
 use crate::util::{absolutize, normalize_slashes, project_relative_path as relative_path};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::json;
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 mod comparison;
 mod diff;
@@ -40,7 +39,11 @@ pub(crate) fn run_review(
 ) -> Result<PathBuf> {
     fs::create_dir_all(&config.output_dir)?;
     let _output_lock = crate::util::lock_file(&config.output_dir.join("rqlens"))?;
-    let diff = review_diff(&config.project_root, changed_since.as_deref(), &diff_file)?;
+    let diff = diff::read(
+        &config.project_root,
+        changed_since.as_deref(),
+        diff_file.as_deref(),
+    )?;
     let scope = diff::parse(&diff)?;
     let changed_files = scope
         .paths
@@ -51,7 +54,11 @@ pub(crate) fn run_review(
     // Include non-Rust policy/requirement changes in the scope as well.
     let changed_keys = changed_files.iter().map(path_key).collect::<HashSet<_>>();
     let mut scope_rows = scope_rows(&config, &context, &scope, &changed_files, &changed_keys);
-    let coverage = changed_line_coverage(&config, &scope.additions, &context.snapshot.fingerprint);
+    let coverage = crate::producers::coverage::Stored::changed_lines(
+        &config,
+        &scope.additions,
+        &context.snapshot.fingerprint,
+    );
     let store = crate::store::Store::open(&config.output_dir)?;
     store.transaction(|transaction| {
         let measured = measure_tools(transaction, &config, &context, &changed_keys)?;
@@ -192,87 +199,6 @@ fn review_entrypoints(
             })
         })
         .collect()
-}
-
-fn review_diff(
-    project_root: &Path,
-    changed_since: Option<&str>,
-    diff_file: &Option<PathBuf>,
-) -> Result<String> {
-    if let Some(diff_file) = diff_file {
-        return fs::read_to_string(diff_file)
-            .with_context(|| format!("reading diff file {}", diff_file.display()));
-    }
-    git_diff(project_root, changed_since.unwrap_or("HEAD"))
-}
-
-fn git_diff(project_root: &Path, base: &str) -> Result<String> {
-    let output = crate::command_runner::checked_output(
-        Command::new("git")
-            .args([
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--relative",
-                "--src-prefix=a/",
-                "--dst-prefix=b/",
-                "--unified=0",
-                base,
-                "--",
-            ])
-            .current_dir(project_root),
-        std::time::Duration::from_secs(30),
-    )
-    .with_context(|| format!("running git diff from {}", project_root.display()))?;
-    Ok(output.stdout)
-}
-
-fn changed_line_coverage(
-    config: &LensConfig,
-    ranges: &std::collections::BTreeMap<String, Vec<[u64; 2]>>,
-    current: &serde_json::Value,
-) -> serde_json::Value {
-    let Ok(store) = crate::store::Store::open(&config.output_dir) else {
-        return serde_json::json!({"status": "unavailable", "reason": "evidence database is unavailable"});
-    };
-    let Ok(coverage) =
-        store.scratch(|evidence| Ok(crate::producers::coverage::Stored::load(evidence, current)))
-    else {
-        return serde_json::json!({"status": "unavailable", "reason": "coverage evidence is unreadable"});
-    };
-    use crate::contracts::InputStatus;
-    match coverage.state.status {
-        InputStatus::Available => {}
-        InputStatus::Stale => {
-            return serde_json::json!({"status": "stale", "reason": "coverage inputs do not match the current source"});
-        }
-        InputStatus::Missing => {
-            return serde_json::json!({"status": "unavailable", "reason": "coverage has not been measured"});
-        }
-        _ => {
-            return serde_json::json!({"status": "partial", "reason": "coverage measurement is incomplete"});
-        }
-    }
-    let (executable, covered) = coverage
-        .lines
-        .iter()
-        .filter(|line| {
-            ranges.get(&line.path).is_some_and(|ranges| {
-                ranges
-                    .iter()
-                    .any(|range| (range[0]..=range[1]).contains(&line.line))
-            })
-        })
-        .fold((0u64, 0u64), |(total, covered), line| {
-            (total + 1, covered + u64::from(line.covered))
-        });
-    serde_json::json!({
-        "status": "observed",
-        "changed_executable_lines": executable,
-        "changed_covered_lines": covered,
-        "changed_line_coverage_percent": if executable == 0 { serde_json::Value::Null } else { serde_json::Value::from(crate::util::round2(covered as f64 / executable as f64 * 100.0)) },
-        "source": "cargo_llvm_cov_changed_lines",
-    })
 }
 
 fn row_matches_changed_file(

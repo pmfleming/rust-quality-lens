@@ -147,41 +147,25 @@ fn parse_types(
     inventory: &mut Inventory,
 ) -> Result<()> {
     let index = document["index"].as_object().context("rustdoc index")?;
-    let paths = &document["paths"];
     for (id, item) in index.iter().filter(|(_, item)| item["crate_id"] == 0) {
-        let Some((kind, inner)) = item["inner"].as_object().and_then(|inner| {
-            ["struct", "enum", "union"]
-                .into_iter()
-                .find_map(|kind| inner.get(kind).map(|value| (kind, value)))
-        }) else {
+        let Some((kind, inner)) = type_kind(item) else {
             continue;
         };
         let span = &item["span"];
-        let Some(path) = span["filename"].as_str().and_then(resolve) else {
-            continue;
-        };
-        let Some(fact) = facts.get(&path) else {
+        let Some(fact) = span["filename"]
+            .as_str()
+            .and_then(resolve)
+            .and_then(|path| facts.get(&path))
+        else {
             continue;
         };
         let (shape, field_count, variant_count, variant_field_count) = shape(kind, inner, index);
-        let qualified = paths[id.as_str()]["path"]
-            .as_array()
-            .map(|segments| {
-                segments
-                    .iter()
-                    .skip(1)
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join("::")
-            })
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| item["name"].as_str().unwrap_or_default().to_string());
         let begin = span["begin"][0].as_u64().unwrap_or(1) as usize;
         let end = span["end"][0].as_u64().unwrap_or(begin as u64) as usize;
         let mut doc_type = DocType {
             fact: TypeFact {
                 type_name: item["name"].as_str().unwrap_or_default().to_string(),
-                qualified_name: qualified,
+                qualified_name: qualified_name(&document["paths"][id.as_str()], item),
                 module_key: fact.module_key.clone(),
                 path: fact.path.clone(),
                 line: begin,
@@ -202,35 +186,71 @@ fn parse_types(
             .flatten()
             .filter_map(|id| index.get(&id.to_string()))
         {
-            let body = &implementation["inner"]["impl"];
-            if body["is_synthetic"] == true || !body["blanket_impl"].is_null() {
-                continue;
-            }
-            doc_type.impl_blocks += 1;
-            doc_type.method_count += body["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|id| {
-                    index
-                        .get(&id.to_string())
-                        .is_some_and(|member| member["inner"].get("function").is_some())
-                })
-                .count();
-            if let Some(file) = implementation["span"]["filename"]
-                .as_str()
-                .and_then(resolve)
-            {
-                doc_type.impl_files.insert(
-                    facts
-                        .get(&file)
-                        .map_or(file.clone(), |fact| fact.path.clone()),
-                );
-            }
+            doc_type.add_impl(implementation, index, resolve, facts);
         }
         inventory.types.push(doc_type);
     }
     Ok(())
+}
+
+/// The kind and body of a struct, enum or union item.
+fn type_kind(item: &Value) -> Option<(&'static str, &Value)> {
+    let inner = item["inner"].as_object()?;
+    ["struct", "enum", "union"]
+        .into_iter()
+        .find_map(|kind| inner.get(kind).map(|value| (kind, value)))
+}
+
+/// The item's path without its crate, or its bare name.
+fn qualified_name(path: &Value, item: &Value) -> String {
+    path["path"]
+        .as_array()
+        .map(|segments| {
+            segments
+                .iter()
+                .skip(1)
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("::")
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| item["name"].as_str().unwrap_or_default().to_string())
+}
+
+impl DocType {
+    /// Counts an authored impl block, its methods and its file.
+    fn add_impl(
+        &mut self,
+        implementation: &Value,
+        index: &serde_json::Map<String, Value>,
+        resolve: &dyn Fn(&str) -> Option<String>,
+        facts: &BTreeMap<String, &FileFacts>,
+    ) {
+        let body = &implementation["inner"]["impl"];
+        if body["is_synthetic"] == true || !body["blanket_impl"].is_null() {
+            return;
+        }
+        self.impl_blocks += 1;
+        self.method_count += body["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|id| {
+                index
+                    .get(&id.to_string())
+                    .is_some_and(|member| member["inner"].get("function").is_some())
+            })
+            .count();
+        if let Some(file) = implementation["span"]["filename"]
+            .as_str()
+            .and_then(resolve)
+        {
+            let path = facts
+                .get(&file)
+                .map_or(file.clone(), |fact| fact.path.clone());
+            self.impl_files.insert(path);
+        }
+    }
 }
 
 /// Shape and field/variant counts for a rustdoc struct, enum or union.

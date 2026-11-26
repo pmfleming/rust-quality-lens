@@ -27,7 +27,7 @@ impl Record for Project {
 
 /// One rqlens invocation. `status` is `running` until the command ends, then
 /// `succeeded`, `failed` or `panicked`; a run that stays `running` was killed.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Run {
     /// Start time and process, so ids sort by start time.
     pub(crate) run_id: String,
@@ -143,7 +143,7 @@ impl Record for RunMetric {
 }
 
 /// One source file's state in a run: hotspot measurements and line coverage.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RunModule {
     pub(crate) run_id: String,
     pub(crate) project_id: String,
@@ -165,7 +165,7 @@ impl Record for RunModule {
 }
 
 /// The outcome of `check` or `enforce` in a run.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RunPolicy {
     pub(crate) run_id: String,
     pub(crate) project_id: String,
@@ -331,7 +331,7 @@ impl Record for OutcomeFile {
 
 /// Time spent in one internal step of a run, such as loading the
 /// configuration, extracting source facts or waiting for the evidence lock.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RunPhase {
     pub(crate) run_id: String,
     pub(crate) ordinal: i64,
@@ -350,7 +350,7 @@ impl Record for RunPhase {
 }
 
 /// A child process the run started.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RunCommand {
     pub(crate) run_id: String,
     pub(crate) ordinal: i64,

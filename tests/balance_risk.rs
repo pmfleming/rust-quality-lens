@@ -38,12 +38,7 @@ fn read(root: &Path, file: &str) -> Result<Value> {
 fn measure(root: &Path) -> Result<Value> {
     run(root, &["measure", "balance-risk"], true)?;
     let config = root.join("rqlens.toml");
-    let select = |table: &str| {
-        evidence::query(
-            &config,
-            &format!("SELECT * FROM {table} WHERE tool = 'balance-risk'"),
-        )
-    };
+    let select = |table: &str| evidence::tool_rows(&config, table, "balance-risk");
     let artifact = evidence::document(&config, "balance-risk", "balance_summary")?;
     let summary = artifact["records"][0].clone();
     let functions = select("balance_function")?;

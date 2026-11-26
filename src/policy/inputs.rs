@@ -50,6 +50,28 @@ impl Inputs {
         inputs
     }
 
+    /// Measure tools whose evidence is not available.
+    pub(super) fn partial(&self) -> Vec<String> {
+        MeasureTool::all_tools()
+            .iter()
+            .map(MeasureTool::name)
+            .filter(|tool| {
+                self.status
+                    .get(tool)
+                    .is_none_or(|state| state.status != InputStatus::Available)
+            })
+            .collect()
+    }
+
+    /// Tools whose evidence no longer matches the inputs.
+    pub(super) fn stale(&self) -> Vec<&str> {
+        self.status
+            .iter()
+            .filter(|(_, state)| state.status == InputStatus::Stale)
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
     pub(super) fn failures(
         &self,
         config: &LensConfig,

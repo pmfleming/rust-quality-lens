@@ -72,6 +72,13 @@ fn invoke_environment(
     );
     Ok(())
 }
+/// Runs `measure` (which must succeed), then `check`, which must pass or fail
+/// as `passes` says; returns the policy report.
+fn measure_and_check(root: &Path, measure: &[&str], passes: bool) -> Result<Value> {
+    invoke(root, measure, true)?;
+    invoke(root, &["check"], passes)?;
+    read(root, "policy_report.json")
+}
 fn read(root: &Path, file: &str) -> Result<Value> {
     let config = root.join("rqlens.toml");
     match file {
@@ -196,9 +203,7 @@ fn custom_root_fixture() -> Result<project::Project> {
 #[test]
 fn native_documentation_repairs_hidden_test_and_custom_roots() -> Result<()> {
     let root = custom_root_fixture()?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    let before = read(root.path(), "policy_report.json")?;
+    let before = measure_and_check(root.path(), &["measure", "api-health"], false)?;
     assert_eq!(evaluation(&before, DOCS)?["observed"], 1);
     let source = root.path().join("src/entry.rs");
     fs::write(
@@ -208,9 +213,7 @@ fn native_documentation_repairs_hidden_test_and_custom_roots() -> Result<()> {
             fs::read_to_string(&source)?
         ),
     )?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], true)?;
-    let policy = read(root.path(), "policy_report.json")?;
+    let policy = measure_and_check(root.path(), &["measure", "api-health"], true)?;
     assert_eq!(evaluation(&policy, DOCS)?["observed"], 0);
     assert_eq!(evaluation(&policy, DOCS)?["evaluation_complete"], true);
     let api = read(root.path(), "api_health.json")?;
@@ -241,9 +244,7 @@ fn a_shared_library_example_root_keeps_its_production_documentation_obligation()
     let mut contents = fs::read_to_string(&manifest)?;
     contents.push_str("[lib]\nname='zzz_library'\npath='src/lib.rs'\n[[example]]\nname='aaa_example'\npath='src/lib.rs'\n");
     fs::write(manifest, contents)?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    let policy = read(root.path(), "policy_report.json")?;
+    let policy = measure_and_check(root.path(), &["measure", "api-health"], false)?;
     assert_eq!(evaluation(&policy, DOCS)?["observed"], 1);
     let api = read(root.path(), "api_health.json")?;
     let coverage = &api["api_policy_coverage"]["files"][0];
@@ -297,9 +298,7 @@ fn native_waivers_and_path_exclusions_are_preserved_in_sarif_and_policy() -> Res
         "error",
         "[[policy.waivers]]\nrule_id='rust.api.public-docs'\npath='src/lib.rs'\nowner='api-team'\nreason='tracked documentation decision'\nexpires='2099-01-01'\n",
     )?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], true)?;
-    let policy = read(root.path(), "policy_report.json")?;
+    let policy = measure_and_check(root.path(), &["measure", "api-health"], true)?;
     assert_eq!(evaluation(&policy, DOCS)?["observed"], 0);
     assert_eq!(policy["waived_findings"].as_array().map(Vec::len), Some(1));
     invoke(root.path(), &["sarif"], true)?;
@@ -315,9 +314,7 @@ fn native_waivers_and_path_exclusions_are_preserved_in_sarif_and_policy() -> Res
         "error",
         "exclude_paths=['src/lib.rs']\n",
     )?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], true)?;
-    let policy = read(root.path(), "policy_report.json")?;
+    let policy = measure_and_check(root.path(), &["measure", "api-health"], true)?;
     assert_eq!(evaluation(&policy, DOCS)?["excluded"], 1);
     assert_projection(root.path(), &policy, DOCS)?;
     Ok(())
@@ -330,9 +327,7 @@ fn profile_positives_retain_original_identity_and_failed_execution_abstains() ->
         Some("library-v1"),
         &[DEBUG, SELF_USE],
     )?;
-    invoke(root.path(), &["verify"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    let policy = read(root.path(), "policy_report.json")?;
+    let policy = measure_and_check(root.path(), &["verify"], false)?;
     for rule in [DEBUG, SELF_USE] {
         assert!(finding_count(&policy, rule) > 0, "{rule}: {policy}");
         let evaluation = evaluation(&policy, rule)?;
@@ -423,9 +418,7 @@ fn profile_missing_disabled_and_failed_compile_cannot_establish_absence() -> Res
         format!("{REPAIRED}\nfn broken() {{ let _value: u8 = \"wrong\"; }}"),
     )?;
     format(root.path())?;
-    invoke(root.path(), &["verify"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    let policy = read(root.path(), "policy_report.json")?;
+    let policy = measure_and_check(root.path(), &["verify"], false)?;
     assert_eq!(evaluation(&policy, DEBUG)?["status"], "incomplete");
     assert!(evaluation(&policy, DEBUG)?["observed"].is_null());
     assert_eq!(finding_count(&policy, DEBUG), 0);
@@ -462,9 +455,7 @@ fn missing_capability_and_arbitrary_compiler_ids_do_not_gain_negative_coverage()
         Some("library-v1"),
         &[DEBUG, "rust.compiler.missing-debug-implementations"],
     )?;
-    invoke(root.path(), &["verify"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    let policy = read(root.path(), "policy_report.json")?;
+    let policy = measure_and_check(root.path(), &["verify"], false)?;
     assert_eq!(evaluation(&policy, DEBUG)?["status"], "passed");
     assert_eq!(
         evaluation(&policy, "rust.compiler.missing-debug-implementations")?["status"],
@@ -498,9 +489,7 @@ fn shared_source_cannot_be_excluded_by_only_one_hidden_or_test_mount() -> Result
             root.path().join("api/shared.rs"),
             "pub fn undocumented() {}\n",
         )?;
-        invoke(root.path(), &["measure", "api-health"], true)?;
-        invoke(root.path(), &["check"], false)?;
-        let report = read(root.path(), "policy_report.json")?;
+        let report = measure_and_check(root.path(), &["measure", "api-health"], false)?;
         let evaluated = evaluation(&report, DOCS)?;
         assert!(
             matches!(
@@ -526,9 +515,7 @@ fn incomplete_manifest_target_fallback_cannot_certify_a_custom_crate_root() -> R
         manifest,
         format!("{original}\n[dependencies]\nunavailable={{path='absent-dependency'}}\n"),
     )?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    let report = read(root.path(), "policy_report.json")?;
+    let report = measure_and_check(root.path(), &["measure", "api-health"], false)?;
     let evaluated = evaluation(&report, DOCS)?;
     assert_eq!(
         evaluated["status"], "incomplete",

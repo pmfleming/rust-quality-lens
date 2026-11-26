@@ -42,12 +42,7 @@ fn document(root: &Path, file: &str) -> Result<Value> {
 /// `{data: {testing_policy, findings}, measurement_confidence, input_fingerprint}`.
 fn review(root: &Path) -> Result<Value> {
     let config = root.join("rqlens.toml");
-    let select = |table: &str| {
-        evidence::query(
-            &config,
-            &format!("SELECT * FROM {table} WHERE tool = 'test-quality'"),
-        )
-    };
+    let select = |table: &str| evidence::tool_rows(&config, table, "test-quality");
     let artifact = evidence::document(&config, "test-quality", "test_quality")?;
     let policy = select("testing_policy_review")?
         .into_iter()

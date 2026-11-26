@@ -48,21 +48,61 @@ pub(super) fn follow(store: &RunStore, sighting: &Sighting<'_>, seen: Vec<Seen>)
         .into_iter()
         .map(|finding| (finding.finding_id.clone(), finding))
         .collect::<BTreeMap<_, _>>();
-    let mut digests = BTreeMap::<String, Option<String>>::new();
-    let mut digest = |path: &str| {
-        digests
-            .entry(path.to_string())
-            .or_insert_with(|| file_digest(&sighting.root.join(path)))
-            .clone()
+    let mut changes = Changes {
+        sighting,
+        digests: BTreeMap::new(),
+        findings: Vec::new(),
+        events: Vec::new(),
     };
-    let mut findings = Vec::new();
-    let mut events = Vec::new();
     let mut reported = BTreeSet::new();
     for item in seen {
-        if !reported.insert(item.finding_id.clone()) {
-            continue;
+        if reported.insert(item.finding_id.clone()) {
+            changes.report(known.get(&item.finding_id), item);
         }
-        let previous = known.get(&item.finding_id);
+    }
+    if sighting.complete {
+        known
+            .values()
+            .filter(|finding| finding.status == "open" && !reported.contains(&finding.finding_id))
+            .for_each(|finding| changes.resolve(finding));
+    }
+    store.upsert(&changes.findings, &[])?;
+    store.upsert(&changes.events, &[])
+}
+
+/// Finding rows and events one sighting produces.
+struct Changes<'a> {
+    sighting: &'a Sighting<'a>,
+    /// Content digests of the files read so far, by project-relative path.
+    digests: BTreeMap<String, Option<String>>,
+    findings: Vec<Finding>,
+    events: Vec<FindingEvent>,
+}
+
+impl Changes<'_> {
+    fn digest(&mut self, path: &str) -> Option<String> {
+        let root = self.sighting.root;
+        self.digests
+            .entry(path.to_string())
+            .or_insert_with(|| file_digest(&root.join(path)))
+            .clone()
+    }
+
+    fn event(&mut self, finding_id: &str, kind: &str, severity: &str, resolution: Option<&str>) {
+        let sighting = self.sighting;
+        self.events.push(FindingEvent {
+            project_id: sighting.project_id.into(),
+            finding_id: finding_id.into(),
+            run_id: sighting.run_id.into(),
+            kind: kind.into(),
+            severity: severity.into(),
+            resolution: resolution.map(str::to_string),
+            at: sighting.at.into(),
+        });
+    }
+
+    /// A finding the publication reported, `previous` as last recorded.
+    fn report(&mut self, previous: Option<&Finding>, item: Seen) {
         let kind = match previous {
             None => Some("opened"),
             Some(finding) if finding.status != "open" => Some("reopened"),
@@ -70,17 +110,17 @@ pub(super) fn follow(store: &RunStore, sighting: &Sighting<'_>, seen: Vec<Seen>)
             Some(_) => None,
         };
         if let Some(kind) = kind {
-            events.push(event(
-                sighting,
-                &item.finding_id,
-                kind,
-                &item.severity,
-                None,
-            ));
+            self.event(&item.finding_id, kind, &item.severity, None);
         }
-        findings.push(Finding {
+        let sighting = self.sighting;
+        let (first_run_id, first_seen) = previous.map_or_else(
+            || (sighting.run_id.into(), sighting.at.into()),
+            |finding| (finding.first_run_id.clone(), finding.first_seen.clone()),
+        );
+        let path_digest = item.path.as_deref().and_then(|path| self.digest(path));
+        self.findings.push(Finding {
             project_id: sighting.project_id.into(),
-            path_digest: item.path.as_deref().and_then(&mut digest),
+            path_digest,
             finding_id: item.finding_id,
             tool: sighting.tool.into(),
             rule_id: item.rule_id,
@@ -91,12 +131,8 @@ pub(super) fn follow(store: &RunStore, sighting: &Sighting<'_>, seen: Vec<Seen>)
             message: item.message,
             identity_version: item.identity_version,
             status: "open".into(),
-            first_run_id: previous.map_or_else(
-                || sighting.run_id.into(),
-                |finding| finding.first_run_id.clone(),
-            ),
-            first_seen: previous
-                .map_or_else(|| sighting.at.into(), |finding| finding.first_seen.clone()),
+            first_run_id,
+            first_seen,
             last_run_id: sighting.run_id.into(),
             last_seen: sighting.at.into(),
             resolved_run_id: None,
@@ -106,71 +142,44 @@ pub(super) fn follow(store: &RunStore, sighting: &Sighting<'_>, seen: Vec<Seen>)
             last_build: sighting.build.into(),
         });
     }
-    if sighting.complete {
-        for (id, finding) in &known {
-            if finding.status != "open" || reported.contains(id) {
-                continue;
-            }
-            let reason = resolution(finding, sighting, &mut digest);
-            events.push(event(
-                sighting,
-                id,
-                "resolved",
-                &finding.severity,
-                Some(reason),
-            ));
-            findings.push(Finding {
-                status: "resolved".into(),
-                resolved_run_id: Some(sighting.run_id.into()),
-                resolved_at: Some(sighting.at.into()),
-                resolution: Some(reason.into()),
-                ..finding.clone()
-            });
+
+    /// An open finding the complete publication no longer reports.
+    fn resolve(&mut self, finding: &Finding) {
+        let reason = self.resolution(finding);
+        self.event(
+            &finding.finding_id,
+            "resolved",
+            &finding.severity,
+            Some(reason),
+        );
+        self.findings.push(Finding {
+            status: "resolved".into(),
+            resolved_run_id: Some(self.sighting.run_id.into()),
+            resolved_at: Some(self.sighting.at.into()),
+            resolution: Some(reason.into()),
+            ..finding.clone()
+        });
+    }
+
+    /// Why a finding is no longer reported. A lens or configuration change
+    /// takes precedence over a source change, since either could explain it.
+    fn resolution(&mut self, finding: &Finding) -> &'static str {
+        let sighting = self.sighting;
+        if let Some(path) = &finding.path
+            && !sighting.root.join(path).exists()
+        {
+            return "removed";
         }
-    }
-    store.upsert(&findings, &[])?;
-    store.upsert(&events, &[])
-}
-
-fn event(
-    sighting: &Sighting<'_>,
-    finding_id: &str,
-    kind: &str,
-    severity: &str,
-    resolution: Option<&str>,
-) -> FindingEvent {
-    FindingEvent {
-        project_id: sighting.project_id.into(),
-        finding_id: finding_id.into(),
-        run_id: sighting.run_id.into(),
-        kind: kind.into(),
-        severity: severity.into(),
-        resolution: resolution.map(str::to_string),
-        at: sighting.at.into(),
-    }
-}
-
-/// Why a finding is no longer reported. A lens or configuration change
-/// takes precedence over a source change, since either could explain it.
-fn resolution(
-    finding: &Finding,
-    sighting: &Sighting<'_>,
-    digest: &mut impl FnMut(&str) -> Option<String>,
-) -> &'static str {
-    if let Some(path) = &finding.path
-        && !sighting.root.join(path).exists()
-    {
-        return "removed";
-    }
-    if finding.last_build != sighting.build {
-        return "lens_changed";
-    }
-    if finding.last_config_digest.as_deref() != sighting.config_digest {
-        return "config_changed";
-    }
-    match (&finding.path, &finding.path_digest) {
-        (Some(path), Some(before)) if digest(path).as_ref() != Some(before) => "fixed",
-        _ => "other_change",
+        if finding.last_build != sighting.build {
+            return "lens_changed";
+        }
+        if finding.last_config_digest.as_deref() != sighting.config_digest {
+            return "config_changed";
+        }
+        match (&finding.path, &finding.path_digest) {
+            (Some(path), Some(before)) if self.digest(path).as_ref() != Some(before) => "fixed",
+            _ => "other_change",
+        }
     }
 }
 
@@ -202,25 +211,8 @@ mod tests {
         store.upsert(
             &[Run {
                 run_id: run_id.into(),
-                parent_run_id: None,
                 project_id: Some("p".into()),
-                command: "measure".into(),
-                arguments: String::new(),
-                working_directory: "/".into(),
-                started_at: run_id.into(),
-                ended_at: None,
-                duration_ms: None,
-                status: "succeeded".into(),
-                error: None,
-                rqlens_version: "0".into(),
-                rqlens_build: "b".into(),
-                os: "linux".into(),
-                arch: "x86_64".into(),
-                host: None,
-                pid: 1,
-                project_root: None,
-                revision: None,
-                dirty: None,
+                ..Run::default()
             }],
             &[],
         )

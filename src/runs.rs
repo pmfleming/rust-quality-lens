@@ -16,12 +16,14 @@ mod recorder;
 mod review;
 mod schema;
 mod store;
+mod writer;
 
 pub(crate) use cli::run as command;
 pub(crate) use recorder::{
-    Status, command as record_command, committed, current_run_id, discarded, finish, phase,
-    policy_outcome, project_loaded, published, start, tool_started, tool_timed,
+    command as record_command, committed, current_run_id, discarded, finish, phase, policy_outcome,
+    project_loaded, published, start, tool_started, tool_timed,
 };
+pub(crate) use writer::Status;
 
 /// Run-history database path, or `off` to record nothing.
 pub(crate) const RUNS_DB_ENV: &str = "RQLENS_RUNS_DB";

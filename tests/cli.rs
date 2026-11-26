@@ -969,15 +969,8 @@ fn check_command_enforces_threshold_policy() -> anyhow::Result<()> {
 #[test]
 fn telemetry_command_preserves_observed_operational_evidence() -> anyhow::Result<()> {
     // A private project: never write the repository's own evidence store.
-    let project = tempfile::tempdir()?;
-    fs::create_dir(project.path().join("src"))?;
-    fs::write(project.path().join("src/lib.rs"), "pub fn value() {}\n")?;
-    fs::write(
-        project.path().join("Cargo.toml"),
-        "[package]\nname = 'telemetry-fixture'\nversion = '0.1.0'\nedition = '2024'\n[workspace]\n",
-    )?;
-    let config = project.path().join("rqlens.toml");
-    fs::write(&config, "[rust]\nidentity_resolution = 'disabled'\n")?;
+    let project = project::Project::library("telemetry-fixture", "pub fn value() {}\n")?;
+    let config = project.config_path();
     let input = project.path().join("telemetry.json");
     fs::write(
         &input,
@@ -1204,15 +1197,8 @@ fn syntax_failures_preserve_partial_source_evidence() -> anyhow::Result<()> {
 fn a_nested_run_cannot_wait_on_the_store_its_parent_is_writing() -> anyhow::Result<()> {
     // The measured project's tests may run rqlens on the same store while the
     // parent measurement holds the write lock: fail at once, never hang.
-    let project = tempfile::tempdir()?;
-    fs::create_dir(project.path().join("src"))?;
-    fs::write(project.path().join("src/lib.rs"), "pub fn value() {}\n")?;
-    fs::write(
-        project.path().join("Cargo.toml"),
-        "[package]\nname = 'nested'\nversion = '0.1.0'\nedition = '2024'\n[workspace]\n",
-    )?;
-    let config = project.path().join("rqlens.toml");
-    fs::write(&config, "[rust]\nidentity_resolution = 'disabled'\n")?;
+    let project = project::Project::library("nested", "pub fn value() {}\n")?;
+    let config = project.config_path();
     let store = project.path().join("target/analysis/lens.db");
     let started = std::time::Instant::now();
     let output = Command::new(rqlens())

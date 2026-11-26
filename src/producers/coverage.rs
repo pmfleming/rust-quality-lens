@@ -1,6 +1,7 @@
 //! Line, region, function and branch coverage from cargo-llvm-cov.
 use anyhow::Result;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::command_runner::{CommandRequest, CommandStatus, run as run_command};
@@ -299,6 +300,59 @@ impl Stored {
 
     pub(crate) fn available(&self) -> bool {
         self.state.status == InputStatus::Available
+    }
+
+    /// Line coverage of the lines `ranges` changed, per project-relative
+    /// path, from stored evidence matching the `current` inputs.
+    pub(crate) fn changed_lines(
+        config: &LensConfig,
+        ranges: &BTreeMap<String, Vec<[u64; 2]>>,
+        current: &Value,
+    ) -> Value {
+        let stored = crate::store::Store::open(&config.output_dir)
+            .map_err(|_| "evidence database is unavailable")
+            .and_then(|store| {
+                store
+                    .scratch(|evidence| Ok(Self::load(evidence, current)))
+                    .map_err(|_| "coverage evidence is unreadable")
+            });
+        let coverage = match stored {
+            Ok(coverage) => coverage,
+            Err(reason) => return json!({"status": "unavailable", "reason": reason}),
+        };
+        let unusable = match coverage.state.status {
+            InputStatus::Available => None,
+            InputStatus::Stale => {
+                Some(("stale", "coverage inputs do not match the current source"))
+            }
+            InputStatus::Missing => Some(("unavailable", "coverage has not been measured")),
+            _ => Some(("partial", "coverage measurement is incomplete")),
+        };
+        if let Some((status, reason)) = unusable {
+            return json!({"status": status, "reason": reason});
+        }
+        let changed = |line: &&CoverageLine| {
+            ranges.get(&line.path).is_some_and(|ranges| {
+                ranges
+                    .iter()
+                    .any(|[start, end]| (*start..=*end).contains(&line.line))
+            })
+        };
+        let (executable, covered) = coverage
+            .lines
+            .iter()
+            .filter(changed)
+            .fold((0u64, 0u64), |(total, covered), line| {
+                (total + 1, covered + u64::from(line.covered))
+            });
+        json!({
+            "status": "observed",
+            "changed_executable_lines": executable,
+            "changed_covered_lines": covered,
+            "changed_line_coverage_percent": (executable > 0)
+                .then(|| round2(covered as f64 / executable as f64 * 100.0)),
+            "source": "cargo_llvm_cov_changed_lines",
+        })
     }
 }
 

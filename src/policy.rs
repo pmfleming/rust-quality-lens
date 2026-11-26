@@ -3,10 +3,8 @@ use clap::ValueEnum;
 use serde_json::{Value, json};
 
 use crate::config::LensConfig;
-use crate::contracts::InputStatus;
 use crate::evidence::Evidence;
 use crate::schema::Finding;
-use crate::tool::MeasureTool;
 
 #[cfg(test)]
 #[path = "policy/tests.rs"]
@@ -47,160 +45,202 @@ pub(crate) fn evaluate(
 ) -> Result<Value> {
     let evidence = Evidence::load(config)?;
     let inputs = inputs::Inputs::load(&evidence);
-    let mut input_failures = inputs.failures(config, fail_on, &evidence);
-    let stale_artifacts = inputs
-        .status
-        .iter()
-        .filter(|(_, state)| state.status == InputStatus::Stale)
-        .map(|(name, _)| name.clone())
-        .collect::<Vec<_>>();
-    let partial_artifacts = partial_artifacts(&inputs);
-    let test_failures = test_failures(&evidence);
-    let classify_tool = |tool| -> Result<FindingClassification> {
-        Ok(classify_findings(config, evidence.findings(tool)?))
-    };
-    let practices = classify_tool("practices")?;
-    let api = classify_tool("api-health")?;
-    let reliability = classify_tool("reliability")?;
-    let architecture = classify_tool("architecture-rules")?;
-    let test_quality = classify_tool("test-quality")?;
-    let operational_failures = operational_failures(&evidence);
     let external_evidence = crate::external::current_findings(config, &evidence);
-    let external = classify_findings(config, external_evidence.findings.clone());
     let design_review = crate::design_review::evaluate(config);
-    let design_findings = classify_findings(
-        config,
-        design_review
-            .findings
-            .iter()
-            .map(Finding::from_value)
-            .collect(),
-    );
-    input_failures.extend(external_input_failures(config, &external_evidence.reasons));
+    let groups = Groups::classify(config, &evidence, &external_evidence, &design_review)?;
     let adoption = crate::adoption::evaluate(config, &evidence);
+    let mut input_failures = inputs.failures(config, fail_on, &evidence);
+    input_failures.extend(external_input_failures(config, &external_evidence.reasons));
     if fail_on.contains(&FailPolicy::Adoption) {
         input_failures.extend(crate::adoption::failures(&adoption));
     }
-    let classified = [
-        &practices,
-        &api,
-        &reliability,
-        &architecture,
-        &test_quality,
-        &external,
-        &design_findings,
-    ];
-    let policy_rule_evaluations = evaluate_policy_rules(
-        &config.policy,
-        classified.iter().flat_map(|group| group.active.iter()),
-        |rule| {
-            if rule == crate::design_review::RULE {
-                design_review.unavailable.clone()
-            } else {
-                inputs.rule_unavailability(config, rule, &evidence)
-            }
-        },
-    );
-    let policy_rule_violations = policy_rule_evaluations
-        .iter()
-        .filter(|evaluation| evaluation["status"] == "exceeded")
-        .cloned()
-        .collect::<Vec<_>>();
-    let policy_rule_errors = policy_rule_evaluations
-        .iter()
-        .filter(|evaluation| {
-            ["exceeded", "incomplete"].contains(&evaluation["status"].as_str().unwrap_or_default())
-        })
-        .filter(|evaluation| evaluation["level"] == "error")
-        .count();
-    let waived_findings = classified
-        .iter()
-        .flat_map(|group| &group.waived)
-        .collect::<Vec<_>>();
-    let expired_waivers = config.policy.expired_waivers();
+    let policy_rule_evaluations = evaluate_policy_rules(&config.policy, groups.active(), |rule| {
+        if rule == crate::design_review::RULE {
+            design_review.unavailable.clone()
+        } else {
+            inputs.rule_unavailability(config, rule, &evidence)
+        }
+    });
+    let partial_artifacts = inputs.partial();
+    let test_failures = test_failures(&evidence);
+    let operational_failures = operational_failures(&evidence);
     let map_nodes = evidence.rows::<crate::schema::MapNode>("map")?;
     let threshold_violations = threshold_violations(&map_nodes, max_total_score);
+    let failed_policies = failed_policies(
+        fail_on,
+        &PolicyEvidence {
+            partial_artifacts: &partial_artifacts,
+            test_failures: &test_failures,
+            practice_failures: &groups.practices.errors,
+            reliability_findings: &groups.reliability.errors,
+            operational_failures: &operational_failures,
+            threshold_violations: &threshold_violations,
+        },
+        &input_failures,
+        &policy_rule_evaluations,
+        &groups.architecture.errors,
+    );
+    let mut report = json!({
+        "version": 3,
+        "generated_from": "rqlens",
+        "passed": failed_policies.is_empty(),
+        "enabled_policies": enabled_policies(config, fail_on),
+        "failed_policies": failed_policies,
+        "partial_artifacts": partial_artifacts,
+        "stale_artifacts": inputs.stale(),
+        "artifact_status": inputs.status,
+        "input_failures": input_failures,
+        "test_failures": test_failures,
+        "api_rule_coverage": evidence.api_rule_coverage(),
+        "design_review": design_review.evidence,
+        "practice_checks": evidence.checks()?,
+        "adoption": adoption,
+        "operational_failures": operational_failures,
+        "external_evidence_reasons": external_evidence.reasons,
+        "external_evidence": external_evidence.documents,
+        "expired_waivers": config.policy.expired_waivers(),
+        "policy_rule_violations": policy_rule_evaluations
+            .iter()
+            .filter(|evaluation| evaluation["status"] == "exceeded")
+            .collect::<Vec<_>>(),
+        "policy_rule_evaluations": policy_rule_evaluations,
+        "threshold_violations": threshold_violations,
+        "limits": {"max_total_score": max_total_score},
+    });
+    if let (Some(report), Value::Object(findings)) = (report.as_object_mut(), groups.report(config))
+    {
+        report.extend(findings);
+    }
+    store_outcome(config, &report)?;
+    Ok(report)
+}
 
-    let policy_evidence = PolicyEvidence {
-        partial_artifacts: &partial_artifacts,
-        test_failures: &test_failures,
-        practice_failures: &practices.errors,
-        reliability_findings: &reliability.errors,
-        operational_failures: &operational_failures,
-        threshold_violations: &threshold_violations,
-    };
-    let mut failed_policies = failed_cli_policies(fail_on, &policy_evidence);
-    failed_policies.extend(
+/// The findings `check` judges, classified per producer.
+struct Groups {
+    practices: FindingClassification,
+    api: FindingClassification,
+    reliability: FindingClassification,
+    architecture: FindingClassification,
+    test_quality: FindingClassification,
+    external: FindingClassification,
+    design: FindingClassification,
+}
+
+impl Groups {
+    fn classify(
+        config: &LensConfig,
+        evidence: &Evidence,
+        external: &crate::external::ExternalEvidence,
+        design_review: &crate::design_review::Projection,
+    ) -> Result<Self> {
+        let tool = |tool| -> Result<FindingClassification> {
+            Ok(classify_findings(config, evidence.findings(tool)?))
+        };
+        Ok(Self {
+            practices: tool("practices")?,
+            api: tool("api-health")?,
+            reliability: tool("reliability")?,
+            architecture: tool("architecture-rules")?,
+            test_quality: tool("test-quality")?,
+            external: classify_findings(config, external.findings.clone()),
+            design: classify_findings(
+                config,
+                design_review
+                    .findings
+                    .iter()
+                    .map(Finding::from_value)
+                    .collect(),
+            ),
+        })
+    }
+
+    fn all(&self) -> [&FindingClassification; 7] {
+        [
+            &self.practices,
+            &self.api,
+            &self.reliability,
+            &self.architecture,
+            &self.test_quality,
+            &self.external,
+            &self.design,
+        ]
+    }
+
+    /// Findings configured rules count.
+    fn active(&self) -> impl Iterator<Item = &Finding> + Clone {
+        self.all().into_iter().flat_map(|group| group.active.iter())
+    }
+
+    /// The report's finding sections.
+    fn report(&self, config: &LensConfig) -> Value {
+        let view = |findings: &[Finding]| -> Vec<Value> {
+            findings
+                .iter()
+                .map(|finding| finding.report(config))
+                .collect()
+        };
+        // Practice findings with an API rule also count as API findings.
+        let api_findings =
+            self.api
+                .active
+                .iter()
+                .chain(
+                    self.practices.active.iter().filter(|finding| {
+                        crate::findings::api::artifact(&finding.rule_id).is_some()
+                    }),
+                )
+                .cloned()
+                .collect::<Vec<_>>();
+        json!({
+            "api_findings": view(&api_findings),
+            "design_review_findings": view(&self.design.active),
+            "practice_failures": view(&self.practices.errors),
+            "practice_warnings": view(&self.practices.warnings),
+            "reliability_findings": view(&self.reliability.errors),
+            "reliability_warnings": view(&self.reliability.warnings),
+            "architecture_violations": view(&self.architecture.errors),
+            "architecture_warnings": view(&self.architecture.warnings),
+            "test_quality_findings": view(&self.test_quality.errors),
+            "test_quality_warnings": view(&self.test_quality.warnings),
+            "reliability_out_of_scope": view(&self.reliability.out_of_scope),
+            "external_findings": view(&self.external.active),
+            "waived_findings": self.all().iter().flat_map(|group| &group.waived).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Every policy that failed: requested ones, input failures, configured
+/// rules at error level and architecture rules.
+fn failed_policies(
+    fail_on: &[FailPolicy],
+    evidence: &PolicyEvidence<'_>,
+    input_failures: &[Value],
+    rule_evaluations: &[Value],
+    architecture_errors: &[Finding],
+) -> Vec<String> {
+    let rule_errors = rule_evaluations.iter().any(|evaluation| {
+        evaluation["level"] == "error"
+            && matches!(
+                evaluation["status"].as_str(),
+                Some("exceeded" | "incomplete")
+            )
+    });
+    let mut failed = failed_cli_policies(fail_on, evidence);
+    failed.extend(
         input_failures
             .iter()
             .filter_map(|failure| failure["policy"].as_str())
             .map(str::to_string),
     );
-    if policy_rule_errors > 0 {
-        failed_policies.push("configured-rules".to_string());
+    if rule_errors {
+        failed.push("configured-rules".to_string());
     }
-    if !architecture.errors.is_empty() {
-        failed_policies.push("architecture-rules".to_string());
+    if !architecture_errors.is_empty() {
+        failed.push("architecture-rules".to_string());
     }
-    let enabled_policies = enabled_policies(config, fail_on);
-    failed_policies.sort();
-    failed_policies.dedup();
-    let view = |findings: &[Finding]| -> Vec<Value> {
-        findings
-            .iter()
-            .map(|finding| finding.report(config))
-            .collect()
-    };
-    let api_findings = api
-        .active
-        .iter()
-        .chain(
-            practices
-                .active
-                .iter()
-                .filter(|finding| crate::findings::api::artifact(&finding.rule_id).is_some()),
-        )
-        .cloned()
-        .collect::<Vec<_>>();
-    let report = json!({
-        "version": 3,
-        "generated_from": "rqlens",
-        "passed": failed_policies.is_empty(),
-        "enabled_policies": enabled_policies,
-        "failed_policies": failed_policies,
-        "partial_artifacts": partial_artifacts,
-        "stale_artifacts": stale_artifacts,
-        "artifact_status": inputs.status,
-        "input_failures": input_failures,
-        "test_failures": test_failures,
-        "api_findings": view(&api_findings),
-        "api_rule_coverage": evidence.api_rule_coverage(),
-        "design_review": design_review.evidence,
-        "design_review_findings": view(&design_findings.active),
-        "practice_checks": evidence.checks()?,
-        "adoption": adoption,
-        "practice_failures": view(&practices.errors),
-        "practice_warnings": view(&practices.warnings),
-        "reliability_findings": view(&reliability.errors),
-        "reliability_warnings": view(&reliability.warnings),
-        "architecture_violations": view(&architecture.errors),
-        "architecture_warnings": view(&architecture.warnings),
-        "test_quality_findings": view(&test_quality.errors),
-        "test_quality_warnings": view(&test_quality.warnings),
-        "reliability_out_of_scope": view(&reliability.out_of_scope),
-        "operational_failures": operational_failures,
-        "external_findings": view(&external.active),
-        "external_evidence_reasons": external_evidence.reasons,
-        "external_evidence": external_evidence.documents,
-        "waived_findings": waived_findings,
-        "expired_waivers": expired_waivers,
-        "policy_rule_evaluations": policy_rule_evaluations,
-        "policy_rule_violations": policy_rule_violations,
-        "threshold_violations": threshold_violations,
-        "limits": {"max_total_score": max_total_score},
-    });
-    store_outcome(config, &report)?;
-    Ok(report)
+    failed.sort();
+    failed.dedup();
+    failed
 }
 
 fn store_outcome(config: &LensConfig, report: &Value) -> Result<()> {
@@ -317,19 +357,6 @@ impl FailPolicy {
             Self::Adoption => "adoption",
         }
     }
-}
-
-fn partial_artifacts(inputs: &inputs::Inputs) -> Vec<String> {
-    MeasureTool::all_tools()
-        .iter()
-        .map(MeasureTool::name)
-        .filter(|tool| {
-            inputs
-                .status
-                .get(tool)
-                .is_none_or(|state| state.status != InputStatus::Available)
-        })
-        .collect()
 }
 
 fn test_failures(evidence: &Evidence) -> Vec<Value> {

@@ -43,6 +43,18 @@ pub(crate) enum CommandStatus {
     TimedOut,
 }
 
+impl CommandStatus {
+    /// The status as it appears in evidence.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::Unavailable => "unavailable",
+            Self::TimedOut => "timed-out",
+        }
+    }
+}
+
 #[derive(Debug, Default, Serialize)]
 pub(crate) struct CommandOutcome {
     pub(crate) status: CommandStatus,

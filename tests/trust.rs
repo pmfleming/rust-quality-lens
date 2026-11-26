@@ -183,31 +183,16 @@ fn requested_but_disabled_or_missing_semantics_are_partial() -> anyhow::Result<(
                 .any(|reason| reason.as_str().unwrap_or_default().contains("semantic"))
         );
     }
-    let config = root.path().join("rqlens.toml");
-    let published = || -> anyhow::Result<Value> {
-        Ok(serde_json::json!([
-            evidence::query(&config, "SELECT * FROM locality")?,
-            evidence::query(
-                &config,
-                "SELECT measured_at, input_digest, complete FROM artifact WHERE tool = 'locality'"
-            )?,
-        ]))
-    };
-    let previous = published()?;
+    let previous = published_locality(root.path())?;
     fs::write(
         root.path().join("rqlens.toml"),
         "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='required'\nrust_analyzer='/rqlens-missing-test-analyzer'\n",
     )?;
-    assert!(
-        !invoke(root.path(), &["measure", "locality"])?
-            .status
-            .success()
-    );
-    assert_eq!(
-        published()?,
-        previous,
-        "failed required analysis must not replace published evidence"
-    );
+    assert_locality_kept(
+        root.path(),
+        &previous,
+        "failed required analysis must not replace published evidence",
+    )?;
     Ok(())
 }
 
@@ -249,17 +234,7 @@ fn independent_cargo_projects_resolve_without_cross_project_guesses() -> anyhow:
     );
     let second = measure(root.path(), "locality", "locality_metrics.json")?;
     assert_eq!(without_timestamps(first), without_timestamps(second));
-    let config = root.path().join("rqlens.toml");
-    let published = || -> anyhow::Result<Value> {
-        Ok(serde_json::json!([
-            evidence::query(&config, "SELECT * FROM locality")?,
-            evidence::query(
-                &config,
-                "SELECT measured_at, input_digest, complete FROM artifact WHERE tool = 'locality'"
-            )?,
-        ]))
-    };
-    let previous = published()?;
+    let previous = published_locality(root.path())?;
     let manifest = independent.join("Cargo.toml");
     fs::write(
         &manifest,
@@ -268,16 +243,11 @@ fn independent_cargo_projects_resolve_without_cross_project_guesses() -> anyhow:
             fs::read_to_string(&manifest)?
         ),
     )?;
-    assert!(
-        !invoke(root.path(), &["measure", "locality"])?
-            .status
-            .success()
-    );
-    assert_eq!(
-        published()?,
-        previous,
-        "unloadable projects must not publish or reuse complete evidence"
-    );
+    assert_locality_kept(
+        root.path(),
+        &previous,
+        "unloadable projects must not publish or reuse complete evidence",
+    )?;
     Ok(())
 }
 
@@ -356,5 +326,24 @@ fn repeated_map_preserves_edge_order_and_evidence() -> anyhow::Result<()> {
     assert_ne!(first["input_fingerprint"], changed["input_fingerprint"]);
     assert_ne!(first["records"], changed["records"]);
 
+    Ok(())
+}
+
+/// Locality rows and their artifact provenance as published.
+fn published_locality(root: &Path) -> anyhow::Result<Value> {
+    let config = root.join("rqlens.toml");
+    Ok(serde_json::json!([
+        evidence::query(&config, "SELECT * FROM locality")?,
+        evidence::query(
+            &config,
+            "SELECT measured_at, input_digest, complete FROM artifact WHERE tool = 'locality'"
+        )?,
+    ]))
+}
+
+/// A failed `measure locality` leaves the `previous` evidence in place.
+fn assert_locality_kept(root: &Path, previous: &Value, why: &str) -> anyhow::Result<()> {
+    assert!(!invoke(root, &["measure", "locality"])?.status.success());
+    assert_eq!(&published_locality(root)?, previous, "{why}");
     Ok(())
 }

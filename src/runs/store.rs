@@ -18,7 +18,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use turso::{Connection, Database, Value};
 
-use crate::store::{ColumnSpec, column_ddl, encode, traced_columns};
+use crate::store::{
+    ColumnSpec, column_ddl, encode, placeholders, query_values, quoted, traced_columns,
+};
+
+/// The result of checking a file's schema: `Err(reason)` means the file
+/// must be moved aside.
+type Compatible = std::result::Result<(), String>;
 
 /// `PRAGMA application_id` of a run-history database ("RQLR").
 const APPLICATION_ID: i64 = 0x5251_4c52;
@@ -70,20 +76,13 @@ impl RecordSpec {
 
     /// Key and foreign-key clauses, as stored in `schema_object`.
     fn constraints(&self) -> String {
-        let quoted = |names: &[&str]| {
-            names
-                .iter()
-                .map(|name| format!("\"{name}\""))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        std::iter::once(format!("PRIMARY KEY({})", quoted(self.key)))
+        std::iter::once(format!("PRIMARY KEY({})", quoted(self.key.iter().copied())))
             .chain(self.parents.iter().map(|parent| {
                 format!(
                     "FOREIGN KEY({}) REFERENCES \"{}\"({})",
-                    quoted(parent.columns),
+                    quoted(parent.columns.iter().copied()),
                     parent.table,
-                    quoted(parent.references)
+                    quoted(parent.references.iter().copied())
                 )
             }))
             .collect::<Vec<_>>()
@@ -221,17 +220,21 @@ impl RunStore {
         if path.exists() && !crate::store::is_sqlite_file(path) {
             moved_to = Some(move_aside(path, temporary)?);
         }
-        let store = Self::connect(path)?;
-        if store.prepare(schema)?.is_err() {
-            drop(store);
-            moved_to = Some(move_aside(path, temporary)?);
-            let store = Self::connect(path)?;
-            if let Err(reason) = store.prepare(schema)? {
-                bail!("a fresh run history is incompatible with itself: {reason}");
-            }
+        if let Ok(store) = Self::compatible(path, schema)? {
             return Ok(Opened { store, moved_to });
         }
-        Ok(Opened { store, moved_to })
+        let moved_to = Some(move_aside(path, temporary)?);
+        match Self::compatible(path, schema)? {
+            Ok(store) => Ok(Opened { store, moved_to }),
+            Err(reason) => bail!("a fresh run history is incompatible with itself: {reason}"),
+        }
+    }
+
+    /// Connects and prepares the schema; an incompatible file's connection
+    /// is closed so the file can be moved.
+    fn compatible(path: &Path, schema: &Schema) -> Result<std::result::Result<Self, String>> {
+        let store = Self::connect(path)?;
+        Ok(store.prepare(schema)?.map(|()| store))
     }
 
     fn connect(path: &Path) -> Result<Self> {
@@ -245,57 +248,22 @@ impl RunStore {
         })
     }
 
-    /// Creates or extends the schema. `Ok(Err(reason))` means the file must
-    /// be moved aside.
-    fn prepare(&self, schema: &Schema) -> Result<std::result::Result<(), String>> {
+    /// Creates or extends the schema.
+    fn prepare(&self, schema: &Schema) -> Result<Compatible> {
         self.transaction(|store| {
-            let application_id = store.pragma("application_id")?;
-            let objects = store.scalar_count("SELECT COUNT(*) FROM sqlite_schema")?;
-            if application_id != APPLICATION_ID {
-                if application_id != 0 || objects > 0 {
-                    return Ok(Err("not an rqlens run history".into()));
-                }
-                store.execute(
-                    "CREATE TABLE schema_object(name TEXT PRIMARY KEY, kind TEXT NOT NULL, \
-                     columns TEXT NOT NULL, constraints TEXT NOT NULL, sql TEXT NOT NULL) STRICT",
-                    Vec::new(),
-                )?;
-                store.execute(
-                    &format!("PRAGMA application_id = {APPLICATION_ID}"),
-                    Vec::new(),
-                )?;
+            if let Err(reason) = store.claim()? {
+                return Ok(Err(reason));
             }
             let mut plans = Vec::new();
             for table in schema.tables {
                 let stored = store.stored_table(table.name)?;
-                match plan(
-                    table,
-                    stored.as_ref().map(|(c, k)| (c.as_str(), k.as_str())),
-                )? {
-                    Some(plan) => plans.push((table, plan)),
-                    None => return Ok(Err(format!("table {} changed", table.name))),
-                }
+                let Some(plan) = plan(table, stored.as_ref().map(|(c, k)| (&**c, &**k)))? else {
+                    return Ok(Err(format!("table {} changed", table.name)));
+                };
+                plans.push((table, plan));
             }
             for (table, plan) in plans {
-                match plan {
-                    Plan::Keep => continue,
-                    Plan::Create => store.execute(&table.create()?, Vec::new())?,
-                    Plan::AddColumns(columns) => {
-                        for column in columns {
-                            store.execute(
-                                &format!("ALTER TABLE \"{}\" ADD COLUMN {column}", table.name),
-                                Vec::new(),
-                            )?;
-                        }
-                    }
-                }
-                store.record_object(
-                    table.name,
-                    "table",
-                    &table.column_lines()?.join("\n"),
-                    &table.constraints(),
-                    &table.create()?,
-                )?;
+                store.apply(table, plan)?;
             }
             for object in schema.derived.iter().copied().flatten() {
                 store.replace_derived(object)?;
@@ -304,20 +272,60 @@ impl RunStore {
         })
     }
 
+    /// Marks an empty file as a run history; refuses any other database.
+    fn claim(&self) -> Result<Compatible> {
+        let application_id = self.pragma("application_id")?;
+        if application_id == APPLICATION_ID {
+            return Ok(Ok(()));
+        }
+        if application_id != 0 || self.scalar_count("SELECT COUNT(*) FROM sqlite_schema")? > 0 {
+            return Ok(Err("not an rqlens run history".into()));
+        }
+        self.execute(
+            "CREATE TABLE schema_object(name TEXT PRIMARY KEY, kind TEXT NOT NULL, \
+             columns TEXT NOT NULL, constraints TEXT NOT NULL, sql TEXT NOT NULL) STRICT",
+            Vec::new(),
+        )?;
+        self.execute(
+            &format!("PRAGMA application_id = {APPLICATION_ID}"),
+            Vec::new(),
+        )
+        .map(Ok)
+    }
+
+    /// Creates or extends one table and records its declaration.
+    fn apply(&self, table: &RecordSpec, plan: Plan) -> Result<()> {
+        let statements = match plan {
+            Plan::Keep => return Ok(()),
+            Plan::Create => vec![table.create()?],
+            Plan::AddColumns(columns) => columns
+                .iter()
+                .map(|column| format!("ALTER TABLE \"{}\" ADD COLUMN {column}", table.name))
+                .collect(),
+        };
+        for statement in statements {
+            self.execute(&statement, Vec::new())?;
+        }
+        self.record_object(
+            table.name,
+            "table",
+            &table.column_lines()?.join("\n"),
+            &table.constraints(),
+            &table.create()?,
+        )
+    }
+
     fn stored_table(&self, name: &str) -> Result<Option<(String, String)>> {
         let rows = self.values(
             "SELECT columns, constraints FROM schema_object WHERE name = ?1 AND kind = 'table'",
             vec![Value::Text(name.into())],
         )?;
-        Ok(rows
-            .into_iter()
-            .next()
-            .and_then(|row| match row.as_slice() {
-                [Value::Text(columns), Value::Text(constraints)] => {
-                    Some((columns.clone(), constraints.clone()))
-                }
-                _ => None,
-            }))
+        Ok(match rows.first().map(Vec::as_slice) {
+            Some([Value::Text(columns), Value::Text(constraints)]) => {
+                Some((columns.clone(), constraints.clone()))
+            }
+            _ => None,
+        })
     }
 
     fn record_object(
@@ -395,19 +403,9 @@ impl RunStore {
 
     /// Rows of a query as raw values.
     pub(crate) fn values(&self, sql: &str, parameters: Vec<Value>) -> Result<Vec<Vec<Value>>> {
-        block_on(async {
-            let mut rows = self.connection.query(sql, parameters).await?;
-            let mut output = Vec::new();
-            while let Some(row) = rows.next().await? {
-                output.push(
-                    (0..row.column_count())
-                        .map(|index| row.get_value(index))
-                        .collect::<turso::Result<Vec<_>>>()?,
-                );
-            }
-            anyhow::Ok(output)
-        })
-        .with_context(|| format!("run history: {sql}"))
+        query_values(&self.connection, sql, parameters)
+            .map(|(_, rows)| rows)
+            .with_context(|| format!("run history: {sql}"))
     }
 
     /// Inserts rows, or on a key conflict updates every column except
@@ -417,15 +415,8 @@ impl RunStore {
             return Ok(());
         }
         let columns = traced_columns::<T>()?;
-        let names = columns
-            .iter()
-            .map(|column| format!("\"{}\"", column.name))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let placeholders = (1..=columns.len())
-            .map(|index| format!("?{index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let names = quoted(columns.iter().map(|column| column.name));
+        let placeholders = placeholders(columns.len());
         let updates = columns
             .iter()
             .filter(|column| !T::KEY.contains(&column.name) && !preserve.contains(&column.name))
@@ -436,14 +427,10 @@ impl RunStore {
         } else {
             format!("DO UPDATE SET {}", updates.join(", "))
         };
-        let key = T::KEY
-            .iter()
-            .map(|name| format!("\"{name}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
         let sql = format!(
-            "INSERT INTO \"{}\"({names}) VALUES({placeholders}) ON CONFLICT({key}) {conflict}",
-            T::NAME
+            "INSERT INTO \"{}\"({names}) VALUES({placeholders}) ON CONFLICT({}) {conflict}",
+            T::NAME,
+            quoted(T::KEY.iter().copied())
         );
         block_on(async {
             let mut statement = self.connection.prepare(&sql).await?;
@@ -458,20 +445,12 @@ impl RunStore {
     /// Rows of `T` matching `filter` (a SQL condition), in key order.
     pub(crate) fn select<T: Record>(&self, filter: &str, parameters: Vec<Value>) -> Result<Vec<T>> {
         let columns = traced_columns::<T>()?;
-        let names = columns
-            .iter()
-            .map(|column| format!("\"{}\"", column.name))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let order = T::KEY
-            .iter()
-            .map(|name| format!("\"{name}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
         self.values(
             &format!(
-                "SELECT {names} FROM \"{}\" WHERE {filter} ORDER BY {order}",
-                T::NAME
+                "SELECT {} FROM \"{}\" WHERE {filter} ORDER BY {}",
+                quoted(columns.iter().map(|column| column.name)),
+                T::NAME,
+                quoted(T::KEY.iter().copied())
             ),
             parameters,
         )?
