@@ -27,6 +27,7 @@ This directory contains the design and interpretation notes for rust-quality-len
 - [Halstead measurement](halstead.md): researched formulas, versioned Rust counting rules, scopes, and limitations
 - [Validation corpus](validation-corpus.md): calibration limits and the outcome-validation protocol
 - [Evidence pipeline](evidence-pipeline.md): typed contracts, shared snapshots, staged publication, trusted generated-symbol resolution, and regression tests
+- [Run history](run-history.md): the per-machine record of every run, kept to review the lens's performance and its recommendations; never a gate
 
 The CLI is the source of truth for machine-readable interfaces:
 
