@@ -183,3 +183,74 @@ fn each_publication_records_project_state_and_policy_outcomes() -> Result<()> {
     assert_eq!(policy, vec![serde_json::json!({"passed": 1})]);
     Ok(())
 }
+
+fn git(project: &Project, args: &[&str]) -> Result<()> {
+    let status = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .current_dir(project.path())
+        .status()?;
+    anyhow::ensure!(status.success(), "git {args:?}");
+    Ok(())
+}
+
+#[test]
+fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
+    let project = Project::library(
+        "lifecycle-fixture",
+        "pub fn first(values: &[u8]) -> u8 {\n    *values.first().unwrap()\n}\n",
+    )?;
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("runs.db");
+    git(&project, &["init", "-q"])?;
+    git(&project, &["add", "."])?;
+    git(&project, &["commit", "-q", "-m", "fix crash in first"])?;
+    assert!(
+        recorded(&project, &db, &["measure", "reliability"])?
+            .status
+            .success()
+    );
+    let open = history(
+        &db,
+        "SELECT rule_id, path, status FROM finding WHERE tool = 'reliability'",
+    )?;
+    assert!(
+        open.iter()
+            .any(|row| row["path"] == "src/lib.rs" && row["status"] == "open"),
+        "{open:?}"
+    );
+
+    project.write(
+        "src/lib.rs",
+        "pub fn first(values: &[u8]) -> Option<u8> {\n    values.first().copied()\n}\n",
+    )?;
+    assert!(
+        recorded(&project, &db, &["measure", "reliability"])?
+            .status
+            .success()
+    );
+    let resolved = history(
+        &db,
+        "SELECT f.status, f.resolution, e.kind FROM finding f JOIN finding_event e \
+         USING (project_id, finding_id) WHERE f.path = 'src/lib.rs' AND e.kind = 'resolved'",
+    )?;
+    assert!(!resolved.is_empty(), "the fix is recorded");
+    for row in &resolved {
+        assert_eq!(row["status"], "resolved");
+        assert_eq!(row["resolution"], "fixed", "{resolved:?}");
+    }
+
+    assert!(recorded(&project, &db, &["outcomes"])?.status.success());
+    let outcomes = history(
+        &db,
+        "SELECT o.kind, m.module FROM outcome o JOIN outcome_module m USING (project_id, commit_hash, kind)",
+    )?;
+    assert_eq!(
+        outcomes,
+        vec![serde_json::json!({"kind": "defect", "module": "lib"})]
+    );
+    assert!(recorded(&project, &db, &["adoption"])?.status.success());
+    let capabilities = history(&db, "SELECT COUNT(*) AS n FROM run_capability")?;
+    assert!(capabilities[0]["n"].as_i64() > Some(0));
+    Ok(())
+}

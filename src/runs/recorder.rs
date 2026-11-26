@@ -13,8 +13,12 @@ use anyhow::Result;
 use turso::Value;
 
 use super::capture::{ProjectRef, Staged, capture, deterministic};
+use super::lifecycle::{Sighting, follow};
 use super::project::{Identity, identify};
-use super::schema::{Project, Run, RunGap, RunMetric, RunModule, RunPolicy, RunTool, SCHEMA};
+use super::schema::{
+    Outcome, OutcomeModule, Project, Run, RunCapability, RunGap, RunMetric, RunModule, RunPolicy,
+    RunTool, SCHEMA,
+};
 use super::store::{Opened, RunStore};
 use crate::config::LensConfig;
 use crate::measurement::InputSnapshot;
@@ -472,7 +476,7 @@ impl State {
             row_count: staged.row_count,
             rows_digest: staged.rows_digest,
             input_digest: staged.input_digest,
-            config_digest: staged.config_digest,
+            config_digest: staged.config_digest.clone(),
             rustc_version: staged.rustc_version,
         };
         let gaps = staged
@@ -531,6 +535,38 @@ impl State {
                 line_coverage_percent: Some(percent),
             })
             .collect::<Vec<_>>();
+        let at = crate::clock::now_rfc3339();
+        let build = self
+            .run
+            .as_ref()
+            .map(|run| run.rqlens_build.clone())
+            .unwrap_or_default();
+        let capabilities = staged
+            .capabilities
+            .into_iter()
+            .map(|capability| RunCapability {
+                run_id: run_id.clone(),
+                project_id: project_id.clone(),
+                capability: capability.capability,
+                tier: capability.tier,
+                applicable: capability.applicable,
+                status: capability.status,
+                gate: capability.gate,
+                changed_percent: capability.changed_percent,
+                detail: capability.detail,
+            })
+            .collect::<Vec<_>>();
+        let (outcomes, outcome_modules) = outcome_rows(&project_id, &run_id, staged.outcomes);
+        let sighting = Sighting {
+            project_id: &project_id,
+            root: &staged.project.root,
+            tool: &staged.tool,
+            run_id: &run_id,
+            at: &at,
+            build: &build,
+            config_digest: staged.config_digest.as_deref(),
+            complete: staged.complete == Some(true),
+        };
         self.store.transaction(|store| {
             store.upsert(&[tool], &[])?;
             store.upsert(&gaps, &[])?;
@@ -539,6 +575,10 @@ impl State {
                 store.upsert(&metrics, &[])?;
                 store.upsert(&modules, &["line_coverage_percent"])?;
                 store.upsert(&coverage, HOTSPOT_COLUMNS)?;
+                store.upsert(&capabilities, &[])?;
+                store.upsert(&outcomes, &["first_run_id"])?;
+                store.upsert(&outcome_modules, &[])?;
+                follow(store, &sighting, staged.findings)?;
             }
             Ok(())
         })
@@ -576,6 +616,42 @@ impl State {
         }
         Ok(())
     }
+}
+
+/// Outcome commits and the modules each touched.
+fn outcome_rows(
+    project_id: &str,
+    run_id: &str,
+    outcomes: Vec<crate::schema::RepositoryOutcome>,
+) -> (Vec<Outcome>, Vec<OutcomeModule>) {
+    let mut modules = Vec::new();
+    let outcomes = outcomes
+        .into_iter()
+        .map(|outcome| {
+            modules.extend(
+                outcome
+                    .modules
+                    .lines()
+                    .filter(|module| !module.is_empty())
+                    .map(|module| OutcomeModule {
+                        project_id: project_id.into(),
+                        commit_hash: outcome.commit.clone(),
+                        kind: outcome.kind.clone(),
+                        module: module.into(),
+                    }),
+            );
+            Outcome {
+                project_id: project_id.into(),
+                commit_hash: outcome.commit,
+                kind: outcome.kind,
+                timestamp: outcome.timestamp,
+                subject: outcome.subject,
+                evidence_class: outcome.evidence_class,
+                first_run_id: run_id.into(),
+            }
+        })
+        .collect();
+    (outcomes, modules)
 }
 
 /// `run_module` columns that only hotspots fill, kept when coverage merges in.
@@ -649,6 +725,9 @@ mod tests {
             metrics: vec![("sloc".into(), 29.0)],
             modules: Vec::new(),
             coverage: vec![("src/lib.rs".into(), 80.0)],
+            findings: Vec::new(),
+            capabilities: Vec::new(),
+            outcomes: Vec::new(),
             duration_ms: None,
         })
     }

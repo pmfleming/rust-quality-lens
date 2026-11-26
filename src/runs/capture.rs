@@ -5,9 +5,13 @@ use anyhow::Result;
 use std::path::PathBuf;
 use turso::Value;
 
+use super::lifecycle::Seen;
 use crate::config::LensConfig;
 use crate::measurement::InputSnapshot;
-use crate::schema::{Artifact, ArtifactGap, CoverageMetric, ModuleHotspot};
+use crate::schema::{
+    AdoptionCapability, Artifact, ArtifactGap, CoverageMetric, Finding, ModuleHotspot,
+    RepositoryOutcome,
+};
 use crate::store::Transaction;
 
 /// One tool's publication, awaiting its transaction's outcome.
@@ -26,6 +30,9 @@ pub(super) struct Staged {
     pub(super) metrics: Vec<(String, f64)>,
     pub(super) modules: Vec<ModuleHotspot>,
     pub(super) coverage: Vec<(String, f64)>,
+    pub(super) findings: Vec<Seen>,
+    pub(super) capabilities: Vec<AdoptionCapability>,
+    pub(super) outcomes: Vec<RepositoryOutcome>,
     pub(super) duration_ms: Option<i64>,
 }
 
@@ -207,8 +214,44 @@ pub(super) fn capture(
     } else {
         Vec::new()
     };
+    // Review publishes scoped `review:<tool>` copies; only whole-project
+    // publications say anything about a finding's life.
+    let findings = if tool.contains(':') {
+        Vec::new()
+    } else {
+        transaction
+            .rows::<Finding>(tool)?
+            .into_iter()
+            .map(|finding| Seen {
+                path: finding
+                    .path
+                    .filter(|path| !path.is_empty())
+                    .map(|path| relative(config, &path)),
+                finding_id: finding.id,
+                identity_version: finding.identity_version,
+                rule_id: finding.rule_id,
+                severity: finding.severity,
+                line: finding.line,
+                module_key: finding.module_key,
+                message: finding.message,
+            })
+            .collect()
+    };
+    let capabilities = if tool == "adoption" {
+        transaction.rows::<AdoptionCapability>(tool)?
+    } else {
+        Vec::new()
+    };
+    let outcomes = if tool == "repository-outcomes" {
+        transaction.rows::<RepositoryOutcome>(tool)?
+    } else {
+        Vec::new()
+    };
     let text = |key: &str| snapshot.fingerprint[key].as_str().map(str::to_string);
     Ok(Staged {
+        findings,
+        capabilities,
+        outcomes,
         transaction: transaction.id(),
         tool: tool.to_string(),
         project: ProjectRef::of(config),

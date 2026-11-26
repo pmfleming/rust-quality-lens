@@ -181,6 +181,154 @@ impl Record for RunPolicy {
     const PARENTS: &'static [Parent] = &[RUN, PROJECT];
 }
 
+/// A finding the lens reported for a project, followed across runs by its
+/// lens identity. `status` is `open` while the latest complete run of its
+/// tool still reports it, then `resolved`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Finding {
+    pub(crate) project_id: String,
+    pub(crate) finding_id: String,
+    pub(crate) tool: String,
+    pub(crate) rule_id: String,
+    pub(crate) severity: String,
+    pub(crate) path: Option<String>,
+    pub(crate) line: Option<i64>,
+    pub(crate) module_key: Option<String>,
+    pub(crate) message: String,
+    pub(crate) identity_version: String,
+    pub(crate) status: String,
+    pub(crate) first_run_id: String,
+    pub(crate) first_seen: String,
+    /// The latest run that reported it.
+    pub(crate) last_run_id: String,
+    pub(crate) last_seen: String,
+    pub(crate) resolved_run_id: Option<String>,
+    pub(crate) resolved_at: Option<String>,
+    /// Why it stopped being reported: `fixed` (its file changed), `removed`
+    /// (its file is gone), `config_changed`, `lens_changed` (another rqlens
+    /// build) or `other_change` (none of those; for example a fix elsewhere).
+    pub(crate) resolution: Option<String>,
+    /// Digest of its file when last reported.
+    pub(crate) path_digest: Option<String>,
+    pub(crate) last_config_digest: Option<String>,
+    pub(crate) last_build: String,
+}
+
+impl Record for Finding {
+    const NAME: &'static str = "finding";
+    const KEY: &'static [&'static str] = &["project_id", "finding_id"];
+    const PARENTS: &'static [Parent] = &[
+        PROJECT,
+        Parent {
+            columns: &["first_run_id"],
+            table: "run",
+            references: &["run_id"],
+        },
+        Parent {
+            columns: &["last_run_id"],
+            table: "run",
+            references: &["run_id"],
+        },
+        Parent {
+            columns: &["resolved_run_id"],
+            table: "run",
+            references: &["run_id"],
+        },
+    ];
+}
+
+/// A change in a finding's life: `opened`, `resolved`, `reopened` or
+/// `severity_changed`, at most one per run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FindingEvent {
+    pub(crate) project_id: String,
+    pub(crate) finding_id: String,
+    pub(crate) run_id: String,
+    pub(crate) kind: String,
+    pub(crate) severity: String,
+    pub(crate) resolution: Option<String>,
+    pub(crate) at: String,
+}
+
+impl Record for FindingEvent {
+    const NAME: &'static str = "finding_event";
+    const KEY: &'static [&'static str] = &["project_id", "finding_id", "run_id"];
+    const PARENTS: &'static [Parent] = &[
+        Parent {
+            columns: &["project_id", "finding_id"],
+            table: "finding",
+            references: &["project_id", "finding_id"],
+        },
+        RUN,
+    ];
+}
+
+/// One RQL capability's adoption state in a run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RunCapability {
+    pub(crate) run_id: String,
+    pub(crate) project_id: String,
+    pub(crate) capability: String,
+    pub(crate) tier: String,
+    pub(crate) applicable: bool,
+    pub(crate) status: String,
+    pub(crate) gate: String,
+    pub(crate) changed_percent: Option<f64>,
+    pub(crate) detail: Option<String>,
+}
+
+impl Record for RunCapability {
+    const NAME: &'static str = "run_capability";
+    const KEY: &'static [&'static str] = &["run_id", "project_id", "capability"];
+    const PARENTS: &'static [Parent] = &[RUN, PROJECT];
+}
+
+/// A defect, revert or security commit `rqlens outcomes` found, kept so
+/// later reviews can ask whether the lens had flagged its modules.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Outcome {
+    pub(crate) project_id: String,
+    pub(crate) commit_hash: String,
+    pub(crate) kind: String,
+    pub(crate) timestamp: Option<String>,
+    pub(crate) subject: Option<String>,
+    /// `repository-inferred` or `reviewed-label`.
+    pub(crate) evidence_class: String,
+    pub(crate) first_run_id: String,
+}
+
+impl Record for Outcome {
+    const NAME: &'static str = "outcome";
+    const KEY: &'static [&'static str] = &["project_id", "commit_hash", "kind"];
+    const PARENTS: &'static [Parent] = &[
+        PROJECT,
+        Parent {
+            columns: &["first_run_id"],
+            table: "run",
+            references: &["run_id"],
+        },
+    ];
+}
+
+/// A module an outcome commit touched.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct OutcomeModule {
+    pub(crate) project_id: String,
+    pub(crate) commit_hash: String,
+    pub(crate) kind: String,
+    pub(crate) module: String,
+}
+
+impl Record for OutcomeModule {
+    const NAME: &'static str = "outcome_module";
+    const KEY: &'static [&'static str] = &["project_id", "commit_hash", "kind", "module"];
+    const PARENTS: &'static [Parent] = &[Parent {
+        columns: &["project_id", "commit_hash", "kind"],
+        table: "outcome",
+        references: &["project_id", "commit_hash", "kind"],
+    }];
+}
+
 /// The complete run-history schema of this binary.
 pub(crate) const SCHEMA: Schema = Schema {
     tables: &[
@@ -191,6 +339,11 @@ pub(crate) const SCHEMA: Schema = Schema {
         RecordSpec::of::<RunMetric>(),
         RecordSpec::of::<RunModule>(),
         RecordSpec::of::<RunPolicy>(),
+        RecordSpec::of::<Finding>(),
+        RecordSpec::of::<FindingEvent>(),
+        RecordSpec::of::<RunCapability>(),
+        RecordSpec::of::<Outcome>(),
+        RecordSpec::of::<OutcomeModule>(),
     ],
     derived: &[
         Derived {

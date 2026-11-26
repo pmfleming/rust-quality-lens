@@ -16,9 +16,7 @@ use std::time::{Duration, Instant};
 use turso::{Builder, Connection, Database, IoBackend, Value};
 
 mod columns;
-#[cfg(test)]
-pub(crate) use columns::decode;
-pub(crate) use columns::{ColumnSpec, Kind, columns as traced_columns, encode};
+pub(crate) use columns::{ColumnSpec, Kind, columns as traced_columns, decode, encode};
 
 /// File name of the evidence database inside the configured output directory.
 pub(crate) const FILE_NAME: &str = "lens.db";

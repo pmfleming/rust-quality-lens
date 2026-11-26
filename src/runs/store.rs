@@ -455,7 +455,6 @@ impl RunStore {
     }
 
     /// Rows of `T` matching `filter` (a SQL condition), in key order.
-    #[cfg(test)]
     pub(crate) fn select<T: Record>(&self, filter: &str, parameters: Vec<Value>) -> Result<Vec<T>> {
         let columns = traced_columns::<T>()?;
         let names = columns

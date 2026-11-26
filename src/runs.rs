@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 mod capture;
 mod cli;
+mod lifecycle;
 mod project;
 mod recorder;
 mod schema;
