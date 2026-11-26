@@ -60,19 +60,148 @@ pub(crate) struct Run {
 impl Record for Run {
     const NAME: &'static str = "run";
     const KEY: &'static [&'static str] = &["run_id"];
-    const PARENTS: &'static [Parent] = &[Parent {
-        columns: &["project_id"],
-        table: "project",
-        references: &["project_id"],
-    }];
+    const PARENTS: &'static [Parent] = &[PROJECT];
+}
+
+const PROJECT: Parent = Parent {
+    columns: &["project_id"],
+    table: "project",
+    references: &["project_id"],
+};
+const RUN: Parent = Parent {
+    columns: &["run_id"],
+    table: "run",
+    references: &["run_id"],
+};
+const RUN_TOOL: Parent = Parent {
+    columns: &["run_id", "ordinal"],
+    table: "run_tool",
+    references: &["run_id", "ordinal"],
+};
+
+/// One tool's publication within a run. `published` is false when the
+/// evidence transaction rolled back, so the rows never reached `lens.db`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RunTool {
+    pub(crate) run_id: String,
+    /// Publication order within the run.
+    pub(crate) ordinal: i64,
+    pub(crate) tool: String,
+    pub(crate) project_id: Option<String>,
+    /// The evidence directory the rows were published to.
+    pub(crate) store: String,
+    pub(crate) published: bool,
+    pub(crate) complete: Option<bool>,
+    /// Static re-analysis: unchanged inputs must give identical rows.
+    pub(crate) deterministic: bool,
+    /// Producing and publishing, for tools `measure` runs.
+    pub(crate) duration_ms: Option<i64>,
+    pub(crate) row_count: i64,
+    /// Digest of every published row in order, without wall-clock columns.
+    pub(crate) rows_digest: String,
+    pub(crate) input_digest: Option<String>,
+    pub(crate) config_digest: Option<String>,
+    pub(crate) rustc_version: Option<String>,
+}
+
+impl Record for RunTool {
+    const NAME: &'static str = "run_tool";
+    const KEY: &'static [&'static str] = &["run_id", "ordinal"];
+    const PARENTS: &'static [Parent] = &[RUN, PROJECT];
+}
+
+/// Why a publication was partial: `missing`, `stale` or `unsupported`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RunGap {
+    pub(crate) run_id: String,
+    pub(crate) ordinal: i64,
+    pub(crate) gap: i64,
+    pub(crate) kind: String,
+    pub(crate) detail: String,
+}
+
+impl Record for RunGap {
+    const NAME: &'static str = "run_gap";
+    const KEY: &'static [&'static str] = &["run_id", "ordinal", "gap"];
+    const PARENTS: &'static [Parent] = &[RUN_TOOL];
+}
+
+/// A project-level measurement from one publication, such as total SLOC,
+/// line coverage or findings of one severity.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RunMetric {
+    pub(crate) run_id: String,
+    pub(crate) ordinal: i64,
+    pub(crate) name: String,
+    pub(crate) value: f64,
+}
+
+impl Record for RunMetric {
+    const NAME: &'static str = "run_metric";
+    const KEY: &'static [&'static str] = &["run_id", "ordinal", "name"];
+    const PARENTS: &'static [Parent] = &[RUN_TOOL];
+}
+
+/// One source file's state in a run: hotspot measurements and line coverage.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RunModule {
+    pub(crate) run_id: String,
+    pub(crate) project_id: String,
+    pub(crate) path: String,
+    pub(crate) module_key: Option<String>,
+    pub(crate) sloc: Option<i64>,
+    pub(crate) functions: Option<i64>,
+    pub(crate) cyclomatic_max: Option<i64>,
+    pub(crate) cognitive_max: Option<i64>,
+    pub(crate) score: Option<f64>,
+    pub(crate) risk_level: Option<String>,
+    pub(crate) line_coverage_percent: Option<f64>,
+}
+
+impl Record for RunModule {
+    const NAME: &'static str = "run_module";
+    const KEY: &'static [&'static str] = &["run_id", "project_id", "path"];
+    const PARENTS: &'static [Parent] = &[RUN, PROJECT];
+}
+
+/// The outcome of `check` or `enforce` in a run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RunPolicy {
+    pub(crate) run_id: String,
+    pub(crate) project_id: String,
+    pub(crate) passed: bool,
+    pub(crate) enabled_policies: String,
+    pub(crate) failed_policies: String,
+    pub(crate) exceeded_rules: i64,
+}
+
+impl Record for RunPolicy {
+    const NAME: &'static str = "run_policy";
+    const KEY: &'static [&'static str] = &["run_id", "project_id"];
+    const PARENTS: &'static [Parent] = &[RUN, PROJECT];
 }
 
 /// The complete run-history schema of this binary.
 pub(crate) const SCHEMA: Schema = Schema {
-    tables: &[RecordSpec::of::<Project>(), RecordSpec::of::<Run>()],
-    derived: &[Derived {
-        kind: "index",
-        name: "run_project",
-        sql: "CREATE INDEX run_project ON run(project_id, started_at)",
-    }],
+    tables: &[
+        RecordSpec::of::<Project>(),
+        RecordSpec::of::<Run>(),
+        RecordSpec::of::<RunTool>(),
+        RecordSpec::of::<RunGap>(),
+        RecordSpec::of::<RunMetric>(),
+        RecordSpec::of::<RunModule>(),
+        RecordSpec::of::<RunPolicy>(),
+    ],
+    derived: &[
+        Derived {
+            kind: "index",
+            name: "run_project",
+            sql: "CREATE INDEX run_project ON run(project_id, started_at)",
+        },
+        Derived {
+            kind: "index",
+            name: "run_tool_tool",
+            sql: "CREATE INDEX run_tool_tool ON run_tool(tool, project_id)",
+        },
+    ],
 };

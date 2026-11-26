@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
+mod capture;
 mod cli;
 mod project;
 mod recorder;
@@ -15,7 +16,10 @@ mod schema;
 mod store;
 
 pub(crate) use cli::run as command;
-pub(crate) use recorder::{Status, current_run_id, finish, project_loaded, start};
+pub(crate) use recorder::{
+    Status, committed, current_run_id, discarded, finish, policy_outcome, project_loaded,
+    published, start, tool_timed,
+};
 
 /// Run-history database path, or `off` to record nothing.
 pub(crate) const RUNS_DB_ENV: &str = "RQLENS_RUNS_DB";

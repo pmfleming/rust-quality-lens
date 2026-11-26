@@ -202,17 +202,15 @@ impl Store {
         write: impl FnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
         let _writing = Writing::begin(&self.path)?;
-        block_on(self.connection.execute("BEGIN IMMEDIATE", ()))
-            .context("starting evidence transaction")?;
-        let transaction = Transaction {
-            connection: &self.connection,
-        };
+        let transaction = Transaction::begin(&self.connection, "evidence")?;
         match write(&transaction) {
             Ok(value) => {
                 block_on(self.connection.execute("COMMIT", ())).context("committing evidence")?;
+                crate::runs::committed(transaction.id);
                 Ok(value)
             }
             Err(error) => {
+                crate::runs::discarded(transaction.id);
                 block_on(self.connection.execute("ROLLBACK", ()))
                     .context("rolling back evidence after a failed write")?;
                 Err(error)
@@ -224,11 +222,9 @@ impl Store {
     /// measurement that must not replace published evidence.
     pub(crate) fn scratch<T>(&self, work: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let _writing = Writing::begin(&self.path)?;
-        block_on(self.connection.execute("BEGIN IMMEDIATE", ()))
-            .context("starting scratch transaction")?;
-        let result = work(&Transaction {
-            connection: &self.connection,
-        });
+        let transaction = Transaction::begin(&self.connection, "scratch")?;
+        let result = work(&transaction);
+        crate::runs::discarded(transaction.id);
         block_on(self.connection.execute("ROLLBACK", ())).context("discarding scratch evidence")?;
         result
     }
@@ -305,9 +301,89 @@ async fn collect_json(connection: &Connection, sql: &str) -> Result<Vec<serde_js
 /// Write access inside [`Store::transaction`].
 pub(crate) struct Transaction<'a> {
     connection: &'a Connection,
+    /// Unique within the process, so run history can tell which
+    /// transaction committed.
+    id: u64,
+    /// Per tool: rows inserted and a running digest of their values.
+    digests: std::cell::RefCell<std::collections::BTreeMap<String, (i64, u64)>>,
 }
 
-impl Transaction<'_> {
+/// Wall-clock and duration columns: they describe execution, so they are
+/// left out of row digests (`contracts/determinism.md`).
+const VOLATILE_COLUMNS: [&str; 3] = ["measured_at", "generated_at", "duration_ms"];
+
+impl<'a> Transaction<'a> {
+    fn begin(connection: &'a Connection, purpose: &str) -> Result<Self> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        block_on(connection.execute("BEGIN IMMEDIATE", ()))
+            .with_context(|| format!("starting {purpose} transaction"))?;
+        Ok(Self {
+            connection,
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            digests: Default::default(),
+        })
+    }
+
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Rows `tool` inserted in this transaction and their digest, in
+    /// insertion order and without volatile columns.
+    pub(crate) fn digest(&self, tool: &str) -> (i64, String) {
+        let (rows, hash) = self
+            .digests
+            .borrow()
+            .get(tool)
+            .copied()
+            .unwrap_or((0, crate::util::FNV_SEED));
+        (rows, format!("{hash:016x}"))
+    }
+
+    /// Runs a query inside the transaction: column names and raw values.
+    pub(crate) fn query(
+        &self,
+        sql: &str,
+        parameters: Vec<Value>,
+    ) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
+        block_on(async {
+            let mut rows = self.connection.query(sql, parameters).await?;
+            let names = rows.column_names();
+            let mut output = Vec::new();
+            while let Some(row) = rows.next().await? {
+                output.push(
+                    (0..names.len())
+                        .map(|index| row.get_value(index))
+                        .collect::<turso::Result<Vec<_>>>()?,
+                );
+            }
+            anyhow::Ok((names, output))
+        })
+        .with_context(|| format!("querying evidence: {sql}"))
+    }
+
+    fn fold_digest(&self, tool: &str, table: &str, spec: &[ColumnSpec], values: &[Value]) {
+        use crate::util::fnv1a;
+        let mut digests = self.digests.borrow_mut();
+        let (rows, hash) = digests
+            .entry(tool.to_string())
+            .or_insert((0, crate::util::FNV_SEED));
+        *rows += 1;
+        *hash = fnv1a(*hash, table.as_bytes());
+        for (column, value) in spec.iter().zip(values) {
+            if VOLATILE_COLUMNS.contains(&column.name) {
+                continue;
+            }
+            *hash = match value {
+                Value::Null => fnv1a(*hash, b"\x00"),
+                Value::Integer(number) => fnv1a(fnv1a(*hash, b"\x01"), &number.to_le_bytes()),
+                Value::Real(number) => fnv1a(fnv1a(*hash, b"\x02"), &number.to_le_bytes()),
+                Value::Text(text) => fnv1a(fnv1a(*hash, b"\x03"), text.as_bytes()),
+                Value::Blob(bytes) => fnv1a(fnv1a(*hash, b"\x04"), bytes),
+            };
+            *hash = fnv1a(*hash, b"\x1f");
+        }
+    }
     /// Deletes every row `tool` previously published, in every table.
     pub(crate) fn clear(&self, tool: &str) -> Result<()> {
         for table in crate::schema::TABLES {
@@ -347,6 +423,7 @@ impl Transaction<'_> {
             for row in rows {
                 let mut values = vec![Value::Text(tool.to_string())];
                 values.extend(columns::encode(row, spec)?);
+                self.fold_digest(tool, T::NAME, spec, &values[1..]);
                 statement.execute(values).await?;
             }
             anyhow::Ok(())
@@ -538,6 +615,48 @@ mod tests {
         let reopened = Store::open(directory.path())?;
         assert_eq!(reopened.pragma("user_version")?, schema_version()?);
         assert_eq!(reopened.pragma("application_id")?, APPLICATION_ID);
+        Ok(())
+    }
+
+    #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct Stamped {
+        name: String,
+        measured_at: String,
+    }
+
+    impl Table for Stamped {
+        const NAME: &'static str = "stamped_rows";
+    }
+
+    #[test]
+    fn row_digests_ignore_wall_clock_and_follow_values_per_tool() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = Store::open(directory.path())?;
+        block_on(
+            store
+                .connection
+                .execute_batch(TableSpec::of::<Stamped>().ddl()?),
+        )?;
+        let row = |name: &str, at: &str| Stamped {
+            name: name.into(),
+            measured_at: at.into(),
+        };
+        let digest = |rows: &[Stamped]| {
+            store.scratch(|tx| {
+                tx.insert("a", rows)?;
+                tx.insert("b", &[row("other", "t")])?;
+                Ok((tx.digest("a"), tx.digest("missing").0))
+            })
+        };
+        let (first, untouched) = digest(&[row("x", "monday"), row("y", "monday")])?;
+        assert_eq!(first.0, 2);
+        assert_eq!(untouched, 0);
+        let (later, _) = digest(&[row("x", "tuesday"), row("y", "tuesday")])?;
+        assert_eq!(later, first, "measured_at is wall-clock provenance");
+        let (changed, _) = digest(&[row("x", "monday"), row("z", "monday")])?;
+        assert_ne!(changed.1, first.1);
+        let (reordered, _) = digest(&[row("y", "monday"), row("x", "monday")])?;
+        assert_ne!(reordered.1, first.1, "row order is part of the evidence");
         Ok(())
     }
 }

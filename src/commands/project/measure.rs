@@ -55,10 +55,12 @@ pub(crate) fn measure_into(
 ) -> Result<Vec<(MeasureTool, Value)>> {
     let mut views = Vec::new();
     for tool in tools {
+        let started = std::time::Instant::now();
         let produced = producers::produce_measurement(tool, config, context, transaction)?;
         let view = produced.json();
         let publication = Publication::from_produced(tool, config, context, produced)?;
         publish_in(transaction, config, &context.snapshot, &publication)?;
+        crate::runs::tool_timed(&publication.tool, started.elapsed());
         views.push((tool.clone(), view));
     }
     Ok(views)

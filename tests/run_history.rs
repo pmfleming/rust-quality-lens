@@ -134,3 +134,52 @@ fn an_unreadable_history_is_moved_aside_and_recording_continues() -> Result<()> 
     assert!(rows[0]["project_id"].is_null(), "schema loads no project");
     Ok(())
 }
+
+#[test]
+fn each_publication_records_project_state_and_policy_outcomes() -> Result<()> {
+    let project = Project::library("state-fixture", "pub fn value() -> u8 { 1 }\n")?;
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("runs.db");
+    for _ in 0..2 {
+        assert!(
+            recorded(&project, &db, &["measure", "hotspots"])?
+                .status
+                .success()
+        );
+    }
+    project.write(
+        "src/lib.rs",
+        "pub fn value(flag: bool) -> u8 {\n    if flag { 1 } else { 2 }\n}\n",
+    )?;
+    assert!(
+        recorded(&project, &db, &["measure", "hotspots"])?
+            .status
+            .success()
+    );
+    assert!(recorded(&project, &db, &["check"])?.status.success());
+
+    let tools = history(
+        &db,
+        "SELECT t.published, t.complete, t.deterministic, t.rows_digest, t.duration_ms, m.value AS sloc \
+         FROM run_tool t JOIN run_metric m ON m.run_id = t.run_id AND m.ordinal = t.ordinal \
+         AND m.name = 'sloc' WHERE t.tool = 'hotspots' ORDER BY t.run_id",
+    )?;
+    assert_eq!(tools.len(), 3, "{tools:?}");
+    for tool in &tools {
+        assert_eq!(tool["published"], 1);
+        assert_eq!(tool["deterministic"], 1);
+        assert!(tool["duration_ms"].is_i64());
+    }
+    assert_eq!(
+        tools[0]["rows_digest"], tools[1]["rows_digest"],
+        "same inputs, same rows"
+    );
+    assert_ne!(tools[1]["rows_digest"], tools[2]["rows_digest"]);
+    assert!(tools[2]["sloc"].as_f64() > tools[1]["sloc"].as_f64());
+
+    let modules = history(&db, "SELECT DISTINCT path FROM run_module")?;
+    assert_eq!(modules, vec![serde_json::json!({"path": "src/lib.rs"})]);
+    let policy = history(&db, "SELECT passed FROM run_policy")?;
+    assert_eq!(policy, vec![serde_json::json!({"passed": 1})]);
+    Ok(())
+}

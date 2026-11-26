@@ -183,8 +183,11 @@ pub(crate) fn over_free(value: f64, free: f64, weight: f64, cap: f64) -> f64 {
     ((value - free).max(0.0) * weight).min(cap)
 }
 
+/// Seed of every FNV-1a hash in rqlens.
+pub(crate) const FNV_SEED: u64 = 1469598103934665603;
+
 pub(crate) fn stable_hash(value: &str) -> String {
-    format!("{:016x}", fnv1a(1469598103934665603, value.as_bytes()))
+    format!("{:016x}", fnv1a(FNV_SEED, value.as_bytes()))
 }
 
 #[cfg(test)]
@@ -261,7 +264,8 @@ pub(crate) fn quality_input_fingerprint(
     })
 }
 
-fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
+/// Folds `bytes` into an FNV-1a hash; start from [`FNV_SEED`].
+pub(crate) fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
     for byte in bytes {
         hash ^= *byte as u64;
         hash = hash.wrapping_mul(1099511628211);

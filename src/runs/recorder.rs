@@ -12,10 +12,13 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use turso::Value;
 
+use super::capture::{ProjectRef, Staged, capture, deterministic};
 use super::project::{Identity, identify};
-use super::schema::{Project, Run, SCHEMA};
+use super::schema::{Project, Run, RunGap, RunMetric, RunModule, RunPolicy, RunTool, SCHEMA};
 use super::store::{Opened, RunStore};
 use crate::config::LensConfig;
+use crate::measurement::InputSnapshot;
+use crate::store::Transaction;
 
 /// How long the command waits at exit for a database that has not opened.
 const UNOPENED_WAIT: Duration = Duration::from_secs(3);
@@ -42,11 +45,18 @@ impl Status {
 
 enum Message {
     Start(Box<Run>),
-    Project {
-        root: PathBuf,
-        name: String,
-        record: bool,
+    Project(ProjectRef),
+    Staged(Box<Staged>),
+    /// How long `measure` spent producing and publishing a tool.
+    Timed {
+        tool: String,
+        duration_ms: i64,
     },
+    Committed(u64),
+    Discarded(u64),
+    Policy(Box<PolicyRecord>),
+    /// Something could not be captured; reported when the run ends.
+    Problem(String),
     Finish {
         ended_at: String,
         duration_ms: i64,
@@ -151,11 +161,78 @@ pub(crate) fn start(command: &str) {
 
 /// Tells the recorder which project a loaded configuration measures.
 pub(crate) fn project_loaded(config: &LensConfig) {
-    send(Message::Project {
-        root: config.project_root.clone(),
-        name: config.project_name.clone(),
-        record: config.runs.record,
+    send(Message::Project(ProjectRef::of(config)));
+}
+
+/// Whether this process records its run.
+pub(crate) fn recording() -> bool {
+    RECORDER
+        .get()
+        .is_some_and(|recorder| recorder.sender.lock().is_ok_and(|sender| sender.is_some()))
+}
+
+/// Captures what `tool` just inserted into `transaction`; it is recorded as
+/// project state only if the transaction commits.
+pub(crate) fn published(
+    transaction: &Transaction<'_>,
+    config: &LensConfig,
+    snapshot: &InputSnapshot,
+    tool: &str,
+) {
+    if !recording() {
+        return;
+    }
+    match capture(transaction, config, snapshot, tool) {
+        Ok(staged) => send(Message::Staged(Box::new(staged))),
+        Err(error) => send(Message::Problem(format!(
+            "capturing {tool} for run history: {error:#}"
+        ))),
+    }
+}
+
+/// How long `measure` spent producing and publishing `tool`.
+pub(crate) fn tool_timed(tool: &str, elapsed: Duration) {
+    send(Message::Timed {
+        tool: tool.to_string(),
+        duration_ms: i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX),
     });
+}
+
+/// An evidence transaction committed.
+pub(crate) fn committed(transaction: u64) {
+    send(Message::Committed(transaction));
+}
+
+/// An evidence transaction rolled back.
+pub(crate) fn discarded(transaction: u64) {
+    send(Message::Discarded(transaction));
+}
+
+/// A `check` outcome.
+pub(crate) struct PolicyRecord {
+    project: ProjectRef,
+    passed: bool,
+    enabled_policies: String,
+    failed_policies: String,
+    exceeded_rules: i64,
+}
+
+/// Records the outcome `check` stored for `config`'s project.
+pub(crate) fn policy_outcome(
+    config: &LensConfig,
+    outcome: &crate::schema::PolicyOutcome,
+    rules: &[crate::schema::PolicyRule],
+) {
+    send(Message::Policy(Box::new(PolicyRecord {
+        project: ProjectRef::of(config),
+        passed: outcome.passed,
+        enabled_policies: outcome.enabled_policies.clone(),
+        failed_policies: outcome.failed_policies.clone(),
+        exceeded_rules: rules
+            .iter()
+            .filter(|rule| rule.status == "exceeded")
+            .count() as i64,
+    })));
 }
 
 /// Records how the run ended and waits, boundedly, for the record to be
@@ -239,6 +316,8 @@ fn work(path: &std::path::Path, messages: Receiver<Message>, opened: &AtomicBool
         run: None,
         forgotten: false,
         identities: BTreeMap::new(),
+        pending: Vec::new(),
+        ordinal: 0,
     };
     let mut first_error = None;
     for message in messages {
@@ -256,6 +335,10 @@ struct State {
     /// The run's project opted out with `[runs] record = false`.
     forgotten: bool,
     identities: BTreeMap<PathBuf, Identity>,
+    /// Publications whose evidence transaction has not ended yet.
+    pending: Vec<Staged>,
+    /// Publications written so far in this run.
+    ordinal: i64,
 }
 
 impl State {
@@ -268,13 +351,36 @@ impl State {
                 self.store.upsert(std::slice::from_ref(&*run), &[])?;
                 self.run = Some(*run);
             }
-            Message::Project { root, name, record } => self.project(root, name, record)?,
+            Message::Project(project) => self.project(&project)?,
+            Message::Staged(staged) => {
+                if staged.project.record {
+                    self.pending.push(*staged);
+                }
+            }
+            Message::Timed { tool, duration_ms } => {
+                if let Some(staged) = self
+                    .pending
+                    .iter_mut()
+                    .rev()
+                    .find(|staged| staged.tool == tool && staged.duration_ms.is_none())
+                {
+                    staged.duration_ms = Some(duration_ms);
+                }
+            }
+            Message::Committed(transaction) => self.settle(transaction, true)?,
+            Message::Discarded(transaction) => self.settle(transaction, false)?,
+            Message::Policy(policy) => self.policy(*policy)?,
+            Message::Problem(problem) => anyhow::bail!(problem),
             Message::Finish {
                 ended_at,
                 duration_ms,
                 status,
                 error,
             } => {
+                // A transaction that never ended published nothing.
+                for staged in std::mem::take(&mut self.pending) {
+                    self.publication(staged, false)?;
+                }
                 if let Some(run) = self.run.as_mut() {
                     run.ended_at = Some(ended_at);
                     run.duration_ms = Some(duration_ms);
@@ -287,39 +393,45 @@ impl State {
         Ok(())
     }
 
-    fn project(&mut self, root: PathBuf, name: String, record: bool) -> Result<()> {
+    /// Upserts the project's row and returns its identity.
+    fn ensure_project(&mut self, project: &ProjectRef) -> Result<Identity> {
+        let identity = self
+            .identities
+            .entry(project.root.clone())
+            .or_insert_with(|| identify(&project.root))
+            .clone();
+        let now = crate::clock::now_rfc3339();
+        self.store.upsert(
+            &[Project {
+                project_id: identity.project_id.clone(),
+                name: project.name.clone(),
+                root_commit: identity.root_commit.clone(),
+                relative_root: identity.relative_root.clone(),
+                path: crate::util::normalize_slashes(&project.root),
+                first_seen: now.clone(),
+                last_seen: now,
+            }],
+            &["first_seen"],
+        )?;
+        Ok(identity)
+    }
+
+    fn project(&mut self, project: &ProjectRef) -> Result<()> {
         let first = self
             .run
             .as_ref()
             .is_some_and(|run| run.project_id.is_none());
-        if !record {
+        if !project.record {
             if first {
                 // The run's own project opted out: keep nothing of this run.
                 self.forget()?;
             }
             return Ok(());
         }
-        let identity = self
-            .identities
-            .entry(root.clone())
-            .or_insert_with(|| identify(&root))
-            .clone();
-        let now = crate::clock::now_rfc3339();
-        self.store.upsert(
-            &[Project {
-                project_id: identity.project_id.clone(),
-                name,
-                root_commit: identity.root_commit,
-                relative_root: identity.relative_root,
-                path: crate::util::normalize_slashes(&root),
-                first_seen: now.clone(),
-                last_seen: now,
-            }],
-            &["first_seen"],
-        )?;
+        let identity = self.ensure_project(project)?;
         if first && let Some(run) = self.run.as_mut() {
             run.project_id = Some(identity.project_id);
-            run.project_root = Some(crate::util::normalize_slashes(&root));
+            run.project_root = Some(crate::util::normalize_slashes(&project.root));
             run.revision = identity.revision;
             run.dirty = identity.dirty;
             self.store.upsert(std::slice::from_ref(run), &[])?;
@@ -327,14 +439,274 @@ impl State {
         Ok(())
     }
 
+    /// Writes the publications of an ended evidence transaction.
+    fn settle(&mut self, transaction: u64, published: bool) -> Result<()> {
+        let (ended, pending) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|staged| staged.transaction == transaction);
+        self.pending = pending;
+        let ended: Vec<Staged> = ended;
+        for staged in ended {
+            self.publication(staged, published)?;
+        }
+        Ok(())
+    }
+
+    fn publication(&mut self, staged: Staged, published: bool) -> Result<()> {
+        let Some(run_id) = self.run.as_ref().map(|run| run.run_id.clone()) else {
+            return Ok(());
+        };
+        let project_id = self.ensure_project(&staged.project)?.project_id;
+        self.ordinal += 1;
+        let ordinal = self.ordinal;
+        let tool = RunTool {
+            run_id: run_id.clone(),
+            ordinal,
+            tool: staged.tool.clone(),
+            project_id: Some(project_id.clone()),
+            store: staged.store,
+            published,
+            complete: staged.complete,
+            deterministic: deterministic(&staged.tool),
+            duration_ms: staged.duration_ms,
+            row_count: staged.row_count,
+            rows_digest: staged.rows_digest,
+            input_digest: staged.input_digest,
+            config_digest: staged.config_digest,
+            rustc_version: staged.rustc_version,
+        };
+        let gaps = staged
+            .gaps
+            .into_iter()
+            .zip(0..)
+            .map(|((kind, detail), gap)| RunGap {
+                run_id: run_id.clone(),
+                ordinal,
+                gap,
+                kind,
+                detail,
+            })
+            .collect::<Vec<_>>();
+        let metrics = staged
+            .metrics
+            .into_iter()
+            .map(|(name, value)| RunMetric {
+                run_id: run_id.clone(),
+                ordinal,
+                name,
+                value,
+            })
+            .collect::<Vec<_>>();
+        let modules = staged
+            .modules
+            .into_iter()
+            .map(|module| RunModule {
+                run_id: run_id.clone(),
+                project_id: project_id.clone(),
+                path: module.path,
+                module_key: Some(module.module_key),
+                sloc: i64::try_from(module.sloc).ok(),
+                functions: module.function_count.and_then(|n| i64::try_from(n).ok()),
+                cyclomatic_max: module.cyclomatic_max.and_then(|n| i64::try_from(n).ok()),
+                cognitive_max: module.cognitive_max.and_then(|n| i64::try_from(n).ok()),
+                score: module.score,
+                risk_level: Some(module.risk_level),
+                line_coverage_percent: None,
+            })
+            .collect::<Vec<_>>();
+        let coverage = staged
+            .coverage
+            .into_iter()
+            .map(|(path, percent)| RunModule {
+                run_id: run_id.clone(),
+                project_id: project_id.clone(),
+                path,
+                module_key: None,
+                sloc: None,
+                functions: None,
+                cyclomatic_max: None,
+                cognitive_max: None,
+                score: None,
+                risk_level: None,
+                line_coverage_percent: Some(percent),
+            })
+            .collect::<Vec<_>>();
+        self.store.transaction(|store| {
+            store.upsert(&[tool], &[])?;
+            store.upsert(&gaps, &[])?;
+            if published {
+                // State only counts once it reached the evidence store.
+                store.upsert(&metrics, &[])?;
+                store.upsert(&modules, &["line_coverage_percent"])?;
+                store.upsert(&coverage, HOTSPOT_COLUMNS)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn policy(&mut self, policy: PolicyRecord) -> Result<()> {
+        let Some(run_id) = self.run.as_ref().map(|run| run.run_id.clone()) else {
+            return Ok(());
+        };
+        if !policy.project.record {
+            return Ok(());
+        }
+        let project_id = self.ensure_project(&policy.project)?.project_id;
+        self.store.upsert(
+            &[RunPolicy {
+                run_id,
+                project_id,
+                passed: policy.passed,
+                enabled_policies: policy.enabled_policies,
+                failed_policies: policy.failed_policies,
+                exceeded_rules: policy.exceeded_rules,
+            }],
+            &[],
+        )
+    }
+
     fn forget(&mut self) -> Result<()> {
         self.forgotten = true;
+        self.pending.clear();
         if let Some(run) = self.run.take() {
             self.store.execute(
                 "DELETE FROM run WHERE run_id = ?1",
                 vec![Value::Text(run.run_id)],
             )?;
         }
+        Ok(())
+    }
+}
+
+/// `run_module` columns that only hotspots fill, kept when coverage merges in.
+const HOTSPOT_COLUMNS: &[&str] = &[
+    "module_key",
+    "sloc",
+    "functions",
+    "cyclomatic_max",
+    "cognitive_max",
+    "score",
+    "risk_level",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(path: &std::path::Path) -> Result<State> {
+        Ok(State {
+            store: RunStore::open(path, &SCHEMA)?.store,
+            run: None,
+            forgotten: false,
+            identities: BTreeMap::new(),
+            pending: Vec::new(),
+            ordinal: 0,
+        })
+    }
+
+    fn run(run_id: &str) -> Box<Run> {
+        Box::new(Run {
+            run_id: run_id.into(),
+            parent_run_id: None,
+            project_id: None,
+            command: "measure".into(),
+            arguments: "measure all".into(),
+            working_directory: "/".into(),
+            started_at: "2026-11-26T00:00:00Z".into(),
+            ended_at: None,
+            duration_ms: None,
+            status: "running".into(),
+            error: None,
+            rqlens_version: "0".into(),
+            rqlens_build: "b".into(),
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            host: None,
+            pid: 1,
+            project_root: None,
+            revision: None,
+            dirty: None,
+        })
+    }
+
+    fn staged(transaction: u64, tool: &str, root: &std::path::Path) -> Box<Staged> {
+        Box::new(Staged {
+            transaction,
+            tool: tool.into(),
+            project: ProjectRef {
+                root: root.to_path_buf(),
+                name: "fixture".into(),
+                record: true,
+            },
+            store: "target/analysis".into(),
+            complete: Some(false),
+            input_digest: Some("input".into()),
+            config_digest: Some("config".into()),
+            rustc_version: None,
+            row_count: 3,
+            rows_digest: "digest".into(),
+            gaps: vec![("missing".into(), "coverage".into())],
+            metrics: vec![("sloc".into(), 29.0)],
+            modules: Vec::new(),
+            coverage: vec![("src/lib.rs".into(), 80.0)],
+            duration_ms: None,
+        })
+    }
+
+    #[test]
+    fn only_committed_publications_record_project_state() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("project");
+        std::fs::create_dir(&root)?;
+        let mut state = state(&directory.path().join("runs.db"))?;
+        state.handle(Message::Start(run("r1")))?;
+        state.handle(Message::Staged(staged(1, "hotspots", &root)))?;
+        state.handle(Message::Timed {
+            tool: "hotspots".into(),
+            duration_ms: 5,
+        })?;
+        state.handle(Message::Staged(staged(2, "clones", &root)))?;
+        state.handle(Message::Staged(staged(3, "map", &root)))?;
+        state.handle(Message::Committed(1))?;
+        state.handle(Message::Discarded(2))?;
+        // Transaction 3 never ends before the run does.
+        state.handle(Message::Finish {
+            ended_at: "2026-11-26T00:00:01Z".into(),
+            duration_ms: 1000,
+            status: Status::Succeeded,
+            error: None,
+        })?;
+        let tools = state.store.query_json(
+            "SELECT tool, published, duration_ms, \
+             (SELECT COUNT(*) FROM run_gap g WHERE g.run_id = t.run_id AND g.ordinal = t.ordinal) AS gaps, \
+             (SELECT COUNT(*) FROM run_metric m WHERE m.run_id = t.run_id AND m.ordinal = t.ordinal) AS metrics \
+             FROM run_tool t ORDER BY ordinal",
+        )?;
+        let summary = tools
+            .iter()
+            .map(|row| {
+                (
+                    row["tool"].as_str().unwrap_or_default().to_string(),
+                    row["published"].as_i64(),
+                    row["duration_ms"].as_i64(),
+                    row["gaps"].as_i64(),
+                    row["metrics"].as_i64(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            summary,
+            vec![
+                ("hotspots".to_string(), Some(1), Some(5), Some(1), Some(1)),
+                ("clones".to_string(), Some(0), None, Some(1), Some(0)),
+                ("map".to_string(), Some(0), None, Some(1), Some(0)),
+            ]
+        );
+        let modules = state
+            .store
+            .query_json("SELECT path, line_coverage_percent FROM run_module")?;
+        assert_eq!(modules.len(), 1, "discarded state is not kept");
+        assert_eq!(modules[0]["line_coverage_percent"], 80.0);
         Ok(())
     }
 }

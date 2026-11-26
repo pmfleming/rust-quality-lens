@@ -250,10 +250,12 @@ fn store_outcome(config: &LensConfig, report: &Value) -> Result<()> {
         .collect::<Vec<_>>();
     crate::store::Store::open(&config.output_dir)?.transaction(|transaction| {
         transaction.clear("check")?;
-        transaction.insert("check", &[outcome])?;
+        transaction.insert("check", std::slice::from_ref(&outcome))?;
         transaction.insert("check", &rules)?;
         transaction.insert("check", &failures)
-    })
+    })?;
+    crate::runs::policy_outcome(config, &outcome, &rules);
+    Ok(())
 }
 
 fn external_input_failures(config: &LensConfig, reasons: &[String]) -> Vec<Value> {
