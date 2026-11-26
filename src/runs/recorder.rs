@@ -16,8 +16,8 @@ use super::capture::{ProjectRef, Staged, capture, deterministic};
 use super::lifecycle::{Sighting, follow};
 use super::project::{Identity, identify};
 use super::schema::{
-    Outcome, OutcomeModule, Project, Run, RunCapability, RunGap, RunMetric, RunModule, RunPolicy,
-    RunTool, SCHEMA,
+    Outcome, OutcomeModule, Project, Run, RunCapability, RunCommand, RunGap, RunMetric, RunModule,
+    RunPhase, RunPolicy, RunTool, SCHEMA,
 };
 use super::store::{Opened, RunStore};
 use crate::config::LensConfig;
@@ -61,6 +61,14 @@ enum Message {
     Policy(Box<PolicyRecord>),
     /// Something could not be captured; reported when the run ends.
     Problem(String),
+    /// `measure` started producing a tool.
+    ToolStarted(String),
+    Phase {
+        name: &'static str,
+        duration_ms: i64,
+        detail: Option<String>,
+    },
+    Command(Box<CommandRecord>),
     Finish {
         ended_at: String,
         duration_ms: i64,
@@ -194,6 +202,98 @@ pub(crate) fn published(
     }
 }
 
+/// `measure` starts producing `tool`; phases and commands until
+/// [`tool_timed`] belong to it.
+pub(crate) fn tool_started(tool: &str) {
+    send(Message::ToolStarted(tool.to_string()));
+}
+
+fn millis(elapsed: Duration) -> i64 {
+    i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Times one internal step of the run until dropped.
+pub(crate) struct Phase {
+    name: &'static str,
+    started: Instant,
+    detail: Option<String>,
+}
+
+impl Phase {
+    /// Adds a short note, such as `cache hit`.
+    pub(crate) fn detail(&mut self, detail: impl Into<String>) {
+        self.detail = Some(detail.into());
+    }
+}
+
+impl Drop for Phase {
+    fn drop(&mut self) {
+        send(Message::Phase {
+            name: self.name,
+            duration_ms: millis(self.started.elapsed()),
+            detail: self.detail.take(),
+        });
+    }
+}
+
+/// Starts timing the step `name`.
+pub(crate) fn phase(name: &'static str) -> Phase {
+    Phase {
+        name,
+        started: Instant::now(),
+        detail: None,
+    }
+}
+
+/// A finished child process.
+pub(crate) struct CommandRecord {
+    program: String,
+    arguments: String,
+    status: &'static str,
+    exit_code: Option<i64>,
+    duration_ms: i64,
+    reason: Option<String>,
+}
+
+/// Longest argument text kept per command.
+const ARGUMENTS_LIMIT: usize = 500;
+
+/// Records a child process the command runner finished.
+pub(crate) fn command(outcome: &crate::command_runner::CommandOutcome) {
+    if !recording() {
+        return;
+    }
+    use crate::command_runner::CommandStatus;
+    let mut arguments = outcome
+        .command
+        .iter()
+        .skip(1)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if arguments.len() > ARGUMENTS_LIMIT {
+        let mut end = ARGUMENTS_LIMIT;
+        while !arguments.is_char_boundary(end) {
+            end -= 1;
+        }
+        arguments.truncate(end);
+        arguments.push('…');
+    }
+    send(Message::Command(Box::new(CommandRecord {
+        program: outcome.command.first().cloned().unwrap_or_default(),
+        arguments,
+        status: match outcome.status {
+            CommandStatus::Passed => "passed",
+            CommandStatus::Failed => "failed",
+            CommandStatus::Unavailable => "unavailable",
+            CommandStatus::TimedOut => "timed-out",
+        },
+        exit_code: outcome.exit_code.map(i64::from),
+        duration_ms: i64::try_from(outcome.duration_ms).unwrap_or(i64::MAX),
+        reason: outcome.reason.clone(),
+    })));
+}
+
 /// How long `measure` spent producing and publishing `tool`.
 pub(crate) fn tool_timed(tool: &str, elapsed: Duration) {
     send(Message::Timed {
@@ -322,6 +422,8 @@ fn work(path: &std::path::Path, messages: Receiver<Message>, opened: &AtomicBool
         identities: BTreeMap::new(),
         pending: Vec::new(),
         ordinal: 0,
+        steps: 0,
+        current_tool: None,
     };
     let mut first_error = None;
     for message in messages {
@@ -343,6 +445,10 @@ struct State {
     pending: Vec<Staged>,
     /// Publications written so far in this run.
     ordinal: i64,
+    /// Phases and commands written so far in this run.
+    steps: i64,
+    /// The tool `measure` is producing.
+    current_tool: Option<String>,
 }
 
 impl State {
@@ -361,7 +467,36 @@ impl State {
                     self.pending.push(*staged);
                 }
             }
+            Message::ToolStarted(tool) => self.current_tool = Some(tool),
+            Message::Phase {
+                name,
+                duration_ms,
+                detail,
+            } => self.step(|run_id, ordinal, tool| {
+                Step::Phase(RunPhase {
+                    run_id,
+                    ordinal,
+                    name: name.into(),
+                    tool,
+                    duration_ms,
+                    detail,
+                })
+            })?,
+            Message::Command(command) => self.step(|run_id, ordinal, tool| {
+                Step::Command(RunCommand {
+                    run_id,
+                    ordinal,
+                    tool,
+                    program: command.program,
+                    arguments: command.arguments,
+                    status: command.status.into(),
+                    exit_code: command.exit_code,
+                    duration_ms: command.duration_ms,
+                    reason: command.reason,
+                })
+            })?,
             Message::Timed { tool, duration_ms } => {
+                self.current_tool = None;
                 if let Some(staged) = self
                     .pending
                     .iter_mut()
@@ -395,6 +530,18 @@ impl State {
             }
         }
         Ok(())
+    }
+
+    /// Writes one phase or command, numbered in the order they ended.
+    fn step(&mut self, build: impl FnOnce(String, i64, Option<String>) -> Step) -> Result<()> {
+        let Some(run_id) = self.run.as_ref().map(|run| run.run_id.clone()) else {
+            return Ok(());
+        };
+        self.steps += 1;
+        match build(run_id, self.steps, self.current_tool.clone()) {
+            Step::Phase(phase) => self.store.upsert(&[phase], &[]),
+            Step::Command(command) => self.store.upsert(&[command], &[]),
+        }
     }
 
     /// Upserts the project's row and returns its identity.
@@ -608,14 +755,38 @@ impl State {
     fn forget(&mut self) -> Result<()> {
         self.forgotten = true;
         self.pending.clear();
-        if let Some(run) = self.run.take() {
-            self.store.execute(
-                "DELETE FROM run WHERE run_id = ?1",
-                vec![Value::Text(run.run_id)],
-            )?;
-        }
-        Ok(())
+        let Some(run) = self.run.take() else {
+            return Ok(());
+        };
+        // Children first, so foreign keys hold; loading the configuration
+        // already ran commands before the project said to record nothing.
+        self.store.transaction(|store| {
+            for table in RUN_CHILDREN.iter().chain(&["run"]) {
+                store.execute(
+                    &format!("DELETE FROM \"{table}\" WHERE run_id = ?1"),
+                    vec![Value::Text(run.run_id.clone())],
+                )?;
+            }
+            Ok(())
+        })
     }
+}
+
+/// Tables holding one run's own rows, children before parents.
+const RUN_CHILDREN: [&str; 8] = [
+    "run_gap",
+    "run_metric",
+    "run_tool",
+    "run_module",
+    "run_policy",
+    "run_capability",
+    "run_phase",
+    "run_command",
+];
+
+enum Step {
+    Phase(RunPhase),
+    Command(RunCommand),
 }
 
 /// Outcome commits and the modules each touched.
@@ -677,6 +848,8 @@ mod tests {
             identities: BTreeMap::new(),
             pending: Vec::new(),
             ordinal: 0,
+            steps: 0,
+            current_tool: None,
         })
     }
 

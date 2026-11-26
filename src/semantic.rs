@@ -116,7 +116,14 @@ pub(crate) fn resolve(
     config: &LensConfig,
     facts: &mut [FileFacts],
 ) -> Result<IdentityResolutionSummary> {
+    let mut resolving = crate::runs::phase("semantic-identity");
     let summary = resolve_inner(config, facts)?;
+    resolving.detail(if summary.cache_hit {
+        "cache hit"
+    } else {
+        "cache miss"
+    });
+    drop(resolving);
     eprintln!(
         "semantic identity execution: cache_hit={}, duration_ms={}",
         summary.cache_hit, summary.duration_ms

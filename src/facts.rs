@@ -444,6 +444,8 @@ impl RunContext {
         let needs_source_facts = tools.iter().any(MeasureTool::requires_source_facts);
         let needs_correctness_facts = tools.iter().any(MeasureTool::requires_correctness_facts);
         let mut source_facts = if needs_source_facts {
+            let mut extracting = crate::runs::phase("source-facts");
+            extracting.detail(format!("{} files", source_files.len()));
             helpers::rust_facts_for_files(config, &source_files, &targets)?
         } else {
             Vec::new()

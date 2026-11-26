@@ -11,6 +11,7 @@ pub(crate) struct InputSnapshot {
 
 impl InputSnapshot {
     pub(crate) fn capture(config: &LensConfig) -> Self {
+        let _fingerprinting = crate::runs::phase("fingerprint");
         let toolchain = crate::toolchain::snapshot(&config.project_root);
         let fingerprint = crate::fingerprint::project_with_toolchain(config, &toolchain);
         Self {

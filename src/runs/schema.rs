@@ -329,6 +329,48 @@ impl Record for OutcomeModule {
     }];
 }
 
+/// Time spent in one internal step of a run, such as loading the
+/// configuration, extracting source facts or waiting for the evidence lock.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RunPhase {
+    pub(crate) run_id: String,
+    pub(crate) ordinal: i64,
+    pub(crate) name: String,
+    /// The tool `measure` was producing at the time, if any.
+    pub(crate) tool: Option<String>,
+    pub(crate) duration_ms: i64,
+    /// For example `cache hit` or the helper built.
+    pub(crate) detail: Option<String>,
+}
+
+impl Record for RunPhase {
+    const NAME: &'static str = "run_phase";
+    const KEY: &'static [&'static str] = &["run_id", "ordinal"];
+    const PARENTS: &'static [Parent] = &[RUN];
+}
+
+/// A child process the run started.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RunCommand {
+    pub(crate) run_id: String,
+    pub(crate) ordinal: i64,
+    pub(crate) tool: Option<String>,
+    pub(crate) program: String,
+    /// The arguments, shortened when long.
+    pub(crate) arguments: String,
+    /// `passed`, `failed`, `unavailable` or `timed-out`.
+    pub(crate) status: String,
+    pub(crate) exit_code: Option<i64>,
+    pub(crate) duration_ms: i64,
+    pub(crate) reason: Option<String>,
+}
+
+impl Record for RunCommand {
+    const NAME: &'static str = "run_command";
+    const KEY: &'static [&'static str] = &["run_id", "ordinal"];
+    const PARENTS: &'static [Parent] = &[RUN];
+}
+
 /// The complete run-history schema of this binary.
 pub(crate) const SCHEMA: Schema = Schema {
     tables: &[
@@ -344,6 +386,8 @@ pub(crate) const SCHEMA: Schema = Schema {
         RecordSpec::of::<RunCapability>(),
         RecordSpec::of::<Outcome>(),
         RecordSpec::of::<OutcomeModule>(),
+        RecordSpec::of::<RunPhase>(),
+        RecordSpec::of::<RunCommand>(),
     ],
     derived: &[
         Derived {

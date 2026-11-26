@@ -56,6 +56,7 @@ pub(crate) fn measure_into(
     let mut views = Vec::new();
     for tool in tools {
         let started = std::time::Instant::now();
+        crate::runs::tool_started(&tool.name());
         let produced = producers::produce_measurement(tool, config, context, transaction)?;
         let view = produced.json();
         let publication = Publication::from_produced(tool, config, context, produced)?;

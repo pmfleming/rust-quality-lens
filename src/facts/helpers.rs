@@ -277,7 +277,10 @@ fn helper_binary(config: &LensConfig, bin: &str) -> Result<PathBuf> {
     }
 
     let target = helper_target_dir(&manifest);
+    let mut building = crate::runs::phase("helper-build");
+    building.detail(bin);
     build_helper(config, &manifest, bin, &target)?;
+    drop(building);
     let binary = target
         .join("debug")
         .join(format!("{bin}{}", env::consts::EXE_SUFFIX));

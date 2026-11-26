@@ -129,7 +129,19 @@ pub(crate) fn checked_output(
     Ok(outcome)
 }
 
+/// Runs `command` and records it in run history.
 fn execute(
+    command: &mut Command,
+    timeout: Duration,
+    limit: u64,
+    tail_lines: usize,
+) -> CommandOutcome {
+    let outcome = execute_unrecorded(command, timeout, limit, tail_lines);
+    crate::runs::record_command(&outcome);
+    outcome
+}
+
+fn execute_unrecorded(
     command: &mut Command,
     timeout: Duration,
     limit: u64,

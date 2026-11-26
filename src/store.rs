@@ -203,7 +203,9 @@ impl Store {
         let transaction = Transaction::begin(&self.connection, "evidence")?;
         match write(&transaction) {
             Ok(value) => {
+                let committing = crate::runs::phase("evidence-commit");
                 block_on(self.connection.execute("COMMIT", ())).context("committing evidence")?;
+                drop(committing);
                 crate::runs::committed(transaction.id);
                 Ok(value)
             }
@@ -313,8 +315,11 @@ const VOLATILE_COLUMNS: [&str; 3] = ["measured_at", "generated_at", "duration_ms
 impl<'a> Transaction<'a> {
     fn begin(connection: &'a Connection, purpose: &str) -> Result<Self> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        // Another process's measurement can hold the write lock for minutes.
+        let waiting = crate::runs::phase("evidence-lock-wait");
         block_on(connection.execute("BEGIN IMMEDIATE", ()))
             .with_context(|| format!("starting {purpose} transaction"))?;
+        drop(waiting);
         Ok(Self {
             connection,
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),

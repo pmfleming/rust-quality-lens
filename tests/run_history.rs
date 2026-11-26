@@ -254,3 +254,31 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     assert!(capabilities[0]["n"].as_i64() > Some(0));
     Ok(())
 }
+
+#[test]
+fn internal_phases_and_child_commands_are_timed() -> Result<()> {
+    let project = Project::library("timing-fixture", "pub fn value() -> u8 { 1 }\n")?;
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("runs.db");
+    assert!(
+        recorded(&project, &db, &["measure", "hotspots"])?
+            .status
+            .success()
+    );
+    let phases = history(&db, "SELECT DISTINCT name FROM run_phase ORDER BY name")?;
+    let phases = phases
+        .iter()
+        .filter_map(|row| row["name"].as_str())
+        .collect::<Vec<_>>();
+    for expected in ["config", "evidence-commit", "fingerprint", "source-facts"] {
+        assert!(phases.contains(&expected), "{phases:?}");
+    }
+    let commands = history(
+        &db,
+        "SELECT program, status, duration_ms FROM run_command WHERE arguments LIKE 'metadata%'",
+    )?;
+    assert!(!commands.is_empty());
+    assert_eq!(commands[0]["program"], "cargo");
+    assert_eq!(commands[0]["status"], "passed");
+    Ok(())
+}

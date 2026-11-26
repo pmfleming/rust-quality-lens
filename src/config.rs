@@ -618,6 +618,8 @@ impl LensConfig {
     }
 
     pub(crate) fn load(path: Option<PathBuf>) -> Result<Self> {
+        // Loading resolves Cargo metadata, which can take seconds.
+        let _loading = crate::runs::phase("config");
         let (raw, config_dir) = read_config(path)?;
         Self::from_raw(raw, config_dir)
     }
