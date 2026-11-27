@@ -298,6 +298,8 @@ fn findings(transaction: &Transaction<'_>, config: &LensConfig, tool: &str) -> R
             line: finding.line,
             module_key: finding.module_key,
             message: finding.message,
+            scope: finding.scope,
+            policy_selected: finding.policy_selected,
         })
         .collect())
 }

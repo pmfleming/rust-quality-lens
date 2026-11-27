@@ -19,6 +19,8 @@ pub(super) struct Seen {
     pub(super) line: Option<i64>,
     pub(super) module_key: Option<String>,
     pub(super) message: String,
+    pub(super) scope: Option<String>,
+    pub(super) policy_selected: bool,
 }
 
 /// The publication that reported a set of findings.
@@ -187,6 +189,8 @@ impl Changes<'_> {
             resolution: None,
             last_config_digest: sighting.config_digest.map(str::to_string),
             last_build: sighting.build.into(),
+            scope: item.scope,
+            policy_selected: Some(item.policy_selected),
         });
     }
 
@@ -252,6 +256,8 @@ mod tests {
             line: Some(1),
             module_key: None,
             message: "unwrap may panic".into(),
+            scope: Some("production".into()),
+            policy_selected: true,
         }
     }
 

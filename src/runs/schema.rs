@@ -214,6 +214,11 @@ pub(crate) struct Finding {
     pub(crate) path_digest: Option<String>,
     pub(crate) last_config_digest: Option<String>,
     pub(crate) last_build: String,
+    /// `production` or `test` code, for tools that tell them apart.
+    pub(crate) scope: Option<String>,
+    /// Whether policy counts it when last reported. Advisory findings, such
+    /// as `unwrap` in test code, stay visible but outside policy.
+    pub(crate) policy_selected: Option<bool>,
 }
 
 impl Record for Finding {

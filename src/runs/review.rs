@@ -121,7 +121,9 @@ pub(super) const VIEWS: &[Derived] = &[
         "review_rules",
         "CREATE VIEW review_rules AS \
          SELECT f.project_id, p.name AS project, f.tool, f.rule_id, COUNT(*) AS findings, \
-         SUM(f.status = 'open') AS open, SUM(f.resolution = 'fixed') AS fixed, \
+         SUM(f.status = 'open') AS open, \
+         SUM(f.status = 'open' AND COALESCE(f.policy_selected, 1) = 1) AS open_in_policy, \
+         SUM(f.resolution = 'fixed') AS fixed, \
          SUM(f.resolution = 'removed') AS removed, SUM(f.resolution = 'config_changed') AS config_changed, \
          SUM(f.resolution = 'lens_changed') AS lens_changed, SUM(f.resolution = 'other_change') AS other_change, \
          ROUND(AVG(CASE WHEN f.resolution = 'fixed' \
@@ -136,7 +138,8 @@ pub(super) const VIEWS: &[Derived] = &[
     view(
         "review_open_findings",
         "CREATE VIEW review_open_findings AS \
-         SELECT f.project_id, p.name AS project, f.tool, f.rule_id, f.severity, f.path, f.line, \
+         SELECT f.project_id, p.name AS project, f.tool, f.rule_id, f.severity, f.scope, \
+         f.policy_selected, f.path, f.line, \
          f.first_seen, ROUND(julianday('now') - julianday(f.first_seen), 1) AS days_open \
          FROM finding f JOIN project p ON p.project_id = f.project_id WHERE f.status = 'open'",
     ),
@@ -261,21 +264,23 @@ const PERFORMANCE: &[Section] = &[
 const EFFECTIVENESS: &[Section] = &[
     Section {
         title: "Recommendations by rule",
-        explanation: "fixed: its file changed; other_change: nothing obvious changed; \
+        explanation: "open_in_policy leaves out advisory findings such as unwrap in test code; \
+                      fixed: its file changed; other_change: nothing obvious changed; \
                       lens_changed and config_changed are not credited to the project.",
         view: "review_rules",
-        columns: "project, tool, rule_id, findings, open, fixed, removed, config_changed, \
-                  lens_changed, other_change, reopened, days_to_fix",
+        columns: "project, tool, rule_id, findings, open, open_in_policy, fixed, removed, \
+                  config_changed, lens_changed, other_change, reopened, days_to_fix",
         condition: "",
         order: "findings DESC",
         limit: 25,
     },
     Section {
         title: "Oldest open findings",
-        explanation: "Recommendations still reported, longest-standing first.",
+        explanation: "Recommendations policy counts that are still reported, longest-standing \
+                      first; review_open_findings also lists advisory ones.",
         view: "review_open_findings",
         columns: "project, tool, rule_id, severity, days_open, path, line",
-        condition: "",
+        condition: "COALESCE(policy_selected, 1) = 1",
         order: "days_open DESC",
         limit: 15,
     },

@@ -41,7 +41,7 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 | `run_capability` | adoption capability state per run |
 | `run_phase` | internal step: `config`, `fingerprint`, `source-facts`, `helper-build`, `semantic-identity` (with cache hit or miss), `evidence-lock-wait`, `evidence-commit` |
 | `run_command` | child process: program, arguments, status, exit code, duration |
-| `finding` | finding per project, followed by its lens identity from first report to resolution |
+| `finding` | finding per project, followed by its lens identity from first report to resolution, with its `scope` (`production` or `test`) and whether policy counts it (`policy_selected`; advisory findings such as `unwrap` in test code do not count) |
 | `finding_event` | `opened`, `resolved`, `reopened` or `severity_changed`, at most one per finding and run |
 | `outcome`, `outcome_file` | defect, revert and security commits `rqlens outcomes` found, and the Rust files each touched |
 
@@ -78,8 +78,8 @@ also shows. `--project <dir>` narrows every view to one project.
 | `review_gap_kinds`, `review_gaps` | Which gaps keep making publications partial, per tool and kind, and each one? |
 | `review_tool_time`, `review_phase_time`, `review_command_time` | Where does the time go, per rqlens version? |
 | `review_repeated_work` | Which deterministic tools were rerun on unchanged inputs? |
-| `review_rules` | Per rule: how many findings were fixed, removed, explained by lens or configuration changes, or reopened, and how long fixes took |
-| `review_open_findings` | Which recommendations have stood longest? |
+| `review_rules` | Per rule: how many findings are open (all, and those policy counts), fixed, removed, explained by lens or configuration changes, or reopened, and how long fixes took |
+| `review_open_findings` | Which recommendations have stood longest? The report lists only those policy counts |
 | `review_trajectory` | How did each project's metrics move from their first recorded value? |
 | `review_outcomes` | Did defect, revert and security commits touch files the lens had flagged beforehand, compared with how many files are flagged now? |
 

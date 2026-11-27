@@ -212,13 +212,20 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     );
     let open = history(
         &db,
-        "SELECT rule_id, path, status FROM finding WHERE tool = 'reliability'",
+        "SELECT rule_id, path, status, scope, policy_selected FROM finding WHERE tool = 'reliability'",
     )?;
     assert!(
-        open.iter()
-            .any(|row| row["path"] == "src/lib.rs" && row["status"] == "open"),
+        open.iter().any(|row| row["path"] == "src/lib.rs"
+            && row["status"] == "open"
+            && row["scope"] == "production"
+            && row["policy_selected"] == 1),
         "{open:?}"
     );
+    let rules = history(
+        &db,
+        "SELECT open, open_in_policy FROM review_rules WHERE rule_id = 'rust.reliability.unwrap'",
+    )?;
+    assert_eq!(rules[0]["open_in_policy"], rules[0]["open"], "{rules:?}");
 
     // Commit times have whole seconds; the fix must land after the first run.
     std::thread::sleep(std::time::Duration::from_millis(1100));
