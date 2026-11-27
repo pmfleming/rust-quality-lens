@@ -33,7 +33,7 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 |---|---|
 | `project` | project, keyed by the repository's first root commit plus the project's directory in it (the canonical path outside Git), so clones and worktrees share a key |
 | `run` | invocation: command, arguments, revision, dirty flag, rqlens version and build, duration, `status` (`running` until it ends; `abandoned` once a later run or `rqlens runs` on the same host finds its process gone, for example after it was killed; checked on Unix only), error |
-| `run_tool` | tool publication: whether its evidence transaction committed (`published`), completeness, duration under `measure`, row count and a digest of the published rows |
+| `run_tool` | tool publication: whether its evidence transaction committed (`published`), completeness, duration under `measure`, row count and a digest of the published rows, plus `source_digest`: the measured source files by project-relative path and content. It is equal for the same code whatever the checkout, commit or uncommitted state, so it tells two dirty runs at one revision apart and matches a dirty run with the commit that later recorded its code |
 | `run_gap` | reason a publication was partial |
 | `run_metric` | project-level metric from a committed publication: findings by severity, SLOC, scores, coverage, duplication, checks, tests and more |
 | `run_module` | source file per run: hotspot measurements and line coverage |

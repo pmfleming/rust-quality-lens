@@ -106,6 +106,11 @@ pub(crate) struct RunTool {
     /// its evidence goes.
     pub(crate) config_digest: Option<String>,
     pub(crate) rustc_version: Option<String>,
+    /// Digest of the measured source files by project-relative path and
+    /// content: equal for the same code whatever the checkout, commit or
+    /// uncommitted state, so it tells two dirty states apart and matches a
+    /// dirty run with the commit that later recorded it.
+    pub(crate) source_digest: Option<String>,
 }
 
 impl Record for RunTool {

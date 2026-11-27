@@ -7,6 +7,7 @@ use turso::Value;
 
 use super::lifecycle::Seen;
 use crate::config::LensConfig;
+use crate::measurement::InputSnapshot;
 use crate::schema::{
     AdoptionCapability, Artifact, ArtifactGap, CoverageMetric, Finding, ModuleHotspot,
     RepositoryOutcome,
@@ -23,6 +24,7 @@ pub(super) struct Staged {
     pub(super) input_digest: Option<String>,
     pub(super) config_digest: Option<String>,
     pub(super) rustc_version: Option<String>,
+    pub(super) source_digest: Option<String>,
     pub(super) row_count: i64,
     pub(super) rows_digest: String,
     pub(super) gaps: Vec<(String, String)>,
@@ -173,6 +175,7 @@ const METRICS: &[(&str, &str)] = &[
 pub(super) fn capture(
     transaction: &Transaction<'_>,
     config: &LensConfig,
+    snapshot: &InputSnapshot,
     tool: &str,
 ) -> Result<Staged> {
     let artifact = transaction.rows::<Artifact>(tool)?.into_iter().next();
@@ -188,6 +191,9 @@ pub(super) fn capture(
             .map(|artifact| artifact.input_digest.clone()),
         config_digest: Some(settings_digest(config)),
         rustc_version: artifact.and_then(|artifact| artifact.rustc_version),
+        source_digest: snapshot.fingerprint["source_digest"]
+            .as_str()
+            .map(str::to_string),
         row_count,
         rows_digest,
         gaps: gaps(transaction, config, tool)?,

@@ -408,6 +408,7 @@ impl Keys {
             input_digest: staged.input_digest.clone(),
             config_digest: staged.config_digest.clone(),
             rustc_version: staged.rustc_version.clone(),
+            source_digest: staged.source_digest.clone(),
         }
     }
 
@@ -602,6 +603,7 @@ mod tests {
             input_digest: Some("input".into()),
             config_digest: Some("config".into()),
             rustc_version: None,
+            source_digest: None,
             row_count: 3,
             rows_digest: "digest".into(),
             gaps: vec![("missing".into(), "coverage".into())],

@@ -13,6 +13,7 @@ use super::schema::{Run, RunCommand, RunPhase, RunPolicy};
 use super::writer::{Message, Status, Step, work};
 use crate::command_runner::CommandOutcome;
 use crate::config::LensConfig;
+use crate::measurement::InputSnapshot;
 use crate::store::Transaction;
 
 /// How long the command waits at exit for a database that has not opened.
@@ -128,11 +129,16 @@ fn recording() -> bool {
 
 /// Captures what `tool` just inserted into `transaction`; it is recorded as
 /// project state only if the transaction commits.
-pub(crate) fn published(transaction: &Transaction<'_>, config: &LensConfig, tool: &str) {
+pub(crate) fn published(
+    transaction: &Transaction<'_>,
+    config: &LensConfig,
+    snapshot: &InputSnapshot,
+    tool: &str,
+) {
     if !recording() {
         return;
     }
-    send(match capture(transaction, config, tool) {
+    send(match capture(transaction, config, snapshot, tool) {
         Ok(staged) => Message::Staged(Box::new(staged)),
         Err(error) => Message::Problem(format!("capturing {tool} for run history: {error:#}")),
     });

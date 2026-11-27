@@ -160,7 +160,8 @@ fn each_publication_records_project_state_and_policy_outcomes() -> Result<()> {
 
     let tools = history(
         &db,
-        "SELECT t.published, t.complete, t.deterministic, t.rows_digest, t.duration_ms, m.value AS sloc \
+        "SELECT t.published, t.complete, t.deterministic, t.rows_digest, t.source_digest, t.duration_ms, \
+         m.value AS sloc \
          FROM run_tool t JOIN run_metric m ON m.run_id = t.run_id AND m.ordinal = t.ordinal \
          AND m.name = 'sloc' WHERE t.tool = 'hotspots' ORDER BY t.run_id",
     )?;
@@ -174,6 +175,12 @@ fn each_publication_records_project_state_and_policy_outcomes() -> Result<()> {
         tools[0]["rows_digest"], tools[1]["rows_digest"],
         "same inputs, same rows"
     );
+    assert!(tools[0]["source_digest"].is_string());
+    assert_eq!(
+        tools[0]["source_digest"], tools[1]["source_digest"],
+        "same code, same source digest"
+    );
+    assert_ne!(tools[1]["source_digest"], tools[2]["source_digest"]);
     assert_ne!(tools[1]["rows_digest"], tools[2]["rows_digest"]);
     assert!(tools[2]["sloc"].as_f64() > tools[1]["sloc"].as_f64());
 
