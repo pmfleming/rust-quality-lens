@@ -154,8 +154,10 @@ impl State {
         }
         match message {
             Message::Start(run) => {
+                let own = run.run_id.clone();
                 self.run = Some(*run);
-                self.save_run()
+                self.save_run()?;
+                super::abandoned::mark(&self.store, Some(&own))
             }
             Message::Project(project) => self.project(&project),
             Message::Staged(staged) => {

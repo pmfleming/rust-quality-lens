@@ -198,7 +198,8 @@ struct Section {
 const PERFORMANCE: &[Section] = &[
     Section {
         title: "Unfinished and failed runs",
-        explanation: "Runs still marked running were killed (or are running now).",
+        explanation: "abandoned: the process ended without recording an outcome (killed, or the machine \
+                      stopped); running: still running, or killed on another host.",
         view: "review_failures",
         columns: "project, command, status, runs, last_seen, error",
         condition: "",

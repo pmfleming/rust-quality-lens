@@ -32,7 +32,7 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 | Table | One row per |
 |---|---|
 | `project` | project, keyed by the repository's first root commit plus the project's directory in it (the canonical path outside Git), so clones and worktrees share a key |
-| `run` | invocation: command, arguments, revision, dirty flag, rqlens version and build, duration, `status` (`running` until it ends, so a killed run stays `running`), error |
+| `run` | invocation: command, arguments, revision, dirty flag, rqlens version and build, duration, `status` (`running` until it ends; `abandoned` once a later run or `rqlens runs` on the same host finds its process gone, for example after it was killed; checked on Unix only), error |
 | `run_tool` | tool publication: whether its evidence transaction committed (`published`), completeness, duration under `measure`, row count and a digest of the published rows |
 | `run_gap` | reason a publication was partial |
 | `run_metric` | project-level metric from a committed publication: findings by severity, SLOC, scores, coverage, duplication, checks, tests and more |
@@ -73,7 +73,7 @@ also shows. `--project <dir>` narrows every view to one project.
 
 | View | Question |
 |---|---|
-| `review_failures` | Which runs failed, panicked or never finished? |
+| `review_failures` | Which runs failed, panicked or were abandoned? |
 | `review_nondeterminism` | Did a deterministic tool publish different rows for the same inputs, configuration and build? |
 | `review_gap_kinds`, `review_gaps` | Which gaps keep making publications partial, per tool and kind, and each one? |
 | `review_tool_time`, `review_phase_time`, `review_command_time` | Where does the time go, per rqlens version? |

@@ -31,11 +31,15 @@ pub(crate) fn run(action: Option<RunsAction>) -> Result<()> {
     }
     let store = open(&path)?;
     match action {
-        RunsAction::List { limit, project } => list(&store, limit, project.as_deref()),
+        RunsAction::List { limit, project } => {
+            mark_abandoned(&store);
+            list(&store, limit, project.as_deref())
+        }
         RunsAction::Query { sql } => {
             crate::commands::print_json(&serde_json::Value::Array(store.query_json(&sql)?))
         }
         RunsAction::Report { project } => {
+            mark_abandoned(&store);
             let project = project.map(|directory| super::project::identify(&directory).project_id);
             super::review::report(&store, project.as_deref())
         }
@@ -46,6 +50,14 @@ pub(crate) fn run(action: Option<RunsAction>) -> Result<()> {
             Ok(())
         }
         RunsAction::Path => Ok(()),
+    }
+}
+
+/// Marks runs whose process is gone as `abandoned` before showing them.
+/// Reading goes on if that fails.
+fn mark_abandoned(store: &RunStore) {
+    if let Err(error) = super::abandoned::mark(store, None) {
+        eprintln!("rqlens: could not mark abandoned runs: {error:#}");
     }
 }
 

@@ -26,7 +26,9 @@ impl Record for Project {
 }
 
 /// One rqlens invocation. `status` is `running` until the command ends, then
-/// `succeeded`, `failed` or `panicked`; a run that stays `running` was killed.
+/// `succeeded`, `failed` or `panicked`. A run whose process ended without
+/// recording that (killed, or the machine stopped) becomes `abandoned` when
+/// a later run or `rqlens runs` on the same host finds the process gone.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Run {
     /// Start time and process, so ids sort by start time.
