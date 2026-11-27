@@ -286,6 +286,7 @@ fn findings(transaction: &Transaction<'_>, config: &LensConfig, tool: &str) -> R
     Ok(transaction
         .rows::<Finding>(tool)?
         .into_iter()
+        .filter(|finding| check_ran(finding.status.as_deref()))
         .map(|finding| Seen {
             path: finding
                 .path
@@ -302,6 +303,14 @@ fn findings(transaction: &Transaction<'_>, config: &LensConfig, tool: &str) -> R
             policy_selected: finding.policy_selected,
         })
         .collect())
+}
+
+/// Whether a finding with this status says something about the code. A
+/// practice check that could not run (its tool is missing, or it timed out)
+/// fails policy as a finding, but run history keeps it only as the gap its
+/// publication records; otherwise installing the tool would look like a fix.
+fn check_ran(status: Option<&str>) -> bool {
+    !matches!(status, Some("unavailable" | "timed-out"))
 }
 
 /// `text` with the project root removed from any paths it mentions, so the
@@ -365,9 +374,19 @@ fn number(value: &Value) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{relative, settings_digest, without_root};
+    use super::{check_ran, relative, settings_digest, without_root};
     use crate::config::LensConfig;
     use std::path::Path;
+
+    #[test]
+    fn checks_that_could_not_run_are_not_findings() {
+        for status in [None, Some("failed"), Some("open")] {
+            assert!(check_ran(status), "{status:?}");
+        }
+        for status in ["unavailable", "timed-out"] {
+            assert!(!check_ran(Some(status)), "{status}");
+        }
+    }
 
     #[test]
     fn settings_compare_equal_across_checkouts_and_output_directories() {

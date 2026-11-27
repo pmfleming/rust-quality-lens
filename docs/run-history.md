@@ -45,7 +45,11 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 | `finding_event` | `opened`, `resolved`, `reopened` or `severity_changed`, at most one per finding and run |
 | `outcome`, `outcome_file` | defect, revert and security commits `rqlens outcomes` found, and the Rust files each touched |
 
-Each committed publication's findings update `finding`. A finding resolves
+Each committed publication's findings update `finding`. A practice check
+that could not run (`unavailable` or `timed-out`, usually because its tool is
+not installed) still fails policy in `lens.db`, but run history keeps it only
+as its publication's gap; otherwise installing the tool would look like a fix.
+A finding resolves
 when a publication of its tool measured the finding's file fully and stops
 reporting it. A complete publication measured every file. A partial one
 measured every file except those its gaps name (`path: reason` or
