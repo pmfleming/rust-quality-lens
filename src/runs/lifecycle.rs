@@ -30,12 +30,60 @@ pub(super) struct Sighting<'a> {
     pub(super) at: &'a str,
     pub(super) build: &'a str,
     pub(super) config_digest: Option<&'a str>,
-    /// Only a complete publication shows that a finding is gone.
-    pub(super) complete: bool,
+    /// Where the publication can show that a finding is gone.
+    pub(super) scope: Scope,
+}
+
+/// The files a publication measured fully, so a finding it no longer
+/// reports there is gone. A gap is taken to affect only the file it names.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Scope {
+    /// Every file: the publication is complete.
+    Everywhere,
+    /// Every file except these, which its gaps name.
+    Except(BTreeSet<String>),
+    /// No file: a gap names no file, or completeness is unknown.
+    Nowhere,
+}
+
+impl Scope {
+    /// The scope of a publication with this completeness and these
+    /// `(kind, detail)` gaps, their paths relative to the project.
+    pub(super) fn of(complete: Option<bool>, gaps: &[(String, String)]) -> Self {
+        if complete == Some(true) {
+            return Self::Everywhere;
+        }
+        if complete.is_none() || gaps.is_empty() {
+            return Self::Nowhere;
+        }
+        gaps.iter()
+            .map(|(_, detail)| gap_file(detail).map(str::to_string))
+            .collect::<Option<BTreeSet<_>>>()
+            .map_or(Self::Nowhere, Self::Except)
+    }
+
+    fn shows_gone(&self, finding: &Finding) -> bool {
+        match self {
+            Self::Everywhere => true,
+            Self::Except(partial) => finding
+                .path
+                .as_ref()
+                .is_some_and(|path| !partial.contains(path)),
+            Self::Nowhere => false,
+        }
+    }
+}
+
+/// The Rust file a gap names: per-file gaps read `path: reason` or
+/// `path:line: reason`.
+fn gap_file(detail: &str) -> Option<&str> {
+    let (path, _) = detail.split_once(':')?;
+    path.ends_with(".rs").then_some(path)
 }
 
 /// Records which of `sighting.tool`'s findings opened, reopened, changed
-/// severity or, for a complete publication, were resolved.
+/// severity or, where the publication measured their file fully, were
+/// resolved.
 pub(super) fn follow(store: &RunStore, sighting: &Sighting<'_>, seen: Vec<Seen>) -> Result<()> {
     let known = store
         .select::<Finding>(
@@ -60,12 +108,11 @@ pub(super) fn follow(store: &RunStore, sighting: &Sighting<'_>, seen: Vec<Seen>)
             changes.report(known.get(&item.finding_id), item);
         }
     }
-    if sighting.complete {
-        known
-            .values()
-            .filter(|finding| finding.status == "open" && !reported.contains(&finding.finding_id))
-            .for_each(|finding| changes.resolve(finding));
-    }
+    known
+        .values()
+        .filter(|finding| finding.status == "open" && !reported.contains(&finding.finding_id))
+        .filter(|finding| sighting.scope.shows_gone(finding))
+        .for_each(|finding| changes.resolve(finding));
     store.upsert(&changes.findings, &[])?;
     store.upsert(&changes.events, &[])
 }
@@ -143,7 +190,8 @@ impl Changes<'_> {
         });
     }
 
-    /// An open finding the complete publication no longer reports.
+    /// An open finding the publication no longer reports in a file it
+    /// measured fully.
     fn resolve(&mut self, finding: &Finding) {
         let reason = self.resolution(finding);
         self.event(
@@ -223,7 +271,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let root = directory.path().join("project");
         std::fs::create_dir_all(root.join("src"))?;
-        for file in ["a.rs", "b.rs", "c.rs"] {
+        for file in ["a.rs", "b.rs", "c.rs", "e.rs"] {
             std::fs::write(root.join("src").join(file), "fn f() {}")?;
         }
         let store = RunStore::open(&directory.path().join("runs.db"), &SCHEMA)?.store;
@@ -239,7 +287,7 @@ mod tests {
             }],
             &[],
         )?;
-        let sight = |run_id: &str, build: &str, complete: bool, items: Vec<Seen>| -> Result<()> {
+        let sight = |run_id: &str, build: &str, scope: Scope, items: Vec<Seen>| -> Result<()> {
             run(&store, run_id)?;
             let sighting = Sighting {
                 project_id: "p",
@@ -249,36 +297,62 @@ mod tests {
                 at: run_id,
                 build,
                 config_digest: Some("config"),
-                complete,
+                scope,
             };
             follow(&store, &sighting, items)
         };
+        let pathless = Seen {
+            path: None,
+            ..seen("F", "", "warning")
+        };
+        let gap = |detail: &str| vec![("unsupported".to_string(), detail.to_string())];
         sight(
             "r1",
             "b1",
-            true,
+            Scope::Everywhere,
             vec![
                 seen("A", "src/a.rs", "warning"),
                 seen("B", "src/b.rs", "warning"),
                 seen("C", "src/c.rs", "warning"),
                 seen("D", "src/a.rs", "warning"),
+                seen("E", "src/e.rs", "warning"),
+                pathless.clone(),
             ],
         )?;
         std::fs::write(root.join("src/b.rs"), "fn f() -> u8 { 1 }")?;
         std::fs::remove_file(root.join("src/c.rs"))?;
-        sight("r2", "b1", true, vec![seen("A", "src/a.rs", "warning")])?;
-        // A partial run cannot show that A is gone.
-        sight("r3", "b1", false, Vec::new())?;
+        sight(
+            "r2",
+            "b1",
+            Scope::Everywhere,
+            vec![
+                seen("A", "src/a.rs", "warning"),
+                seen("E", "src/e.rs", "warning"),
+                pathless,
+            ],
+        )?;
+        // A partial run resolves findings only in the files it measured
+        // fully: E, but not A in the partial a.rs, nor F, which has no file.
+        let partial = Scope::of(Some(false), &gap("src/a.rs:3: unexpanded macro"));
+        sight("r3", "b1", partial, Vec::new())?;
+        // A gap that names no file leaves nothing resolvable.
+        let nowhere = Scope::of(Some(false), &gap("3 files used path-based identity"));
+        sight("r3b", "b1", nowhere, Vec::new())?;
         sight(
             "r4",
             "b1",
-            true,
+            Scope::Everywhere,
             vec![
                 seen("A", "src/a.rs", "warning"),
                 seen("B", "src/b.rs", "warning"),
             ],
         )?;
-        sight("r5", "b2", true, vec![seen("B", "src/b.rs", "error")])?;
+        sight(
+            "r5",
+            "b2",
+            Scope::Everywhere,
+            vec![seen("B", "src/b.rs", "error")],
+        )?;
 
         let state = store.query_json(
             "SELECT finding_id, status, resolution, first_run_id, last_run_id, severity \
@@ -305,6 +379,8 @@ mod tests {
                 "B open - r1..r5 error",
                 "C resolved removed r1..r1 warning",
                 "D resolved other_change r1..r1 warning",
+                "E resolved other_change r1..r2 warning",
+                "F resolved other_change r1..r2 warning",
             ]
         );
         let events = store.query_json(
@@ -324,6 +400,49 @@ mod tests {
                 "B:r5:severity_changed:"
             ]
         );
+        let resolved_in = store.query_json(
+            "SELECT finding_id || ':' || resolved_run_id AS e FROM finding \
+             WHERE finding_id IN ('E', 'F') ORDER BY finding_id",
+        )?;
+        let resolved_in = resolved_in
+            .iter()
+            .filter_map(|row| row["e"].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(resolved_in, ["E:r3", "F:r4"]);
         Ok(())
+    }
+
+    #[test]
+    fn a_partial_publication_covers_the_files_its_gaps_do_not_name() {
+        let gaps = |details: &[&str]| {
+            details
+                .iter()
+                .map(|detail| ("unsupported".to_string(), detail.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(Scope::of(Some(true), &gaps(&["x"])), Scope::Everywhere);
+        assert_eq!(Scope::of(None, &[]), Scope::Nowhere);
+        assert_eq!(
+            Scope::of(Some(false), &[]),
+            Scope::Nowhere,
+            "partial for an unrecorded reason"
+        );
+        assert_eq!(
+            Scope::of(
+                Some(false),
+                &gaps(&["src/a.rs: helper lacks counts", "src/b.rs:12: macro"])
+            ),
+            Scope::Except(["src/a.rs".to_string(), "src/b.rs".to_string()].into())
+        );
+        assert_eq!(
+            Scope::of(
+                Some(false),
+                &gaps(&[
+                    "src/a.rs: macro",
+                    "semantic identity is incomplete: 3 references"
+                ])
+            ),
+            Scope::Nowhere
+        );
     }
 }

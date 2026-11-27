@@ -9,7 +9,7 @@ use anyhow::Result;
 use turso::Value;
 
 use super::capture::{ProjectRef, Staged, deterministic};
-use super::lifecycle::{Seen, Sighting, follow};
+use super::lifecycle::{Scope, Seen, Sighting, follow};
 use super::project::{Identity, identify};
 use super::schema::{
     Outcome, OutcomeFile, Project, Run, RunCapability, RunCommand, RunGap, RunMetric, RunModule,
@@ -306,6 +306,7 @@ impl State {
             ordinal: self.ordinal,
         };
         let tool = keys.tool(&staged, published);
+        let scope = Scope::of(staged.complete, &staged.gaps);
         let gaps = std::mem::take(&mut staged.gaps)
             .into_iter()
             .zip(0..)
@@ -321,7 +322,7 @@ impl State {
             at: &at,
             build: &build,
             config_digest: tool.config_digest.as_deref(),
-            complete: tool.complete == Some(true),
+            scope,
         };
         let state = ProjectState::of(&keys, &identity, staged);
         self.store.transaction(|store| {

@@ -86,7 +86,7 @@ pub(crate) fn publish_in(
         );
         crate::findings::rows::projected_rows(config, file, document).insert(transaction, tool)?;
     }
-    crate::runs::published(transaction, config, snapshot, tool);
+    crate::runs::published(transaction, config, tool);
     Ok(())
 }
 

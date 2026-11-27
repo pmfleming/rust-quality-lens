@@ -46,15 +46,20 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 | `outcome`, `outcome_file` | defect, revert and security commits `rqlens outcomes` found, and the Rust files each touched |
 
 Each committed publication's findings update `finding`. A finding resolves
-only when a **complete** publication of its tool stops reporting it; a partial
-one never resolves anything. The resolution records the likely reason, in
-this order of precedence:
+when a publication of its tool measured the finding's file fully and stops
+reporting it. A complete publication measured every file. A partial one
+measured every file except those its gaps name (`path: reason` or
+`path:line: reason`), so a gap is taken to affect only its own file. If any gap
+names no file, the publication resolves nothing, and neither does a partial
+one that recorded no gaps. Findings without a file resolve only in a complete
+publication. The resolution records the likely reason, in this order of
+precedence:
 
 | Resolution | Meaning |
 |---|---|
 | `removed` | its file no longer exists |
 | `lens_changed` | a different rqlens build ran; not credited to the project |
-| `config_changed` | the project's configuration changed; not credited to the project |
+| `config_changed` | the project's settings changed; not credited to the project. Settings exclude the checkout's location and the evidence directory, so a copy measured with otherwise equal settings is not a change. They include the lens configuration, the compilation environment and compilation configuration files inside the project, but not those outside it, such as `~/.cargo/config.toml` |
 | `fixed` | its file's contents changed |
 | `other_change` | none of the above: for example a fix in another file, or a flaky finding |
 
@@ -130,6 +135,10 @@ first day, and no defect commit has landed since recording began.
   appears as a resolution (`fixed` or `removed`) plus a new finding.
 - `fixed` means the file changed, not that the change was made in response to
   the finding.
+- Resolving file by file assumes that a gap affects only the file it names. A
+  finding hidden by a gap in another file, for example an item made public
+  through an unexpanded macro elsewhere, is recorded as resolved
+  (`other_change`, or `fixed` if its own file changed too).
 
 ## Spike results (Turso 0.8.3)
 

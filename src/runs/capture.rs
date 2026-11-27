@@ -7,7 +7,6 @@ use turso::Value;
 
 use super::lifecycle::Seen;
 use crate::config::LensConfig;
-use crate::measurement::InputSnapshot;
 use crate::schema::{
     AdoptionCapability, Artifact, ArtifactGap, CoverageMetric, Finding, ModuleHotspot,
     RepositoryOutcome,
@@ -174,12 +173,10 @@ const METRICS: &[(&str, &str)] = &[
 pub(super) fn capture(
     transaction: &Transaction<'_>,
     config: &LensConfig,
-    snapshot: &InputSnapshot,
     tool: &str,
 ) -> Result<Staged> {
     let artifact = transaction.rows::<Artifact>(tool)?.into_iter().next();
     let (row_count, rows_digest) = transaction.digest(tool);
-    let text = |key: &str| snapshot.fingerprint[key].as_str().map(str::to_string);
     Ok(Staged {
         transaction: transaction.id(),
         tool: tool.to_string(),
@@ -189,7 +186,7 @@ pub(super) fn capture(
         input_digest: artifact
             .as_ref()
             .map(|artifact| artifact.input_digest.clone()),
-        config_digest: text("config_digest"),
+        config_digest: Some(settings_digest(config)),
         rustc_version: artifact.and_then(|artifact| artifact.rustc_version),
         row_count,
         rows_digest,
@@ -208,6 +205,40 @@ pub(super) fn capture(
         outcomes: owned_rows::<RepositoryOutcome>(transaction, tool, "repository-outcomes")?,
         duration_ms: None,
     })
+}
+
+/// Digest of the project's settings that ignores where it is checked out
+/// and where its evidence goes, so a clone or copy measured with otherwise
+/// equal settings compares equal. Unlike the fingerprint's `config_digest`,
+/// it keeps only the compilation configuration files inside the project;
+/// a change to one outside it (such as `~/.cargo/config.toml`) is not seen.
+fn settings_digest(config: &LensConfig) -> String {
+    let mut settings = serde_json::to_value(config).unwrap_or_default();
+    if let Some(settings) = settings.as_object_mut() {
+        settings.remove("project_root");
+    }
+    let context = crate::lint_profiles::execution_context(&config.project_root);
+    let root = crate::util::normalize_slashes(&config.project_root);
+    let files = context["configuration_files"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(path, digest)| {
+            let path = crate::util::normalize_slashes(std::path::Path::new(path));
+            Some((
+                path.strip_prefix(&format!("{root}/"))?.to_string(),
+                digest.clone(),
+            ))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let text = serde_json::json!({
+        "settings": settings,
+        "environment": context["environment"],
+        "registry_digest": context["registry_digest"],
+        "project_files": files,
+    })
+    .to_string();
+    crate::util::stable_hash(&without_root(config, &text))
 }
 
 /// `tool`'s rows of `T` when `tool` is `owner`, the only tool that fills it.
@@ -332,7 +363,19 @@ fn number(value: &Value) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{relative, without_root};
+    use super::{relative, settings_digest, without_root};
+    use crate::config::LensConfig;
+    use std::path::Path;
+
+    #[test]
+    fn settings_compare_equal_across_checkouts_and_output_directories() {
+        let first = LensConfig::test_config("p", Path::new("/work/p"));
+        let mut copy = LensConfig::test_config("p", Path::new("/elsewhere/copy"));
+        copy.output_dir = "/elsewhere/evidence".into();
+        assert_eq!(settings_digest(&first), settings_digest(&copy));
+        copy.identity_offline = !copy.identity_offline;
+        assert_ne!(settings_digest(&first), settings_digest(&copy));
+    }
 
     #[test]
     fn paths_are_kept_relative_to_the_project() {

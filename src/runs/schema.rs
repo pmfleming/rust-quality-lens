@@ -100,6 +100,8 @@ pub(crate) struct RunTool {
     /// Digest of every published row in order, without wall-clock columns.
     pub(crate) rows_digest: String,
     pub(crate) input_digest: Option<String>,
+    /// The project's settings, ignoring where it is checked out and where
+    /// its evidence goes.
     pub(crate) config_digest: Option<String>,
     pub(crate) rustc_version: Option<String>,
 }
@@ -182,8 +184,8 @@ impl Record for RunPolicy {
 }
 
 /// A finding the lens reported for a project, followed across runs by its
-/// lens identity. `status` is `open` while the latest complete run of its
-/// tool still reports it, then `resolved`.
+/// lens identity. `status` is `open` until a run of its tool that measured
+/// its file fully stops reporting it, then `resolved`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Finding {
     pub(crate) project_id: String,
