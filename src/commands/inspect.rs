@@ -24,7 +24,14 @@ pub(super) fn run(command: Commands) -> Result<()> {
                 Some(directory) => directory,
                 None => LensConfig::load(args.config)?.output_dir,
             };
-            let rows = crate::store::Store::open(&directory)?.query_json(&args.sql)?;
+            let rows = crate::store::Store::open(&directory)?
+                .query_json(&args.sql)
+                .map_err(|error| {
+                    crate::store::hint_unknown_names(
+                        error,
+                        "`rqlens schema` lists the evidence tables and their columns",
+                    )
+                })?;
             print_json(&serde_json::Value::Array(rows))
         }
         Commands::Schema => {

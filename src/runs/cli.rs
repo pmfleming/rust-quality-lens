@@ -36,7 +36,13 @@ pub(crate) fn run(action: Option<RunsAction>) -> Result<()> {
             list(&store, limit, project.as_deref())
         }
         RunsAction::Query { sql } => {
-            crate::commands::print_json(&serde_json::Value::Array(store.query_json(&sql)?))
+            let rows = store.query_json(&sql).map_err(|error| {
+                crate::store::hint_unknown_names(
+                    error,
+                    "`SELECT name, columns FROM schema_object` lists the run-history tables and their columns",
+                )
+            })?;
+            crate::commands::print_json(&serde_json::Value::Array(rows))
         }
         RunsAction::Report { project } => {
             mark_abandoned(&store);

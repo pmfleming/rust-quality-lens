@@ -47,6 +47,15 @@ fn runs_are_recorded_with_their_project_and_outcome() -> Result<()> {
     assert!(measured.status.success());
     let failed = recorded(&project, &db, &["query", "SELECT no_such_column"])?;
     assert!(!failed.status.success(), "the failing query still fails");
+    let queried = recorded(
+        &project,
+        &db,
+        &["query", "SELECT COUNT(*) AS n FROM artifact"],
+    )?;
+    assert!(
+        queried.status.success(),
+        "a query that works is not recorded"
+    );
 
     let rows = history(
         &db,
@@ -68,9 +77,9 @@ fn runs_are_recorded_with_their_project_and_outcome() -> Result<()> {
     assert!(rows[0]["ended_at"].is_string() && rows[0]["duration_ms"].is_i64());
     assert_eq!(rows[1]["status"], "failed");
     assert!(
-        rows[1]["error"]
-            .as_str()
-            .is_some_and(|error| error.contains("no_such_column")),
+        rows[1]["error"].as_str().is_some_and(
+            |error| error.contains("no_such_column") && error.contains("`rqlens schema` lists")
+        ),
         "{rows:?}"
     );
     assert_eq!(

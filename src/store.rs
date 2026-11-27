@@ -435,6 +435,17 @@ pub(crate) fn placeholders(count: usize) -> String {
 /// A query's column names and raw rows.
 pub(crate) type QueryRows = (Vec<String>, Vec<Vec<Value>>);
 
+/// Points a query that named an unknown table or column at where the
+/// schema is listed; other errors pass through unchanged.
+pub(crate) fn hint_unknown_names(error: anyhow::Error, hint: &str) -> anyhow::Error {
+    let text = format!("{error:#}");
+    if text.contains("no such table") || text.contains("no such column") {
+        error.context(format!("unknown table or column; {hint}"))
+    } else {
+        error
+    }
+}
+
 /// Runs `sql` with positional parameters, collecting every row.
 pub(crate) fn query_values(
     connection: &Connection,

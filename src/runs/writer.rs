@@ -231,6 +231,13 @@ impl State {
     ) -> Result<()> {
         // A transaction that never ended published nothing.
         self.settle(None, false)?;
+        // A query that worked only read evidence; keep the ones that failed,
+        // which show where the schema surprised someone.
+        if status == Status::Succeeded
+            && self.run.as_ref().is_some_and(|run| run.command == "query")
+        {
+            return self.forget();
+        }
         if let Some(run) = self.run.as_mut() {
             run.ended_at = Some(ended_at);
             run.duration_ms = Some(duration_ms);

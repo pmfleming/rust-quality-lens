@@ -26,7 +26,11 @@ reviewed later. It is a reference record only.
 ## What is recorded
 
 Typed STRICT tables with declared primary and foreign keys, so TursoBench's
-relationship view shows how they connect. `rqlens runs query` reads them with
+relationship view shows how they connect. Every run is kept except an
+`rqlens query` that succeeds: it only reads evidence, and such queries
+outnumbered all other runs. A failed query is kept, since it shows a table or
+column someone expected; an unknown name in `rqlens query` or
+`rqlens runs query` points at where the schema is listed. `rqlens runs query` reads them with
 SQL; column comments live on the row structs in `src/runs/schema.rs`.
 
 | Table | One row per |
