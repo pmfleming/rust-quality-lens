@@ -46,7 +46,7 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 | `run_phase` | internal step: `config`, `fingerprint`, `source-facts`, `helper-build`, `semantic-identity` (with cache hit or miss), `evidence-lock-wait`, `evidence-commit` |
 | `run_command` | child process: program, arguments, status, exit code, duration |
 | `finding` | finding per project, followed by its lens identity from first report to resolution, with its `scope` (`production` or `test`) and whether policy counts it (`policy_selected`; advisory findings such as `unwrap` in test code do not count) |
-| `finding_event` | `opened`, `resolved`, `reopened` or `severity_changed`, at most one per finding and run |
+| `finding_event` | `opened`, `resolved`, `reopened` or `severity-changed`, at most one per finding and run |
 | `outcome`, `outcome_file` | defect, revert and security commits `rqlens outcomes` found, and the Rust files each touched |
 
 Each committed publication's findings update `finding`. A practice check
@@ -66,10 +66,10 @@ precedence:
 | Resolution | Meaning |
 |---|---|
 | `removed` | its file no longer exists |
-| `lens_changed` | a different rqlens build ran; not credited to the project |
-| `config_changed` | the project's settings changed; not credited to the project. Settings exclude the checkout's location and the evidence directory, so a copy measured with otherwise equal settings is not a change. They include the lens configuration, the compilation environment and compilation configuration files inside the project, but not those outside it, such as `~/.cargo/config.toml` |
+| `lens-changed` | a different rqlens build ran; not credited to the project |
+| `config-changed` | the project's settings changed; not credited to the project. Settings exclude the checkout's location and the evidence directory, so a copy measured with otherwise equal settings is not a change. They include the lens configuration, the compilation environment and compilation configuration files inside the project, but not those outside it, such as `~/.cargo/config.toml` |
 | `fixed` | its file's contents changed |
-| `other_change` | none of the above: for example a fix in another file, or a flaky finding |
+| `other-change` | none of the above: for example a fix in another file, or a flaky finding |
 
 Row digests skip `measured_at`, `generated_at` and `duration_ms`, the
 execution provenance `contracts/determinism.md` allows to differ.
@@ -146,7 +146,7 @@ first day, and no defect commit has landed since recording began.
 - Resolving file by file assumes that a gap affects only the file it names. A
   finding hidden by a gap in another file, for example an item made public
   through an unexpanded macro elsewhere, is recorded as resolved
-  (`other_change`, or `fixed` if its own file changed too).
+  (`other-change`, or `fixed` if its own file changed too).
 
 ## Spike results (Turso 0.8.3)
 

@@ -422,4 +422,75 @@ const INDEXES: &[Derived] = &[
         name: "finding_tool",
         sql: "CREATE INDEX finding_tool ON finding(project_id, tool, status)",
     },
+    Derived {
+        kind: "index",
+        name: "finding_path",
+        sql: "CREATE INDEX finding_path ON finding(project_id, path)",
+    },
+    Derived {
+        kind: "index",
+        name: "run_module_path",
+        sql: "CREATE INDEX run_module_path ON run_module(project_id, path)",
+    },
+];
+
+/// Values of `finding.status`.
+pub(crate) mod finding_status {
+    pub(crate) const OPEN: &str = "open";
+    pub(crate) const RESOLVED: &str = "resolved";
+    #[cfg(test)]
+    pub(crate) const ALL: &[&str] = &[OPEN, RESOLVED];
+}
+
+/// Values of `finding_event.kind`.
+pub(crate) mod event_kind {
+    pub(crate) const OPENED: &str = "opened";
+    pub(crate) const RESOLVED: &str = "resolved";
+    pub(crate) const REOPENED: &str = "reopened";
+    pub(crate) const SEVERITY_CHANGED: &str = "severity-changed";
+    #[cfg(test)]
+    pub(crate) const ALL: &[&str] = &[OPENED, RESOLVED, REOPENED, SEVERITY_CHANGED];
+}
+
+/// Values of `finding.resolution` and `finding_event.resolution`, in order
+/// of precedence.
+pub(crate) mod resolution {
+    pub(crate) const REMOVED: &str = "removed";
+    pub(crate) const LENS_CHANGED: &str = "lens-changed";
+    pub(crate) const CONFIG_CHANGED: &str = "config-changed";
+    pub(crate) const FIXED: &str = "fixed";
+    pub(crate) const OTHER_CHANGE: &str = "other-change";
+    #[cfg(test)]
+    pub(crate) const ALL: &[&str] = &[REMOVED, LENS_CHANGED, CONFIG_CHANGED, FIXED, OTHER_CHANGE];
+}
+
+/// The values of each enumerated text column the review views compare
+/// against. The columns are free text, so a view comparing against a
+/// misspelt value would silently count nothing; a test checks every literal
+/// the views compare a column with against this list.
+#[cfg(test)]
+pub(crate) const VOCABULARY: &[(&str, &str, &[&str])] = &[
+    // `running` from the recorder, `abandoned` from `abandoned::mark`, the
+    // rest from `writer::Status`.
+    (
+        "run",
+        "status",
+        &["running", "succeeded", "failed", "panicked", "abandoned"],
+    ),
+    // `CommandStatus`.
+    (
+        "run_command",
+        "status",
+        &["passed", "failed", "unavailable", "timed-out"],
+    ),
+    ("finding", "status", finding_status::ALL),
+    ("finding", "resolution", resolution::ALL),
+    ("finding_event", "kind", event_kind::ALL),
+    ("finding_event", "resolution", resolution::ALL),
+    // The hotspots producer's `risk_level`.
+    (
+        "run_module",
+        "risk_level",
+        &["normal", "watch", "high", "extreme", "unknown"],
+    ),
 ];

@@ -124,8 +124,8 @@ pub(super) const VIEWS: &[Derived] = &[
          SUM(f.status = 'open') AS open, \
          SUM(f.status = 'open' AND COALESCE(f.policy_selected, 1) = 1) AS open_in_policy, \
          SUM(f.resolution = 'fixed') AS fixed, \
-         SUM(f.resolution = 'removed') AS removed, SUM(f.resolution = 'config_changed') AS config_changed, \
-         SUM(f.resolution = 'lens_changed') AS lens_changed, SUM(f.resolution = 'other_change') AS other_change, \
+         SUM(f.resolution = 'removed') AS removed, SUM(f.resolution = 'config-changed') AS config_changed, \
+         SUM(f.resolution = 'lens-changed') AS lens_changed, SUM(f.resolution = 'other-change') AS other_change, \
          ROUND(AVG(CASE WHEN f.resolution = 'fixed' \
          THEN julianday(f.resolved_at) - julianday(f.first_seen) END), 1) AS days_to_fix, \
          (SELECT COUNT(*) FROM finding_event e JOIN finding g \
@@ -483,4 +483,94 @@ pub(super) fn prune(store: &RunStore, days: u32) -> Result<Vec<(&'static str, i6
         }
         Ok(removed)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VIEWS;
+    use crate::command_runner::CommandStatus;
+    use crate::runs::schema::VOCABULARY;
+    use anyhow::{Context, Result, ensure};
+    use regex::Regex;
+    use std::collections::BTreeMap;
+
+    fn values(table: &str, column: &str) -> Option<&'static [&'static str]> {
+        VOCABULARY
+            .iter()
+            .find(|(t, c, _)| *t == table && *c == column)
+            .map(|(_, _, values)| *values)
+    }
+
+    /// The views compare free-text columns with literals; a misspelt or
+    /// renamed value would make them count nothing without any error.
+    #[test]
+    fn views_compare_columns_only_with_values_they_hold() -> Result<()> {
+        let source = Regex::new(r"\b(?:FROM|JOIN) (\w+) (\w+)\b")?;
+        let compared = Regex::new(r"\b(\w+)\.(\w+) (?:=|<>|!=) '([^']*)'")?;
+        let listed = Regex::new(r"\b(\w+)\.(\w+) IN \(([^)]*)\)")?;
+        let literal = Regex::new(r"'([^']*)'")?;
+        let any_comparison = Regex::new(r"(?:=|<>|!=) '")?;
+        let mut checked = 0;
+        for view in VIEWS {
+            let mut aliases = BTreeMap::new();
+            for found in source.captures_iter(view.sql) {
+                let (_, [table, alias]) = found.extract();
+                let earlier = aliases.insert(alias, table);
+                ensure!(
+                    earlier.is_none_or(|earlier| earlier == table),
+                    "{}: alias {alias} names two tables",
+                    view.name
+                );
+            }
+            let mut comparisons = Vec::new();
+            for found in compared.captures_iter(view.sql) {
+                let (_, [alias, column, value]) = found.extract();
+                comparisons.push((alias, column, vec![value]));
+            }
+            ensure!(
+                comparisons.len() == any_comparison.find_iter(view.sql).count(),
+                "{}: compares a literal with something other than alias.column",
+                view.name
+            );
+            for found in listed.captures_iter(view.sql) {
+                let (_, [alias, column, list]) = found.extract();
+                let items = literal
+                    .captures_iter(list)
+                    .map(|item| item.extract::<1>().1[0]);
+                comparisons.push((alias, column, items.collect()));
+            }
+            for (alias, column, compared_with) in comparisons {
+                let table = aliases
+                    .get(alias)
+                    .with_context(|| format!("{}: unknown alias {alias}", view.name))?;
+                let known = values(table, column).with_context(|| {
+                    format!("{}: {table}.{column} is missing from VOCABULARY", view.name)
+                })?;
+                for value in compared_with {
+                    ensure!(
+                        known.contains(&value),
+                        "{}: {table}.{column} never holds '{value}'",
+                        view.name
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        ensure!(checked > 0, "found no comparisons to check");
+        Ok(())
+    }
+
+    #[test]
+    fn every_command_status_is_in_the_vocabulary() -> Result<()> {
+        let known = values("run_command", "status").context("run_command.status")?;
+        for status in [
+            CommandStatus::Passed,
+            CommandStatus::Failed,
+            CommandStatus::Unavailable,
+            CommandStatus::TimedOut,
+        ] {
+            ensure!(known.contains(&status.as_str()), "{status:?}");
+        }
+        Ok(())
+    }
 }

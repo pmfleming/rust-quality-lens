@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use turso::Value;
 
-use super::schema::{Finding, FindingEvent};
+use super::schema::{Finding, FindingEvent, event_kind, finding_status, resolution};
 use super::store::RunStore;
 
 /// A finding as one publication reported it.
@@ -112,7 +112,9 @@ pub(super) fn follow(store: &RunStore, sighting: &Sighting<'_>, seen: Vec<Seen>)
     }
     known
         .values()
-        .filter(|finding| finding.status == "open" && !reported.contains(&finding.finding_id))
+        .filter(|finding| {
+            finding.status == finding_status::OPEN && !reported.contains(&finding.finding_id)
+        })
         .filter(|finding| sighting.scope.shows_gone(finding))
         .for_each(|finding| changes.resolve(finding));
     store.upsert(&changes.findings, &[])?;
@@ -153,9 +155,11 @@ impl Changes<'_> {
     /// A finding the publication reported, `previous` as last recorded.
     fn report(&mut self, previous: Option<&Finding>, item: Seen) {
         let kind = match previous {
-            None => Some("opened"),
-            Some(finding) if finding.status != "open" => Some("reopened"),
-            Some(finding) if finding.severity != item.severity => Some("severity_changed"),
+            None => Some(event_kind::OPENED),
+            Some(finding) if finding.status != finding_status::OPEN => Some(event_kind::REOPENED),
+            Some(finding) if finding.severity != item.severity => {
+                Some(event_kind::SEVERITY_CHANGED)
+            }
             Some(_) => None,
         };
         if let Some(kind) = kind {
@@ -179,7 +183,7 @@ impl Changes<'_> {
             module_key: item.module_key,
             message: item.message,
             identity_version: item.identity_version,
-            status: "open".into(),
+            status: finding_status::OPEN.into(),
             first_run_id,
             first_seen,
             last_run_id: sighting.run_id.into(),
@@ -200,12 +204,12 @@ impl Changes<'_> {
         let reason = self.resolution(finding);
         self.event(
             &finding.finding_id,
-            "resolved",
+            event_kind::RESOLVED,
             &finding.severity,
             Some(reason),
         );
         self.findings.push(Finding {
-            status: "resolved".into(),
+            status: finding_status::RESOLVED.into(),
             resolved_run_id: Some(self.sighting.run_id.into()),
             resolved_at: Some(self.sighting.at.into()),
             resolution: Some(reason.into()),
@@ -220,17 +224,19 @@ impl Changes<'_> {
         if let Some(path) = &finding.path
             && !sighting.root.join(path).exists()
         {
-            return "removed";
+            return resolution::REMOVED;
         }
         if finding.last_build != sighting.build {
-            return "lens_changed";
+            return resolution::LENS_CHANGED;
         }
         if finding.last_config_digest.as_deref() != sighting.config_digest {
-            return "config_changed";
+            return resolution::CONFIG_CHANGED;
         }
         match (&finding.path, &finding.path_digest) {
-            (Some(path), Some(before)) if self.digest(path).as_ref() != Some(before) => "fixed",
-            _ => "other_change",
+            (Some(path), Some(before)) if self.digest(path).as_ref() != Some(before) => {
+                resolution::FIXED
+            }
+            _ => resolution::OTHER_CHANGE,
         }
     }
 }
@@ -381,12 +387,12 @@ mod tests {
         assert_eq!(
             state,
             [
-                "A resolved lens_changed r1..r4 warning",
+                "A resolved lens-changed r1..r4 warning",
                 "B open - r1..r5 error",
                 "C resolved removed r1..r1 warning",
-                "D resolved other_change r1..r1 warning",
-                "E resolved other_change r1..r2 warning",
-                "F resolved other_change r1..r2 warning",
+                "D resolved other-change r1..r1 warning",
+                "E resolved other-change r1..r2 warning",
+                "F resolved other-change r1..r2 warning",
             ]
         );
         let events = store.query_json(
@@ -403,7 +409,7 @@ mod tests {
                 "B:r1:opened:",
                 "B:r2:resolved:fixed",
                 "B:r4:reopened:",
-                "B:r5:severity_changed:"
+                "B:r5:severity-changed:"
             ]
         );
         let resolved_in = store.query_json(
