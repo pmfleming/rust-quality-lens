@@ -1,8 +1,8 @@
 //! End-to-end authored documentation/safety evidence and abstention regressions.
 #[path = "support/evidence.rs"]
-mod evidence;
+pub mod evidence;
 #[path = "support/project.rs"]
-mod project;
+pub mod project;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::fs;

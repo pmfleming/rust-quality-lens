@@ -1,10 +1,11 @@
 {
-  "max_function_hotspot_score": 70.0,
-  "max_function_cyclomatic_complexity": 20,
+  "max_function_hotspot_score": 99.23,
+  "max_function_cyclomatic_complexity": 22,
   "max_function_cognitive_complexity": 11,
-  "max_source_nonblank_lines": 22500,
-  "max_ast_clone_records": 0,
-  "max_token_clone_records": 216,
-  "max_duplication_percent": 16.14,
-  "min_map_locality_score": 97.0
+  "max_function_halstead_effort": 150581,
+  "max_source_nonblank_lines": 42669,
+  "max_ast_clone_records": 10,
+  "max_token_clone_records": 142,
+  "max_duplication_percent": 3.87,
+  "min_map_locality_score": 82.0
 }

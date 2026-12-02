@@ -3,9 +3,9 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::coverage::Stored;
 use crate::config::LensConfig;
 use crate::contracts::InputStatus;
+use crate::evidence::coverage;
 use crate::facts::{FileFacts, RunContext, TestFact, TestStatus, resolve_dependency, run_tests};
 use crate::measurement::{
     Produced, RULESET_ID, RULESET_VERSION, Rows, classify_path, module_for_path,
@@ -34,16 +34,17 @@ pub(super) fn produce(
         .filter(|fact| fact.parse_status == "ok")
         .map(|fact| fact.module_key.clone())
         .collect::<BTreeSet<_>>();
-    let coverage = Stored::load(evidence, &context.snapshot.fingerprint);
-    if coverage.state.status == InputStatus::Stale {
+    let coverage = coverage::state(evidence, &context.snapshot.fingerprint);
+    if coverage.status == InputStatus::Stale {
         mark_stale_coverage(&mut confidence);
     }
     // Modules with executed lines in fresh aggregate coverage.
-    let covered = coverage
-        .files
-        .iter()
-        .filter(|file| file.covered > 0)
-        .collect::<Vec<_>>();
+    let mut covered = if coverage.status == InputStatus::Available {
+        coverage::file_metrics(evidence)?
+    } else {
+        Vec::new()
+    };
+    covered.retain(|file| file.covered > 0);
     let covered_modules = covered
         .iter()
         .filter_map(|file| file.module_key.as_deref())

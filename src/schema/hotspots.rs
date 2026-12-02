@@ -3,7 +3,7 @@ use crate::store::Table;
 use serde::{Deserialize, Serialize};
 
 /// One measured source file.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ModuleHotspot {
     pub(crate) path: String,
     pub(crate) module_key: String,

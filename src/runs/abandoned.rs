@@ -49,8 +49,9 @@ fn process_gone(_pid: i64) -> bool {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::*;
+    use super::{RunStore, mark};
     use crate::runs::schema::{Run, SCHEMA};
+    use anyhow::Result;
 
     #[test]
     fn runs_of_ended_processes_are_abandoned_and_live_ones_kept() -> Result<()> {

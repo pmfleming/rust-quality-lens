@@ -56,8 +56,9 @@ fn hotspot_rows(fact: &FileFacts, sink: &mut Sink<'_>) {
         }
         return;
     }
-    let module = module_row(fact);
-    sink.components.extend(module_components(fact, &module));
+    let terms = module_terms(fact);
+    let module = module_row(fact, &terms);
+    sink.components.extend(module_components(&module, &terms));
     if let Some(metrics) = &fact.source.halstead {
         sink.halstead
             .push(Halstead::new("module", &module.path, &module.path, metrics));
@@ -205,8 +206,7 @@ fn module_terms(fact: &FileFacts) -> ModuleTerms {
     }
 }
 
-fn module_components(fact: &FileFacts, module: &ModuleHotspot) -> Vec<ScoreComponent> {
-    let terms = module_terms(fact);
+fn module_components(module: &ModuleHotspot, terms: &ModuleTerms) -> Vec<ScoreComponent> {
     [
         ("max_function_score", terms.maximum, 0.55),
         ("p95_function_score", terms.p95, 0.25),
@@ -243,8 +243,7 @@ fn complexity(functions: &[FunctionFact], metric: fn(&FunctionFact) -> usize) ->
     }
 }
 
-fn module_row(fact: &FileFacts) -> ModuleHotspot {
-    let terms = module_terms(fact);
+fn module_row(fact: &FileFacts, terms: &ModuleTerms) -> ModuleHotspot {
     let sloc = fact.source.source_nonblank_line_count;
     let score =
         round2(terms.maximum * 0.55 + terms.p95 * 0.25 + terms.mean * 0.10 + terms.size * 0.50);
@@ -313,25 +312,13 @@ fn base_module_row(fact: &FileFacts) -> ModuleHotspot {
         line_count: fact.source.source_line_count,
         sloc: fact.source.source_nonblank_line_count,
         cloc: fact.source.source_comment_line_count,
-        nom_fn: None,
-        function_count: None,
-        cyclomatic_sum: None,
-        cyclomatic_average: None,
-        cyclomatic_max: None,
-        cognitive_sum: None,
-        cognitive_average: None,
-        cognitive_max: None,
-        max_function_score: None,
-        p95_function_score: None,
-        mean_function_score: None,
-        score: None,
         size_score: round2((fact.source.source_nonblank_line_count as f64 / 10.0).min(20.0)),
         risk_level: "unknown".into(),
         signals: "syntax unavailable".into(),
-        complexity_density: None,
         parse_status: fact.parse_status.clone(),
         syntax_backend: fact.syntax_backend.clone(),
         syntax_error_count: fact.syntax_error_count,
+        ..ModuleHotspot::default()
     }
 }
 

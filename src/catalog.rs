@@ -3,14 +3,10 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 pub(crate) fn print_catalog(config: &LensConfig) -> Result<()> {
+    let file = crate::store::FILE_NAME;
     let tasks: Vec<Value> = task_definitions()
         .into_iter()
         .map(|task| {
-            let output_files = if task.tool.stores_rows() {
-                vec![crate::store::FILE_NAME]
-            } else {
-                vec![task.tool.output_file()]
-            };
             json!({
                 "id": task.id,
                 "category": task.category,
@@ -18,8 +14,8 @@ pub(crate) fn print_catalog(config: &LensConfig) -> Result<()> {
                 "title": task.title,
                 "description": task.description,
                 "commands": [["rqlens", "measure", task.tool.name()]],
-                "output_artifacts": output_files.iter().map(|file| format!("target/analysis/{file}")).collect::<Vec<_>>(),
-                "absolute_output_artifacts": output_files.iter().map(|file| config.output_dir.join(file).to_string_lossy().to_string()).collect::<Vec<_>>(),
+                "output_artifacts": [format!("target/analysis/{file}")],
+                "absolute_output_artifacts": [config.output_dir.join(file)],
                 "depends_on": task.dependencies(),
                 "expensive": task.expensive(),
                 "supports_individual_run": true,

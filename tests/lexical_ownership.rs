@@ -2,9 +2,9 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use std::process::Command;
 #[path = "support/evidence.rs"]
-mod evidence;
+pub mod evidence;
 #[path = "support/project.rs"]
-mod project;
+pub mod project;
 
 fn measure(source: &str) -> Result<Value> {
     let root = project::Project::library("lexical-fixture", source)?;

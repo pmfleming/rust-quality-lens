@@ -1,4 +1,5 @@
 use crate::config::LensConfig;
+use crate::evidence::coverage::changed_coverage;
 use crate::facts::FileFacts;
 use crate::facts::RunContext;
 use crate::measurement::{Publication, Rows, publish_in};
@@ -54,26 +55,23 @@ pub(crate) fn run_review(
     // Include non-Rust policy/requirement changes in the scope as well.
     let changed_keys = changed_files.iter().map(path_key).collect::<HashSet<_>>();
     let mut scope_rows = scope_rows(&config, &context, &scope, &changed_files, &changed_keys);
-    let coverage = crate::producers::coverage::Stored::changed_lines(
-        &config,
-        &scope.additions,
-        &context.snapshot.fingerprint,
-    );
     let store = crate::store::Store::open(&config.output_dir)?;
     store.transaction(|transaction| {
         let measured = measure_tools(transaction, &config, &context, &changed_keys)?;
         context.snapshot.ensure_unchanged(&config)?;
-        let run = ReviewRun {
+        let mut run = ReviewRun {
             changed_since: changed_since.clone(),
             diff_file: diff_file.as_ref().map(normalize_slashes),
             analysis_identity: comparison::analysis_identity(&config),
             snapshot_complete: measured.complete,
-            coverage_status: coverage["status"].as_str().unwrap_or_default().into(),
-            coverage_reason: coverage["reason"].as_str().map(String::from),
-            changed_executable_lines: coverage["changed_executable_lines"].as_u64(),
-            changed_covered_lines: coverage["changed_covered_lines"].as_u64(),
-            changed_line_coverage_percent: coverage["changed_line_coverage_percent"].as_f64(),
+            ..ReviewRun::default()
         };
+        changed_coverage(
+            &mut run,
+            transaction,
+            &scope.additions,
+            &context.snapshot.fingerprint,
+        );
         scope_rows.add(vec![run]).add(
             measured
                 .finding_ids

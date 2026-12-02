@@ -1,8 +1,8 @@
 //! Real, isolated Cargo fixtures for the producer/enforcement boundary.
 #[path = "support/evidence.rs"]
-mod evidence;
+pub mod evidence;
 #[path = "support/project.rs"]
-mod project;
+pub mod project;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};

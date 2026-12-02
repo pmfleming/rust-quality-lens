@@ -63,20 +63,21 @@ fn selected_facts(context: &RunContext) -> &[FileFacts] {
 }
 
 fn test_row(config: &LensConfig, fact: &FileFacts, test: &TestFact) -> Value {
-    super::with_fact_identity(
-        fact,
-        json!({
+    json!({
             "name": test.name,
             "qualified_name": test.qualified_name,
             "path": test.path,
             "relative_path": crate::util::project_relative_path(&config.project_root, &test.path),
             "line": test.line,
             "module_key": test.module_key,
+            "module_id": fact.module_id,
+            "package_name": fact.package_name,
+            "target_name": fact.target_name,
+            "identity_backend": fact.identity_backend,
             "assertion_count": test.assertion_count,
             "sut_call_count": test.sut_call_count,
             "ignored": test.ignored,
-        }),
-    )
+    })
 }
 
 fn test_findings(test: &Value) -> Vec<Value> {

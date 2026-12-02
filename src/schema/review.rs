@@ -4,7 +4,7 @@ use crate::store::Table;
 use serde::{Deserialize, Serialize};
 
 /// One review run.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ReviewRun {
     pub(crate) changed_since: Option<String>,
     pub(crate) diff_file: Option<String>,

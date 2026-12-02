@@ -103,18 +103,4 @@ impl Produced {
             rows,
         })
     }
-
-    /// JSON view: the document itself, or rows keyed by table.
-    pub(crate) fn json(&self) -> Value {
-        match self {
-            Self::Document(document) => document.clone(),
-            Self::Rows(output) => {
-                let mut value = output.rows.json();
-                if let Some(confidence) = &output.confidence {
-                    value["measurement_confidence"] = confidence.clone();
-                }
-                value
-            }
-        }
-    }
 }

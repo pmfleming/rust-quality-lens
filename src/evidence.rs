@@ -7,6 +7,8 @@ use crate::contracts::{InputState, InputStatus};
 use crate::schema::{Artifact, ArtifactGap, Finding, PracticeCheck};
 use crate::store::{Store, Table};
 
+pub(crate) mod coverage;
+
 /// Tools whose rows include findings, in report order.
 pub(crate) const FINDING_TOOLS: [&str; 7] = [
     "balance-risk",

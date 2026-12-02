@@ -1,9 +1,10 @@
 //! Function CRAP risk: cyclomatic complexity combined with fresh coverage.
+use anyhow::Result;
 use serde_json::json;
-use std::collections::BTreeMap;
 
-use super::coverage::Stored;
 use crate::config::LensConfig;
+use crate::contracts::InputStatus;
+use crate::evidence::coverage::Lines;
 use crate::facts::{FunctionFact, RunContext};
 use crate::measurement::{Produced, Rows};
 use crate::schema::FunctionRisk;
@@ -14,14 +15,8 @@ pub(super) fn produce(
     config: &LensConfig,
     context: &RunContext,
     evidence: &Transaction<'_>,
-) -> Produced {
-    let coverage = Stored::load(evidence, &context.snapshot.fingerprint);
-    let mut hits = BTreeMap::<&str, BTreeMap<usize, bool>>::new();
-    for line in &coverage.lines {
-        hits.entry(line.path.as_str())
-            .or_default()
-            .insert(line.line as usize, line.covered);
-    }
+) -> Result<Produced> {
+    let coverage = Lines::load(evidence, &context.snapshot.fingerprint)?;
     let functions = context
         .source_facts
         .iter()
@@ -30,14 +25,14 @@ pub(super) fn produce(
             fact.items
                 .functions
                 .iter()
-                .map(|function| function_row(config, function, &fact.module_id, &hits))
+                .map(|function| function_row(config, function, &fact.module_id, &coverage))
         })
         .collect::<Vec<_>>();
     let measured = functions
         .iter()
         .filter(|function| function.crap.is_some())
         .count();
-    let complete = coverage.available();
+    let complete = coverage.state.status == InputStatus::Available;
     let confidence = json!({
         "complete": complete,
         "partial": !complete,
@@ -53,25 +48,18 @@ pub(super) fn produce(
     });
     let mut rows = Rows::default();
     rows.add(functions);
-    Produced::rows_with_confidence(rows, confidence)
+    Ok(Produced::rows_with_confidence(rows, confidence))
 }
 
 fn function_row(
     config: &LensConfig,
     function: &FunctionFact,
     module_id: &str,
-    coverage: &BTreeMap<&str, BTreeMap<usize, bool>>,
+    coverage: &Lines,
 ) -> FunctionRisk {
     let path = project_relative_path(&config.project_root, &function.path);
-    let lines = coverage
-        .get(path.as_str())
-        .map(|hits| {
-            hits.range(function.start_line..=function.end_line)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let executable = lines.len();
-    let covered = lines.iter().filter(|(_, covered)| **covered).count();
+    let (executable, covered) =
+        coverage.count(&path, function.start_line as u64..=function.end_line as u64);
     let coverage_percent = (executable > 0).then(|| covered as f64 / executable as f64 * 100.0);
     let crap =
         coverage_percent.map(|coverage| crap_score(function.cyclomatic_complexity, coverage));
@@ -84,8 +72,8 @@ fn function_row(
         end_line: function.end_line,
         cyclomatic_complexity: function.cyclomatic_complexity,
         cognitive_complexity: function.cognitive_complexity,
-        executable_lines: executable,
-        covered_lines: covered,
+        executable_lines: executable as usize,
+        covered_lines: covered as usize,
         coverage_percent: coverage_percent.map(round2),
         crap,
         risk_level: crap
@@ -119,7 +107,7 @@ mod tests {
         let snapshot = InputSnapshot::capture(&config);
         let store = Store::open(&config.output_dir)?;
         let rows = store.scratch(|evidence| {
-            let risk = |evidence| match super::produce(&config, &context, evidence) {
+            let risk = |evidence| match super::produce(&config, &context, evidence)? {
                 Produced::Rows(output) => Ok(output),
                 Produced::Document(_) => anyhow::bail!("function risk is typed"),
             };
@@ -138,7 +126,7 @@ mod tests {
                     })
                     .collect(),
             );
-            let confidence = serde_json::json!({"complete": true, "partial": false});
+            let confidence = serde_json::json!({"complete": true, "partial": false, "observed_inputs": {"line_model": crate::evidence::coverage::LINE_MODEL}});
             publish_in(
                 evidence,
                 &config,

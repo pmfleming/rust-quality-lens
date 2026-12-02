@@ -220,6 +220,7 @@ impl Store {
 
     /// Runs `work` in a transaction that is always rolled back, for in-process
     /// measurement that must not replace published evidence.
+    #[cfg(test)]
     pub(crate) fn scratch<T>(&self, work: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let _writing = Writing::begin(&self.path)?;
         let transaction = Transaction::begin(&self.connection, "scratch")?;
@@ -549,7 +550,9 @@ fn remove_database(path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{APPLICATION_ID, FILE_NAME, Store, Table, TableSpec, schema, schema_version};
+    use anyhow::Result;
+    use futures_lite::future::block_on;
 
     #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
     struct Probe {
@@ -564,16 +567,11 @@ mod tests {
     }
 
     #[test]
-    fn declared_columns_produce_strict_typed_ddl() -> Result<()> {
+    fn typed_tables_enforce_schema_and_roll_back_failed_publications() -> Result<()> {
         let ddl = TableSpec::of::<Probe>().ddl()?;
         assert!(ddl.contains("CREATE TABLE \"probe_rows\"(tool TEXT NOT NULL, \"name\" TEXT NOT NULL, \"count\" INTEGER NOT NULL, \"score\" REAL, \"flag\" INTEGER NOT NULL CHECK(\"flag\" IN (0, 1))) STRICT;"));
         assert!(ddl.contains("CREATE INDEX \"probe_rows_tool\""));
         assert!(schema().is_ok(), "every registered table traces");
-        Ok(())
-    }
-
-    #[test]
-    fn publishing_replaces_one_tool_and_failures_roll_back() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let store = Store::open(directory.path())?;
         let probe = |name: &str, count| Probe {
@@ -583,11 +581,7 @@ mod tests {
             flag: count > 1,
         };
         // Probe is not registered in the production schema; create it here.
-        block_on(
-            store
-                .connection
-                .execute_batch(TableSpec::of::<Probe>().ddl()?),
-        )?;
+        block_on(store.connection.execute_batch(ddl))?;
         store.transaction(|tx| {
             tx.insert("a", &[probe("x", 1), probe("y", 2)])?;
             tx.insert("b", &[probe("z", 3)])

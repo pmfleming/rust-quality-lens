@@ -1,4 +1,3 @@
-#![allow(dead_code, reason = "shared by test crates that each use a subset")]
 //! A tool's evidence read back from lens.db through `rqlens query`:
 //! completeness, gap reasons and rows, shaped like the former artifacts.
 use anyhow::Result;
@@ -72,7 +71,7 @@ pub fn document(config: &Path, tool: &str, table: &str) -> Result<Value> {
 /// Practice checks rebuilt from lens.db in the shape tests inspect:
 /// command/reason evidence, lint-profile selection and attached diagnostics.
 pub fn practices(config: &Path) -> Result<Value> {
-    let document = document(config, "practices", "practice_check")?;
+    let mut document = document(config, "practices", "practice_check")?;
     let flag = |value: &Value| value == &json!(1);
     let selections = tool_rows(config, "lint_selection", "practices")?;
     let lints = tool_rows(config, "lint_selected", "practices")?;
@@ -82,21 +81,20 @@ pub fn practices(config: &Path) -> Result<Value> {
         "SELECT * FROM finding WHERE tool = 'practices' AND code IS NOT NULL",
     )?;
     let mut checks = Vec::new();
-    for (index, row) in document["records"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
+    for (index, mut check) in document["records"]
+        .as_array_mut()
         .into_iter()
+        .flatten()
+        .map(Value::take)
         .enumerate()
     {
-        let mut check = row.clone();
         check["evidence"] = json!({
-            "command": row["command"].as_str().map(|command| command.split_whitespace().collect::<Vec<_>>()),
-            "reason": row["reason"],
+            "command": check["command"].as_str().map(|command| command.split_whitespace().collect::<Vec<_>>()),
+            "reason": check["reason"],
         });
         if let Some(selection) = selections
             .iter()
-            .find(|selection| selection["rule_id"] == row["rule_id"])
+            .find(|selection| selection["rule_id"] == check["rule_id"])
         {
             check["lint_profile"] = json!({
                 "identity": {"id": selection["profile_id"], "version": selection["profile_version"]},
@@ -115,23 +113,22 @@ pub fn practices(config: &Path) -> Result<Value> {
                 })).collect::<Vec<_>>()},
             });
         }
-        check["diagnostics"] = Value::Array(
-            diagnostics
-                .iter()
-                .filter(|finding| {
-                    finding["detail"]
-                        .as_str()
-                        .and_then(|detail| serde_json::from_str::<Value>(detail).ok())
-                        .and_then(|detail| detail["observations"].as_array().cloned())
-                        .is_some_and(|observations| {
-                            observations
-                                .iter()
-                                .any(|observation| observation["check_index"] == json!(index))
+        check["diagnostics"] =
+            Value::Array(
+                diagnostics
+                    .iter()
+                    .filter(|finding| {
+                        decode_detail(&finding["detail"]).is_some_and(|detail| {
+                            detail["observations"].as_array().into_iter().flatten().any(
+                                |observation| {
+                                    observation["check_index"].as_u64() == Some(index as u64)
+                                },
+                            )
                         })
-                })
-                .cloned()
-                .collect(),
-        );
+                    })
+                    .cloned()
+                    .collect(),
+            );
         checks.push(check);
     }
     Ok(
@@ -144,13 +141,13 @@ pub fn practices(config: &Path) -> Result<Value> {
 /// records with their findings (rule detail flattened, nulls omitted) and
 /// per-file policy coverage.
 pub fn api_health(config: &Path) -> Result<Value> {
-    let document = document(config, "api-health", "api_documentation")?;
+    let mut document = document(config, "api-health", "api_documentation")?;
     let findings = findings(config, "api-health")?;
     let records = document["records"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
+        .as_array_mut()
         .into_iter()
+        .flatten()
+        .map(Value::take)
         .map(|mut record| {
             for key in ["is_crate_root", "crate_level_documentation"] {
                 if !record[key].is_null() {
@@ -193,24 +190,22 @@ pub fn api_health(config: &Path) -> Result<Value> {
 pub fn findings(config: &Path, tool: &str) -> Result<Vec<Value>> {
     Ok(tool_rows(config, "finding", tool)?
         .into_iter()
-        .map(|finding| {
-            let mut flat = serde_json::Map::new();
-            if let Some(object) = finding.as_object() {
-                for (key, value) in object {
-                    if key != "detail" && !value.is_null() {
-                        flat.insert(key.clone(), value.clone());
+        .filter_map(|finding| match finding {
+            Value::Object(mut fields) => {
+                let detail = fields.remove("detail");
+                fields.retain(|_, value| !value.is_null());
+                if let Some(Value::Object(detail)) = detail.as_ref().and_then(decode_detail) {
+                    for (key, value) in detail {
+                        fields.entry(key).or_insert(value);
                     }
                 }
+                Some(Value::Object(fields))
             }
-            if let Some(Value::Object(detail)) = finding["detail"]
-                .as_str()
-                .and_then(|detail| serde_json::from_str::<Value>(detail).ok())
-            {
-                for (key, value) in detail {
-                    flat.entry(key).or_insert(value);
-                }
-            }
-            Value::Object(flat)
+            _ => None,
         })
         .collect())
+}
+
+fn decode_detail(detail: &Value) -> Option<Value> {
+    serde_json::from_str(detail.as_str()?).ok()
 }

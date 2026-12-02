@@ -13,6 +13,14 @@ inventory). Comments remain nonblank lines; this is not executable-line coverage
 Model 1 incorrectly included blank span lines in the numerator. Remeasure both
 revisions with model 2 rather than crediting that correction as a refactor gain.
 
+## Executable line coverage
+
+`coverage_line` follows LLVM's segment transitions, including lines inside a
+multi-line region and skipped regions. Coverage publications identify this
+projection as `llvm-segments-v2` in `artifact_input` under `line_model`.
+Rerun `rqlens measure coverage` to refresh the line evidence used by review and
+function risk.
+
 ## Mutation effectiveness and per-test flakiness
 
 Enable the existing verification options and run `rqlens verify`:

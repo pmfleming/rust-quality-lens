@@ -493,7 +493,8 @@ fn move_aside(path: &Path, temporary: &Path) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Derived, Opened, Parent, Record, RecordSpec, RunStore, Schema};
+    use anyhow::{Context, Result};
 
     #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
     struct Parent1 {

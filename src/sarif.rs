@@ -63,37 +63,48 @@ fn add_findings(
     rules: &mut BTreeMap<String, Value>,
     results: &mut Vec<Value>,
 ) {
-    for finding in findings {
-        if finding.rule_id.is_empty() {
-            continue;
-        }
-        rules.entry(finding.rule_id.clone()).or_insert_with(|| {
-            let mut rule = json!({
-                "id": finding.rule_id,
-                "name": finding.rule_id.replace(['.', '-'], "_"),
-                "shortDescription": {"text": finding.message},
-            });
-            if let Some(source) = &finding.help_uri {
-                rule["helpUri"] = json!(source);
-            }
-            rule
-        });
-        let mut result = json!({"ruleId": finding.rule_id, "level": finding.level(), "message": {"text": finding.message}});
-        if let Some(path) = &finding.path {
-            result["locations"] = json!([{"physicalLocation": physical_location(path, finding)}]);
-        }
-        result["properties"]["rqlens_finding"] = finding.report(config);
-        result["partialFingerprints"] =
-            json!({format!("rqlens/{}", finding.identity_version): finding.id});
-        if let Some(waiver) = finding.active_waiver(config) {
-            result["suppressions"] =
-                json!([{"kind": "external", "status": "accepted", "justification": waiver.reason}]);
-        }
-        if let Some(locations) = finding.detail_value().get("related_locations") {
-            result["properties"]["related_locations"] = locations.clone();
-        }
-        results.push(result);
+    for finding in findings
+        .iter()
+        .filter(|finding| !finding.rule_id.is_empty())
+    {
+        rules
+            .entry(finding.rule_id.clone())
+            .or_insert_with(|| rule(finding));
+        results.push(result(config, finding));
     }
+}
+
+fn rule(finding: &Finding) -> Value {
+    let mut rule = json!({
+        "id": finding.rule_id,
+        "name": finding.rule_id.replace(['.', '-'], "_"),
+        "shortDescription": {"text": finding.message},
+    });
+    if let Some(source) = &finding.help_uri {
+        rule["helpUri"] = json!(source);
+    }
+    rule
+}
+
+fn result(config: &LensConfig, finding: &Finding) -> Value {
+    let mut result = json!({
+        "ruleId": finding.rule_id,
+        "level": finding.level(),
+        "message": {"text": finding.message},
+        "properties": {"rqlens_finding": finding.report(config)},
+        "partialFingerprints": {format!("rqlens/{}", finding.identity_version): finding.id},
+    });
+    if let Some(path) = &finding.path {
+        result["locations"] = json!([{"physicalLocation": physical_location(path, finding)}]);
+    }
+    if let Some(waiver) = finding.active_waiver(config) {
+        result["suppressions"] =
+            json!([{"kind": "external", "status": "accepted", "justification": waiver.reason}]);
+    }
+    if let Some(locations) = finding.detail_value().get("related_locations") {
+        result["properties"]["related_locations"] = locations.clone();
+    }
+    result
 }
 
 fn physical_location(path: &str, finding: &Finding) -> Value {

@@ -65,12 +65,12 @@ fn node(
     let correctness = artifacts
         .correctness
         .as_ref()
-        .map(|index| index.for_module_identity(&module.id, &module.module_key));
+        .map(|index| index.for_module_identity(&module.key, &module.module_key));
     let git = map.history_for(&module.key);
     let layer = module.layer();
     MapNode {
         id: module.key.clone(),
-        module_id: module.id.clone(),
+        module_id: module.key.clone(),
         label: module.module_key.clone(),
         module_key: module.module_key.clone(),
         package_name: module.package_name.clone(),
@@ -114,7 +114,13 @@ fn node(
 fn module_edges(graph: &ModuleGraph, module: &ModuleInfo, map: &MapEvidence) -> Vec<MapEdge> {
     let join = |items: Option<&BTreeSet<String>>| {
         items
-            .map(|items| items.iter().cloned().collect::<Vec<_>>().join(","))
+            .map(|items| {
+                items
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
             .unwrap_or_default()
     };
     let dependency_edges = graph

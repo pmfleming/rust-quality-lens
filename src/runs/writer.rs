@@ -594,7 +594,9 @@ fn outcome_rows(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Message, ProjectRef, Run, RunStore, SCHEMA, Staged, State, Status};
+    use anyhow::Result;
+    use std::path::Path;
 
     fn staged(transaction: u64, tool: &str, root: &Path) -> Box<Staged> {
         Box::new(Staged {

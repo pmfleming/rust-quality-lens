@@ -1,4 +1,3 @@
-#![allow(dead_code, reason = "shared by test crates that each use a subset")]
 //! A throwaway Cargo project measured through the real `rqlens` binary.
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -88,6 +87,16 @@ impl Project {
             "rqlens.toml",
             &format!("[rust]\nidentity_resolution = 'disabled'\n{extra}"),
         )
+    }
+
+    pub fn git(&self, args: &[&str]) -> Result<()> {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(self.path())
+            .status()?;
+        anyhow::ensure!(status.success(), "git {args:?}");
+        Ok(())
     }
 
     /// `rqlens <args> --config <this project>`, run from the project root.

@@ -2,7 +2,7 @@
 #[path = "testing_policy/campaign.rs"]
 mod campaign;
 #[path = "support/evidence.rs"]
-mod evidence;
+pub mod evidence;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};

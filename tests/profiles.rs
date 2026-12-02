@@ -1,5 +1,5 @@
 #[path = "support/project.rs"]
-mod project;
+pub mod project;
 use anyhow::Context;
 
 use serde_json::Value;

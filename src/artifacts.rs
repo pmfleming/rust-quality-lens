@@ -89,11 +89,10 @@ impl MapEvidence {
         module: &ModuleInfo,
     ) -> ArchitectureRiskScores {
         let (outbound, inbound) = graph.dependency_counts(&module.key);
-        let mut correctness = self
-            .artifacts
-            .correctness
-            .as_ref()
-            .map(|correctness| correctness.for_module_identity(&module.id, &module.module_key));
+        let mut correctness =
+            self.artifacts.correctness.as_ref().map(|correctness| {
+                correctness.for_module_identity(&module.key, &module.module_key)
+            });
         if let Some(coverage) = self
             .artifacts
             .coverage
@@ -135,7 +134,7 @@ impl MapEvidence {
 
 pub(crate) fn module_metric(metrics: &BTreeMap<String, f64>, module: &ModuleInfo) -> Option<f64> {
     metrics
-        .get(&module.id)
+        .get(&module.key)
         .or_else(|| metrics.get(&module.module_key))
         .copied()
 }
@@ -212,7 +211,7 @@ impl MapArtifacts {
         });
         let coverage = (coverage_read.status == "available").then(|| {
             indices::coverage_index(
-                &crate::producers::coverage::Stored::load(evidence, fingerprint).files,
+                &crate::evidence::coverage::file_metrics(evidence).unwrap_or_default(),
             )
         });
         Self {

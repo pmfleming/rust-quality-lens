@@ -10,6 +10,7 @@ use crate::facts::RunContext;
 use crate::measurement::Rows;
 use crate::schema::{
     CalibrationDistribution, CalibrationHotspot, CalibrationProject, CalibrationThreshold,
+    CohesionSummary, FunctionHotspot, MapNode, ModuleHotspot,
 };
 use crate::tool::MeasureTool;
 use crate::util::{bundled_helper_manifest, round2};
@@ -120,16 +121,13 @@ fn calibrate_project(
     let config = calibration_config(&name, root.clone(), output_dir, helper_manifest)?;
     let context = RunContext::new(&config, &CALIBRATION_TOOLS)
         .with_context(|| format!("extracting calibration facts for {name}"))?;
-    let payloads = calibration_payloads(&config, &context)?;
-    let hotspots = &payloads["hotspots"];
-    let map = &payloads["map"];
-    let cohesion = &payloads["module-cohesion"];
-    let function_scores = scores_where(hotspots, "function", "score");
-    let module_scores = scores_where(hotspots, "module", "score");
-    let total_scores = map_scores(map, "total_score");
-    let cyclomatic_complexities = scores_where(hotspots, "function", "cyclomatic_complexity");
-    let cognitive_complexities = scores_where(hotspots, "function", "cognitive_complexity");
-    let project = project_row(&name, &root, &config, &context, map, cohesion);
+    let evidence = calibration_evidence(&config, &context)?;
+    let function_scores = scores_where(&evidence, "function", "score");
+    let module_scores = scores_where(&evidence, "module", "score");
+    let total_scores = map_scores(&evidence, "total_score");
+    let cyclomatic_complexities = scores_where(&evidence, "function", "cyclomatic_complexity");
+    let cognitive_complexities = scores_where(&evidence, "function", "cognitive_complexity");
+    let project = project_row(&name, &root, &config, &context, &evidence);
     let mut distributions = vec![
         distribution(&name, "function_hotspot_score", &function_scores),
         distribution(&name, "module_hotspot_score", &module_scores),
@@ -141,11 +139,11 @@ fn calibrate_project(
         "architectural_risk",
         "quality_risk",
     ] {
-        distributions.push(distribution(&name, metric, &map_scores(map, metric)));
+        distributions.push(distribution(&name, metric, &map_scores(&evidence, metric)));
     }
     distributions.push(distribution(&name, "total_score", &total_scores));
-    let mut top = top_hotspots(&name, hotspots, "function", 10);
-    top.extend(top_hotspots(&name, hotspots, "module", 10));
+    let mut top = top_hotspots(&name, &evidence, "function", 10);
+    top.extend(top_hotspots(&name, &evidence, "module", 10));
     Ok(ProjectCalibration {
         project,
         distributions,
@@ -177,25 +175,23 @@ fn calibration_config(
     )
 }
 
-fn calibration_payloads(
-    config: &LensConfig,
-    context: &RunContext,
-) -> Result<BTreeMap<String, Value>> {
+fn calibration_evidence(config: &LensConfig, context: &RunContext) -> Result<Value> {
     let store = crate::store::Store::open(&config.output_dir)?;
-    let views = store.transaction(|transaction| {
-        let views = crate::commands::project::measure::measure_into(
+    store.transaction(|transaction| {
+        crate::commands::project::measure::measure_into(
             transaction,
             config,
             context,
             &CALIBRATION_TOOLS,
         )?;
         context.snapshot.ensure_unchanged(config)?;
-        Ok(views)
-    })?;
-    Ok(views
-        .into_iter()
-        .map(|(tool, view)| (tool.name(), view))
-        .collect())
+        let mut rows = Rows::default();
+        rows.add(transaction.rows::<FunctionHotspot>("hotspots")?)
+            .add(transaction.rows::<ModuleHotspot>("hotspots")?)
+            .add(transaction.rows::<MapNode>("map")?)
+            .add(transaction.rows::<CohesionSummary>("module-cohesion")?);
+        Ok(rows.json())
+    })
 }
 
 fn project_row(
@@ -203,8 +199,7 @@ fn project_row(
     root: &Path,
     config: &LensConfig,
     context: &RunContext,
-    map: &Value,
-    cohesion: &Value,
+    evidence: &Value,
 ) -> CalibrationProject {
     let identity_backends =
         context
@@ -224,8 +219,8 @@ fn project_row(
         .iter()
         .map(|fact| fact.source.source_nonblank_line_count)
         .sum::<usize>();
-    let module_count = map["map_node"].as_array().map_or(0, Vec::len);
-    let unknown_modules = map["map_node"].as_array().map_or(0, |nodes| {
+    let module_count = evidence["map_node"].as_array().map_or(0, Vec::len);
+    let unknown_modules = evidence["map_node"].as_array().map_or(0, |nodes| {
         nodes
             .iter()
             .filter(|node| node["unknown_metrics"] != "")
@@ -246,7 +241,7 @@ fn project_row(
         ),
         unknown_module_count: unknown_modules as u64,
         unknown_module_percent: percent(unknown_modules, module_count),
-        change_entropy: cohesion["cohesion_summary"][0]["change_entropy"].as_f64(),
+        change_entropy: evidence["cohesion_summary"][0]["change_entropy"].as_f64(),
         identity_backend: identity.backend.clone(),
         identity_complete: identity.complete,
         reference_count: identity.reference_count as u64,

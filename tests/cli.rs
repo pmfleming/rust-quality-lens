@@ -1,5 +1,5 @@
 #[path = "support/project.rs"]
-mod project;
+pub mod project;
 use anyhow::Context;
 
 use serde_json::Value;
@@ -44,11 +44,6 @@ fn json_array(value: &Value) -> anyhow::Result<&Vec<Value>> {
     value.as_array().context("expected a JSON array")
 }
 
-fn read_document(path: impl AsRef<Path>) -> anyhow::Result<Value> {
-    serde_json::from_str(&fs::read_to_string(path).context("json file should exist")?)
-        .context("json should parse")
-}
-
 /// Rows from the evidence database in `analysis`, through the public CLI.
 fn query(analysis: &Path, sql: &str) -> anyhow::Result<Vec<Value>> {
     let output = run(&[
@@ -74,6 +69,27 @@ fn fixture_root(name: &str) -> anyhow::Result<PathBuf> {
     }
     fs::create_dir_all(root.join("src")).context("test fixture src should be created")?;
     Ok(root)
+}
+
+fn copy_fixture(name: &str) -> anyhow::Result<tempfile::TempDir> {
+    let source = repo_root().join("tests/fixtures").join(name);
+    let project = tempfile::tempdir()?;
+    let files = walkdir::WalkDir::new(&source)
+        .into_iter()
+        .filter_entry(|entry| entry.file_name() != "target");
+    for entry in files {
+        let entry = entry?;
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext == "rs" || ext == "toml")
+        {
+            let output = project.path().join(path.strip_prefix(&source)?);
+            fs::create_dir_all(output.parent().context("fixture file parent")?)?;
+            fs::copy(path, output)?;
+        }
+    }
+    Ok(project)
 }
 
 fn write_files(root: &Path, files: &[(&str, &str)]) -> anyhow::Result<()> {
@@ -417,11 +433,9 @@ fn rejected_calibration_preserves_report(
 
 #[test]
 fn catalog_lists_board_compatible_tasks() -> anyhow::Result<()> {
-    let output = run(&[
-        "catalog",
-        "--config",
-        "tests/fixtures/mini_rust_project/rqlens.toml",
-    ])?;
+    let project = copy_fixture("mini_rust_project")?;
+    let config = project.path().join("rqlens.toml");
+    let output = run(&["catalog", "--config", &config.to_string_lossy()])?;
     let payload: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(payload["project_name"], "mini-rust-project");
     let ids: Vec<&str> = json_array(&payload["tasks"])?
@@ -432,6 +446,12 @@ fn catalog_lists_board_compatible_tasks() -> anyhow::Result<()> {
     assert!(ids.contains(&"quality.type_health"));
     assert!(ids.contains(&"correctness.catalog"));
     assert!(ids.contains(&"map.architecture"));
+    for task in json_array(&payload["tasks"])? {
+        assert_eq!(
+            task["output_artifacts"],
+            serde_json::json!(["target/analysis/lens.db"])
+        );
+    }
 
     Ok(())
 }
@@ -482,17 +502,7 @@ fn init_writes_default_config() -> anyhow::Result<()> {
 
 #[test]
 fn review_uses_diff_file_scope() -> anyhow::Result<()> {
-    // A private copy: review rows share tables with the fixture's evidence.
-    let project = tempfile::tempdir()?;
-    fs::create_dir(project.path().join("src"))?;
-    for file in ["Cargo.toml", "rqlens.toml", "src/lib.rs", "src/math.rs"] {
-        fs::copy(
-            repo_root()
-                .join("tests/fixtures/mini_rust_project")
-                .join(file),
-            project.path().join(file),
-        )?;
-    }
+    let project = copy_fixture("mini_rust_project")?;
     let diff_file = project.path().join("review.diff");
     fs::write(
         &diff_file,
@@ -584,9 +594,10 @@ fn structural_cohesion_is_published_with_explicit_scope() -> anyhow::Result<()> 
 
 #[test]
 fn measurement_bundle_preserves_contracts_scores_and_attribution() -> anyhow::Result<()> {
-    let analysis = measure_fixture("all", "tests/fixtures/mini_rust_project/rqlens.toml")?;
+    let project = copy_fixture("mini_rust_project")?;
+    let config = project.path().join("rqlens.toml");
+    let analysis = measure_fixture("all", &config.to_string_lossy())?;
     generated_artifacts_keep_expected_top_level_shapes(&analysis)?;
-    generated_artifacts_match_envelope_conformance_snapshot(&analysis)?;
     normalized_measurements_match_golden_snapshot(&analysis)?;
     map_captures_direct_module_path_dependency(&analysis)?;
     let unconsumed = query_one(
@@ -600,6 +611,16 @@ fn measurement_bundle_preserves_contracts_scores_and_attribution() -> anyhow::Re
             .is_some_and(|count| count > 0)
     );
     assert_eq!(unconsumed["leverage_score"], 0.0);
+    let observed = query(
+        &analysis,
+        "SELECT reach, raw, leverage_score, contribution FROM leverage l JOIN score_component c \
+         ON l.module_id = c.subject WHERE c.kind = 'leverage:observed-reuse' ORDER BY reach DESC",
+    )?;
+    assert!(!observed.is_empty());
+    for row in observed {
+        assert_eq!(row["raw"].as_f64(), row["reach"].as_f64());
+        assert_eq!(row["contribution"], row["leverage_score"]);
+    }
     correctness_writes_review_and_test_catalog(&analysis)?;
     hotspots_report_syntax_fact_confidence(&analysis)?;
 
@@ -607,6 +628,23 @@ fn measurement_bundle_preserves_contracts_scores_and_attribution() -> anyhow::Re
 }
 
 fn generated_artifacts_keep_expected_top_level_shapes(analysis: &Path) -> anyhow::Result<()> {
+    let api = query_one(
+        analysis,
+        "SELECT complete, input_digest FROM artifact WHERE tool = 'api-health'",
+    )?;
+    assert_eq!(api["complete"], 1);
+    assert!(
+        api["input_digest"]
+            .as_str()
+            .is_some_and(|digest| !digest.is_empty())
+    );
+    assert!(
+        !query(
+            analysis,
+            "SELECT path FROM api_documentation WHERE tool = 'api-health'"
+        )?
+        .is_empty()
+    );
     let function = query_one(
         analysis,
         "SELECT * FROM function_hotspot WHERE tool = 'hotspots' LIMIT 1",
@@ -655,26 +693,6 @@ fn generated_artifacts_keep_expected_top_level_shapes(analysis: &Path) -> anyhow
     Ok(())
 }
 
-fn generated_artifacts_match_envelope_conformance_snapshot(analysis: &Path) -> anyhow::Result<()> {
-    let expected: Value = serde_json::from_str(include_str!("snapshots/artifact_envelopes.json"))
-        .context("snapshot should parse")?;
-    for (file, expected_keys) in expected.as_object().context("fixture value")? {
-        let document = read_document(analysis.join(file))?;
-        // Public schemas allow additive fields. Preserve required contract
-        // fields without inventing a backwards-compatibility ban on extensions.
-        let actual = document.as_object().context("artifact envelope")?;
-        for key in json_array(expected_keys)? {
-            let key = key.as_str().context("schema key")?;
-            assert!(
-                actual.contains_key(key),
-                "missing contract field {file}:{key}"
-            );
-        }
-        assert_eq!(document["schema_version"], 3);
-    }
-    Ok(())
-}
-
 fn normalized_measurements_match_golden_snapshot(analysis: &Path) -> anyhow::Result<()> {
     let hotspots = query(
         analysis,
@@ -697,9 +715,10 @@ fn normalized_measurements_match_golden_snapshot(analysis: &Path) -> anyhow::Res
 
 #[test]
 fn golden_fixture_preserves_type_ownership_and_test_attribution() -> anyhow::Result<()> {
-    let config = "tests/fixtures/golden_rust_project/rqlens.toml";
-    let analysis = measure_fixture("type-health", config)?;
-    measure_fixture("correctness", config)?;
+    let project = copy_fixture("golden_rust_project")?;
+    let config = project.path().join("rqlens.toml");
+    let analysis = measure_fixture("type-health", &config.to_string_lossy())?;
+    measure_fixture("correctness", &config.to_string_lossy())?;
     correctness_attributes_inline_tests_to_production_modules(&analysis)?;
     let rows = query(&analysis, "SELECT * FROM type_health")?;
     let alpha = rows

@@ -1,5 +1,4 @@
 use anyhow::Result;
-use serde_json::Value;
 
 use crate::config::LensConfig;
 use crate::facts::RunContext;
@@ -45,24 +44,20 @@ pub(super) fn run(tool: MeasureTool, config: LensConfig) -> Result<()> {
 }
 
 /// Produces and publishes each tool in order inside `transaction`, so later
-/// tools read the rows earlier tools wrote in the same run. Returns each
-/// tool's JSON view for in-process consumers.
+/// tools read the rows earlier tools wrote in the same run.
 pub(crate) fn measure_into(
     transaction: &Transaction<'_>,
     config: &LensConfig,
     context: &RunContext,
     tools: &[MeasureTool],
-) -> Result<Vec<(MeasureTool, Value)>> {
-    let mut views = Vec::new();
+) -> Result<()> {
     for tool in tools {
         let started = std::time::Instant::now();
         crate::runs::tool_started(&tool.name());
         let produced = producers::produce_measurement(tool, config, context, transaction)?;
-        let view = produced.json();
         let publication = Publication::from_produced(tool, config, context, produced)?;
         publish_in(transaction, config, &context.snapshot, &publication)?;
         crate::runs::tool_timed(&publication.tool, started.elapsed());
-        views.push((tool.clone(), view));
     }
-    Ok(views)
+    Ok(())
 }

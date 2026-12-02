@@ -340,8 +340,11 @@ impl<'de> MapAccess<'de> for Fields<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Kind, columns, decode, encode};
+    use anyhow::Result;
     use serde::Deserialize;
+    use serde::Serialize;
+    use turso::Value;
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct Probe {
@@ -407,22 +410,17 @@ mod tests {
         assert_eq!(values[3], Value::Integer(1));
         assert_eq!(values[2], Value::Null);
         assert_eq!(decode::<Probe>(values, columns)?, row);
-        Ok(())
-    }
 
-    #[test]
-    fn non_scalar_fields_are_rejected() {
         #[derive(Deserialize)]
-        #[expect(dead_code, reason = "only the derived Deserialize is traced")]
         struct Nested {
-            items: Vec<String>,
+            _items: Vec<String>,
         }
         #[derive(Deserialize)]
-        #[expect(dead_code, reason = "only the derived Deserialize is traced")]
         struct Pair {
-            pair: (u8, u8),
+            _pair: (u8, u8),
         }
-        assert!(columns::<Nested>().is_err());
-        assert!(columns::<Pair>().is_err());
+        assert!(super::columns::<Nested>().is_err());
+        assert!(super::columns::<Pair>().is_err());
+        Ok(())
     }
 }

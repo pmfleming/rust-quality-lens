@@ -10,7 +10,6 @@ pub(crate) struct ModuleInfo {
     pub(crate) key: String,
     /// Human-readable Rust module path within its package.
     pub(crate) module_key: String,
-    pub(crate) id: String,
     pub(crate) package_name: String,
     pub(crate) target_name: String,
     pub(crate) identity_backend: String,
@@ -111,7 +110,6 @@ fn module_index(facts: &[FileFacts]) -> BTreeMap<String, ModuleInfo> {
                 ModuleInfo {
                     key: fact.module_id.clone(),
                     module_key: fact.module_key.clone(),
-                    id: fact.module_id.clone(),
                     package_name: fact.package_name.clone(),
                     target_name: fact.target_name.clone(),
                     identity_backend: fact.identity_backend.clone(),

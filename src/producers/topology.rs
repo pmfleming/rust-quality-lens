@@ -61,7 +61,14 @@ pub(super) fn leverage(context: &RunContext) -> Produced {
             let outbound_weight = if module.is_entrypoint { 1.5 } else { 3.0 };
             let outbound_pressure = outbound as f64 * outbound_weight;
             let score = (68.0 + inbound as f64 * 2.5 - outbound_pressure).clamp(0.0, 100.0);
-            // Components explain the legacy pressure complement, not observed reuse.
+            let leverage_score = (inbound as f64 * 10.0).min(100.0);
+            components.push(identity.component(
+                "leverage:observed-reuse",
+                "distinct_consumers",
+                inbound as f64,
+                leverage_score,
+            ));
+            // The original component names describe the pressure complement.
             components.push(identity.component("leverage", "base", 68.0, 68.0));
             components.push(identity.component(
                 "leverage",
@@ -89,7 +96,7 @@ pub(super) fn leverage(context: &RunContext) -> Produced {
                 dependency_identity_backends: identity.dependency_identity_backends,
                 reach: inbound,
                 outbound_dependencies: outbound,
-                leverage_score: (inbound as f64 * 10.0).min(100.0),
+                leverage_score,
                 leverage_model: "observed-reuse-v2".into(),
                 public_surface: module.public_api_count,
                 implementation_lines: module.source_nonblank_line_count,
@@ -147,7 +154,7 @@ impl Identity {
     fn of(graph: &ModuleGraph, module: &ModuleInfo) -> Self {
         Self {
             module_key: module.module_key.clone(),
-            module_id: module.id.clone(),
+            module_id: module.key.clone(),
             package_name: module.package_name.clone(),
             target_name: module.target_name.clone(),
             identity_backend: module.identity_backend.clone(),

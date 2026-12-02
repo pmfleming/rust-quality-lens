@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// One group of similar code. `engine` is `token`, `ast`, `test-ast` or
 /// `module-responsibility`; `hash` identifies the group within its engine.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct CloneGroup {
     pub(crate) engine: String,
     pub(crate) hash: String,
@@ -29,7 +29,7 @@ impl Table for CloneGroup {
 }
 
 /// One member of a clone group.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct CloneInstance {
     pub(crate) engine: String,
     pub(crate) hash: String,

@@ -249,8 +249,10 @@ fn file_digest(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Scope, Seen, Sighting, follow};
     use crate::runs::schema::{Project, Run, SCHEMA};
+    use crate::runs::store::RunStore;
+    use anyhow::Result;
 
     fn seen(id: &str, path: &str, severity: &str) -> Seen {
         Seen {

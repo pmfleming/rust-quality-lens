@@ -1,9 +1,9 @@
 //! rustdoc-backed type-health: macro-generated types and derived impls are
 //! counted; types rustdoc cannot see stay syntax observations.
 #[path = "support/evidence.rs"]
-mod evidence;
+pub mod evidence;
 #[path = "support/project.rs"]
-mod project;
+pub mod project;
 use anyhow::{Context, Result};
 use serde_json::Value;
 

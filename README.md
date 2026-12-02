@@ -333,7 +333,7 @@ are rejected rather than silently sanitized into another report's filename.
 | Validate risk rankings | `rqlens validate --project app=/path/to/app/target/analysis` |
 | Ingest external evidence | `rqlens ingest --adapter cargo-crap --input evidence.json` |
 | Print task metadata | `rqlens catalog` |
-| Print artifact schemas | `rqlens artifact-schema` |
+| Print the evidence schema | `rqlens schema` |
 
 `review` reports added/replaced lines and executable changed-line coverage when
 fresh coverage exists. Unified diff context lines are excluded; Git-quoted UTF-8
@@ -387,25 +387,15 @@ made meanwhile are not recorded (rqlens warns instead of waiting). See
 
 ## Reading outputs
 
-Standard measurement files use artifact envelope version 3. Each envelope
-contains:
-
-- generator and toolchain provenance;
-- generation time and an input fingerprint;
-- risk-model identity;
-- structured measurement confidence and summary data;
-- either `records` for row-oriented output or `data` for structured output.
-
-Toolchain provenance includes active Rust, Cargo, host, LLVM, declared MSRV,
-and pinned channel evidence. Auxiliary performance, outcome, telemetry,
-validation, calibration, policy, SARIF, and review outputs use separate
-contracts.
-
-Print machine-readable producer schemas with:
+Measurements are published to `target/analysis/lens.db` by default. The
+`artifact` table records each tool's provenance, measurement time, input
+fingerprint, risk model, and completeness. Read required inputs and coverage
+gaps in `artifact_gap`, and observed inputs in `artifact_input`. Each evidence
+table has a `tool` column that identifies its publisher.
 
 ```bash
-rqlens artifact-schema
-rqlens artifact-schema map
+rqlens schema
+rqlens query "SELECT tool, complete, input_digest FROM artifact"
 ```
 
 ### Confidence and recovery

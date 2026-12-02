@@ -1,7 +1,7 @@
 //! Run history: every run is recorded per machine with its project and
 //! outcome, recording never fails a command, and projects can opt out.
 #[path = "support/project.rs"]
-mod project;
+pub mod project;
 use anyhow::{Context, Result};
 use project::Project;
 use serde_json::Value;
@@ -31,6 +31,16 @@ fn history(db: &Path, sql: &str) -> Result<Vec<Value>> {
 
 fn recorded(project: &Project, db: &Path, args: &[&str]) -> Result<Output> {
     Ok(project.command(args).env(RUNS_DB, db).output()?)
+}
+
+fn record(project: &Project, db: &Path, args: &[&str]) -> Result<()> {
+    let output = recorded(project, db, args)?;
+    anyhow::ensure!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
 }
 
 #[test]
@@ -92,7 +102,7 @@ fn runs_are_recorded_with_their_project_and_outcome() -> Result<()> {
     assert!(listed.contains(&name) && listed.contains("measure hotspots"));
     let count = history(&db, "SELECT COUNT(*) AS runs FROM run")?;
     assert_eq!(count[0]["runs"], 2, "reading the history is not recorded");
-    Ok(())
+    check_timing(&db)
 }
 
 #[test]
@@ -101,11 +111,7 @@ fn opted_out_projects_and_switched_off_history_record_nothing() -> Result<()> {
     project.config("[runs]\nrecord = false\n")?;
     let directory = tempfile::tempdir()?;
     let db = directory.path().join("runs.db");
-    assert!(
-        recorded(&project, &db, &["measure", "hotspots"])?
-            .status
-            .success()
-    );
+    record(&project, &db, &["measure", "hotspots"])?;
     let count = history(&db, "SELECT COUNT(*) AS runs FROM run")?;
     assert_eq!(count[0]["runs"], 0);
 
@@ -150,22 +156,14 @@ fn each_publication_records_project_state_and_policy_outcomes() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let db = directory.path().join("runs.db");
     for _ in 0..2 {
-        assert!(
-            recorded(&project, &db, &["measure", "hotspots"])?
-                .status
-                .success()
-        );
+        record(&project, &db, &["measure", "hotspots"])?;
     }
     project.write(
         "src/lib.rs",
         "pub fn value(flag: bool) -> u8 {\n    if flag { 1 } else { 2 }\n}\n",
     )?;
-    assert!(
-        recorded(&project, &db, &["measure", "hotspots"])?
-            .status
-            .success()
-    );
-    assert!(recorded(&project, &db, &["check"])?.status.success());
+    record(&project, &db, &["measure", "hotspots"])?;
+    record(&project, &db, &["check"])?;
 
     let tools = history(
         &db,
@@ -200,16 +198,6 @@ fn each_publication_records_project_state_and_policy_outcomes() -> Result<()> {
     Ok(())
 }
 
-fn git(project: &Project, args: &[&str]) -> Result<()> {
-    let status = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-        .args(args)
-        .current_dir(project.path())
-        .status()?;
-    anyhow::ensure!(status.success(), "git {args:?}");
-    Ok(())
-}
-
 #[test]
 fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     let project = Project::library(
@@ -218,14 +206,10 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     )?;
     let directory = tempfile::tempdir()?;
     let db = directory.path().join("runs.db");
-    git(&project, &["init", "-q"])?;
-    git(&project, &["add", "."])?;
-    git(&project, &["commit", "-q", "-m", "initial version"])?;
-    assert!(
-        recorded(&project, &db, &["measure", "reliability"])?
-            .status
-            .success()
-    );
+    project.git(&["init", "-q"])?;
+    project.git(&["add", "."])?;
+    project.git(&["commit", "-q", "-m", "initial version"])?;
+    record(&project, &db, &["measure", "reliability"])?;
     let open = history(
         &db,
         "SELECT rule_id, path, status, scope, policy_selected FROM finding WHERE tool = 'reliability'",
@@ -249,8 +233,8 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
         "src/lib.rs",
         "pub fn first(values: &[u8]) -> Option<u8> {\n    values.first().copied()\n}\n",
     )?;
-    git(&project, &["commit", "-q", "-am", "fix crash in first"])?;
-    assert!(recorded(&project, &db, &["outcomes"])?.status.success());
+    project.git(&["commit", "-q", "-am", "fix crash in first"])?;
+    record(&project, &db, &["outcomes"])?;
     let outcomes = history(
         &db,
         "SELECT o.kind, f.path FROM outcome o JOIN outcome_file f USING (project_id, commit_hash, kind)",
@@ -259,11 +243,7 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
         outcomes,
         vec![serde_json::json!({"kind": "defect", "path": "src/lib.rs"})]
     );
-    assert!(
-        recorded(&project, &db, &["measure", "reliability"])?
-            .status
-            .success()
-    );
+    record(&project, &db, &["measure", "reliability"])?;
     let resolved = history(
         &db,
         "SELECT f.status, f.resolution, e.kind FROM finding f JOIN finding_event e \
@@ -274,7 +254,7 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
         assert_eq!(row["status"], "resolved");
         assert_eq!(row["resolution"], "fixed", "{resolved:?}");
     }
-    assert!(recorded(&project, &db, &["adoption"])?.status.success());
+    record(&project, &db, &["adoption"])?;
     let capabilities = history(&db, "SELECT COUNT(*) AS n FROM run_capability")?;
     assert!(capabilities[0]["n"].as_i64() > Some(0));
 
@@ -294,10 +274,14 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     assert_eq!(rules[0]["fixed"], 1, "{rules:?}");
     assert_eq!(rules[0]["open"], 0);
 
-    let report = runs(&db, &["report", "--project"])?;
+    check_report_and_pruning(&project, &db)
+}
+
+fn check_report_and_pruning(project: &Project, db: &Path) -> Result<()> {
+    let report = runs(db, &["report", "--project"])?;
     assert!(!report.status.success(), "--project needs a directory");
     let report = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .env(RUNS_DB, &db)
+        .env(RUNS_DB, db)
         .args(["runs", "report", "--project"])
         .arg(project.path())
         .output()?;
@@ -312,10 +296,10 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     }
     assert!(report.contains("rust.reliability.unwrap"));
 
-    let pruned = runs(&db, &["prune", "--older-than-days", "0"])?;
+    let pruned = runs(db, &["prune", "--older-than-days", "0"])?;
     assert!(pruned.status.success());
     let left = history(
-        &db,
+        db,
         "SELECT (SELECT COUNT(*) FROM run_phase) AS phases, (SELECT COUNT(*) FROM finding) AS findings",
     )?;
     assert_eq!(left[0]["phases"], 0);
@@ -326,17 +310,8 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn internal_phases_and_child_commands_are_timed() -> Result<()> {
-    let project = Project::library("timing-fixture", "pub fn value() -> u8 { 1 }\n")?;
-    let directory = tempfile::tempdir()?;
-    let db = directory.path().join("runs.db");
-    assert!(
-        recorded(&project, &db, &["measure", "hotspots"])?
-            .status
-            .success()
-    );
-    let phases = history(&db, "SELECT DISTINCT name FROM run_phase ORDER BY name")?;
+fn check_timing(db: &Path) -> Result<()> {
+    let phases = history(db, "SELECT DISTINCT name FROM run_phase ORDER BY name")?;
     let phases = phases
         .iter()
         .filter_map(|row| row["name"].as_str())
@@ -345,11 +320,16 @@ fn internal_phases_and_child_commands_are_timed() -> Result<()> {
         assert!(phases.contains(&expected), "{phases:?}");
     }
     let commands = history(
-        &db,
+        db,
         "SELECT program, status, duration_ms FROM run_command WHERE arguments LIKE 'metadata%'",
     )?;
     assert!(!commands.is_empty());
     assert_eq!(commands[0]["program"], "cargo");
     assert_eq!(commands[0]["status"], "passed");
+    assert!(
+        commands[0]["duration_ms"]
+            .as_i64()
+            .is_some_and(|ms| ms >= 0)
+    );
     Ok(())
 }

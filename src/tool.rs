@@ -73,33 +73,6 @@ impl MeasureTool {
         tools
     }
 
-    /// Whether the tool publishes typed rows rather than a JSON artifact.
-    pub(crate) fn stores_rows(&self) -> bool {
-        matches!(
-            self,
-            Self::Hotspots
-                | Self::Reliability
-                | Self::Clones
-                | Self::EscapeHatches
-                | Self::TypeHealth
-                | Self::Coverage
-                | Self::FunctionRisk
-                | Self::Correctness
-                | Self::CorrectnessRun
-                | Self::Locality
-                | Self::Leverage
-                | Self::ModuleCohesion
-                | Self::Map
-                | Self::ArchitectureRules
-                | Self::ApiHealth
-                | Self::TestQuality
-                | Self::BalanceRisk
-                | Self::SemanticApi
-                | Self::SourceExpansion
-                | Self::Practices
-        )
-    }
-
     /// The tool that evaluates a practice rule: slow-tier rules (`verify --slow`)
     /// belong to `practices-slow`, every other practice rule to `practices`.
     pub(crate) fn for_practice_rule(rule: &str) -> Self {
@@ -152,14 +125,6 @@ impl MeasureTool {
             .map_or_else(|| format!("{self:?}"), |value| value.get_name().to_string())
     }
 
-    fn semantic_output_file(&self) -> &'static str {
-        match self {
-            Self::SemanticApi => "semantic_api.json",
-            Self::SourceExpansion => "source_expansion.json",
-            _ => unreachable!("non-semantic tool has no semantic artifact"),
-        }
-    }
-
     pub(crate) fn output_file(&self) -> &'static str {
         match self {
             Self::Hotspots => "hotspots.json",
@@ -171,7 +136,8 @@ impl MeasureTool {
             Self::ArchitectureRules => "architecture_rules.json",
             Self::TestQuality => "test_quality.json",
             Self::ApiHealth => "api_health.json",
-            Self::SemanticApi | Self::SourceExpansion => self.semantic_output_file(),
+            Self::SemanticApi => "semantic_api.json",
+            Self::SourceExpansion => "source_expansion.json",
             Self::Correctness | Self::CorrectnessRun => "correctness_review.json",
             Self::Locality => "locality_metrics.json",
             Self::Leverage => "leverage_metrics.json",

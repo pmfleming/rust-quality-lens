@@ -56,16 +56,8 @@ fn group(
         score,
         instance_count: instances,
         file_count: files,
-        max_line_span: None,
-        token_count: None,
-        node_count: None,
         signals,
-        signature: None,
-        target_kind: None,
-        entrypoint_kind: None,
-        is_entrypoint: None,
-        max_public_api_count: None,
-        max_function_count: None,
+        ..CloneGroup::default()
     }
 }
 
@@ -74,23 +66,7 @@ fn instance(group: &CloneGroup, path: String) -> InstanceRow {
         engine: group.engine.clone(),
         hash: group.hash.clone(),
         path,
-        start_line: None,
-        end_line: None,
-        name: None,
-        qualified_name: None,
-        module_path: None,
-        module_key: None,
-        node_count: None,
-        snippet: None,
-        target_kind: None,
-        entrypoint_kind: None,
-        is_entrypoint: None,
-        public_api_count: None,
-        function_count: None,
-        sloc: None,
-        type_shapes: None,
-        impl_shapes: None,
-        dependencies: None,
+        ..InstanceRow::default()
     }
 }
 

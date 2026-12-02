@@ -209,17 +209,18 @@ fn library(
             return Ok(context);
         }
     };
-    context["capture"]["raw_document"] = document.clone();
-    context["capture"]["canonical_document_digest"] =
-        json!(crate::util::stable_hash(&document.to_string()));
-    context["capture"]["output_digest"] = json!(digest);
+    let capture = &mut context["capture"];
+    capture["canonical_document_digest"] = json!(crate::util::stable_hash(&document.to_string()));
+    capture["output_digest"] = json!(digest);
+    capture["raw_document"] = document;
+    let document = &context["capture"]["raw_document"];
     if document["target"]["triple"] != triple {
         context["reason"] =
             json!("actual rustdoc target differs from filtered Cargo metadata target");
         return Ok(context);
     }
     let inventory = match graph::enrich(
-        &document,
+        document,
         metadata,
         package,
         &artifacts,
@@ -231,10 +232,8 @@ fn library(
             return Ok(context);
         }
     };
-    ensure!(
-        document["target"]["triple"].is_string(),
-        "rustdoc target unavailable"
-    );
+    let format_version = document["format_version"].clone();
+    let rustdoc_target = document["target"].clone();
     let identity = json!({"package":package["id"],"library":target,"target":document["target"],"requested_features":config.verification.cargo_feature_arguments(),"actual_features":artifact["features"],"actual_profile":artifact["profile"],"cfg_doc":true,"toolchain":probes["rustdoc"]["stdout_tail"],"environment":crate::lint_profiles::execution_context(&config.project_root)});
     context["context_id"] = json!(crate::util::stable_hash(&identity.to_string()));
     context["identity"] = identity;
@@ -242,8 +241,7 @@ fn library(
     context["reason"] = Value::Null;
     context["inventory"] = inventory;
     context["capture"]["output_file"] = json!(path.strip_prefix(directory.path())?);
-    context["capture"]["output_digest"] = json!(digest);
-    context["capture"]["format_version"] = document["format_version"].clone();
-    context["rustdoc_target"] = document["target"].clone();
+    context["capture"]["format_version"] = format_version;
+    context["rustdoc_target"] = rustdoc_target;
     Ok(context)
 }

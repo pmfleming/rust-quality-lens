@@ -1,6 +1,6 @@
 //! Real CLI review contracts. Every positive human declaration below is SYNTHETIC.
 #[path = "support/evidence.rs"]
-mod evidence;
+pub mod evidence;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};

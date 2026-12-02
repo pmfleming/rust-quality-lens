@@ -216,7 +216,7 @@ fn analyze(commits: &[Commit], graph: &ModuleGraph, config: &LensConfig, end: i6
         by_path
             .entry(project_relative_path(&config.project_root, &module.path))
             .or_default()
-            .insert(module.id.clone());
+            .insert(module.key.clone());
     }
     let (recent, previous) = collect_windows(commits, config, &by_path, end);
     let mut maintenance = Maintenance::default();

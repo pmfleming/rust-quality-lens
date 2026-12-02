@@ -1,21 +1,11 @@
 //! Adoption: applicable capabilities are expected unless declined with a
 //! reason, and slow checks age by how much Rust changed since they ran.
 #[path = "support/project.rs"]
-mod project;
+pub mod project;
 use anyhow::Result;
 use project::Project;
 use serde_json::Value;
 use std::{collections::BTreeMap, process::Command};
-
-fn git(project: &Project, args: &[&str]) -> Result<()> {
-    let status = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-        .args(args)
-        .current_dir(project.path())
-        .status()?;
-    anyhow::ensure!(status.success(), "git {args:?}");
-    Ok(())
-}
 
 /// An unpublished library with 22 Rust lines, committed to Git.
 fn fixture(extra: &str) -> Result<Project> {
@@ -32,9 +22,9 @@ fn fixture(extra: &str) -> Result<Project> {
             "[package]\nname='adoption-fixture'\nversion='0.1.0'\nedition='2024'\npublish=false\n[workspace]\n",
         )?
         .config(extra)?;
-    git(&project, &["init", "-q"])?;
-    git(&project, &["add", "."])?;
-    git(&project, &["commit", "-qm", "initial"])?;
+    project.git(&["init", "-q"])?;
+    project.git(&["add", "."])?;
+    project.git(&["commit", "-qm", "initial"])?;
     Ok(project)
 }
 

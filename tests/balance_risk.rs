@@ -1,9 +1,9 @@
 //! Real CLI contracts for advisory balance signals, unknowns and artifact freshness.
 use anyhow::{Context, Result};
 #[path = "support/evidence.rs"]
-mod evidence;
+pub mod evidence;
 #[path = "support/project.rs"]
-mod project;
+pub mod project;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 

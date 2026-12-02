@@ -186,7 +186,7 @@ fn selection(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::parse_inventory;
 
     #[test]
     fn lint_inventory_does_not_confuse_groups_or_unknown_names_with_lints() {

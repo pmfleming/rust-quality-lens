@@ -1,5 +1,8 @@
 use super::diff;
-use crate::producers::coverage::Stored;
+use crate::evidence::coverage::{LINE_MODEL, changed_coverage};
+use crate::measurement::{InputSnapshot, Publication, Rows, publish};
+use crate::schema::{CoverageLine, ReviewRun};
+use crate::store::Store;
 use crate::test_support::source_project;
 use anyhow::Result;
 use std::{fs, process::Command};
@@ -42,35 +45,57 @@ fn git_quoted_unicode_filename_is_included_in_scope() -> Result<()> {
 #[test]
 fn covered_context_does_not_inflate_changed_line_coverage() -> Result<()> {
     let (root, config) = source_project(Some("pub fn value() {}\n"))?;
-    let publish = |complete: bool| {
-        let mut rows = crate::measurement::Rows::default();
+    let publish_coverage = |complete: bool, model: Option<&str>| {
+        let mut rows = Rows::default();
         rows.add(
             (1..=7)
-                .map(|line| crate::schema::CoverageLine {
+                .map(|line| CoverageLine {
                     path: "src/lib.rs".into(),
                     line,
                     covered: line != 4,
                 })
                 .collect(),
         );
-        crate::test_support::publish_rows(&config, "coverage", complete, rows)
+        let confidence = serde_json::json!({
+            "complete": complete, "partial": !complete, "observed_inputs": {"line_model": model}
+        });
+        publish(
+            &config,
+            &InputSnapshot::capture(&config),
+            &[Publication::rows("coverage".into(), confidence, rows)],
+        )
     };
     let scope = diff::parse(
         "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,7 +1,7 @@\n one\n two\n three\n-old\n+new\n five\n six\n seven\n",
     )?;
-    let changed = || Stored::changed_lines(&config, &scope.additions, &config.input_fingerprint());
-    assert_eq!(changed()["status"], "unavailable");
-    publish(true)?;
-    let evidence = changed();
-    assert_eq!(evidence["status"], "observed");
-    assert_eq!(evidence["changed_executable_lines"], 1);
-    assert_eq!(evidence["changed_covered_lines"], 0);
-    assert_eq!(evidence["changed_line_coverage_percent"], 0.0);
-    publish(false)?;
-    assert_eq!(changed()["status"], "partial");
-    publish(true)?;
+    let changed = || {
+        Store::open(&config.output_dir)?.scratch(|transaction| {
+            let mut run = ReviewRun::default();
+            changed_coverage(
+                &mut run,
+                transaction,
+                &scope.additions,
+                &config.input_fingerprint(),
+            );
+            Ok(run)
+        })
+    };
+    assert_eq!(changed()?.coverage_status, "unavailable");
+    publish_coverage(true, None)?;
+    let legacy = changed()?;
+    assert_eq!(legacy.coverage_status, "stale");
+    assert_eq!(legacy.changed_executable_lines, None);
+    publish_coverage(true, Some(LINE_MODEL))?;
+    let evidence = changed()?;
+    assert_eq!(evidence.coverage_status, "observed");
+    assert_eq!(evidence.changed_executable_lines, Some(1));
+    assert_eq!(evidence.changed_covered_lines, Some(0));
+    assert_eq!(evidence.changed_line_coverage_percent, Some(0.0));
+    publish_coverage(false, Some(LINE_MODEL))?;
+    assert_eq!(changed()?.coverage_status, "partial");
+    publish_coverage(true, Some(LINE_MODEL))?;
     fs::write(root.path().join("src/lib.rs"), "pub fn changed() {}\n")?;
-    assert_eq!(changed()["status"], "stale");
+    assert_eq!(changed()?.coverage_status, "stale");
     Ok(())
 }
 

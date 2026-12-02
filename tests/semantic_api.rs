@@ -1,5 +1,5 @@
 #[path = "support/evidence.rs"]
-mod evidence;
+pub mod evidence;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};
@@ -408,10 +408,11 @@ fn standard_profile_environment_change_rejects_reuse_of_executed_lint_evidence()
         read(root.path(), "rust_practices.json")?["input_fingerprint"],
         original["input_fingerprint"]
     );
+    let verified = run(root.path(), &["verify"], false, active)?;
     assert!(
-        run(root.path(), &["verify"], false, active)?
-            .status
-            .success()
+        verified.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verified.stderr)
     );
     assert!(
         !run(root.path(), &["check"], false, active)?

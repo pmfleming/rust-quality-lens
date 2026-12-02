@@ -27,8 +27,8 @@ description = "Public measurement bundle preserves usable artifacts, numerical p
 risks = ["public_contract", "correctness_guarantee"]
 requirement = "docs/quality-model.md"
 scope = "Host/default-feature CLI measurement fixture; synthetic coverage checks projection, not the llvm-cov implementation"
-expectations = ["All standard artifact envelopes remain consumable", "Attribution and numerical projections retain their specified meaning"]
-real_boundaries = ["CLI", "Rust fact helper", "artifact serialization", "measurement pipeline"]
+expectations = ["Published evidence is queryable with provenance", "Attribution and numerical projections retain their specified meaning"]
+real_boundaries = ["CLI", "Rust fact helper", "evidence database", "measurement pipeline"]
 substituted_boundaries = ["function-risk coverage input in projection scenario"]
 reviewer = "implementation-review"
 review_revision = "testing-policy-v1"
@@ -56,16 +56,19 @@ tests = [{package = "rust-quality-lens", target = "trust", path = "tests/trust.r
 
 [[behaviors]]
 id = "publication-integrity"
-description = "Competing writers and changed inputs cannot replace prior artifacts"
+description = "Nested writes are rejected and changed inputs preserve previously published evidence"
 risks = ["data_integrity", "recovery"]
 requirement = "docs/evidence-pipeline.md"
-scope = "Native temporary filesystem and deterministic overlapping writer handles"
-expectations = ["Competing writers are excluded", "Escaping names are rejected", "Changed inputs leave prior published evidence untouched"]
-real_boundaries = ["filesystem", "publication lock", "input snapshot"]
+scope = "Temporary evidence database and a CLI child with an inherited active-store marker"
+expectations = ["Nested writers fail promptly", "Escaping names are rejected", "Changed inputs leave prior published evidence untouched"]
+real_boundaries = ["filesystem", "CLI", "evidence database", "input snapshot"]
 reviewer = "implementation-review"
 review_revision = "testing-policy-v1"
 required = true
 [behaviors.owner]
-role = "local"
-rationale = "Deterministic overlapping handles and input mutation exercise the failure boundary more reliably than process scheduling in an E2E test"
-tests = [{package = "rust-quality-lens", target = "rqlens", path = "src/measurement/batch.rs", name = "tests::competing_writers_and_escaping_names_are_rejected"}]
+role = "integration"
+rationale = "The child CLI exercises active-store rejection, and an input mutation exercises rollback through the real database"
+tests = [
+    {package = "rust-quality-lens", target = "cli", path = "tests/cli.rs", name = "a_nested_run_cannot_wait_on_the_store_its_parent_is_writing"},
+    {package = "rust-quality-lens", target = "rqlens", path = "src/measurement/publish.rs", name = "tests::changed_inputs_leave_previous_evidence_untouched"},
+]
