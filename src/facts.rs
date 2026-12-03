@@ -129,7 +129,7 @@ pub(crate) struct FileGraphFacts {
     #[serde(default)]
     pub(crate) documentation_limitations: Vec<String>,
     #[serde(default)]
-    pub(crate) safety_comment_limitations: Vec<String>,
+    pub(crate) safety_limitations: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -356,76 +356,29 @@ impl RunContext {
         crate::measurement::source_confidence_from_inventory(&self.source_files, &self.source_facts)
     }
 
-    pub(crate) fn documentation_confidence(&self, include_safety: bool) -> serde_json::Value {
-        Self::add_documentation_confidence(
-            self.source_confidence(),
-            &self.source_facts,
-            include_safety,
-        )
+    /// Public API documentation: what the documentation inventory could not decide.
+    pub(crate) fn documentation_confidence(&self) -> serde_json::Value {
+        documentation_limited(self.source_confidence(), &self.source_facts)
     }
 
-    pub(crate) fn file_documentation_confidence(
-        &self,
-        fact: &FileFacts,
-        include_safety: bool,
-    ) -> serde_json::Value {
+    pub(crate) fn file_documentation_confidence(&self, fact: &FileFacts) -> serde_json::Value {
         let confidence = crate::measurement::source_confidence_from_inventory(
             &[std::path::PathBuf::from(&fact.path)],
             std::slice::from_ref(fact),
         );
-        Self::add_documentation_confidence(confidence, std::slice::from_ref(fact), include_safety)
+        documentation_limited(confidence, std::slice::from_ref(fact))
     }
 
-    fn add_documentation_confidence(
-        mut confidence: serde_json::Value,
-        facts: &[FileFacts],
-        include_safety: bool,
-    ) -> serde_json::Value {
-        let limitations = facts
-            .iter()
-            .flat_map(|fact| {
-                fact.graph
-                    .documentation_limitations
-                    .iter()
-                    .chain(
-                        fact.graph
-                            .safety_comment_limitations
-                            .iter()
-                            .filter(move |_| include_safety),
-                    )
-                    .map(|reason| serde_json::json!(format!("{}: {reason}", fact.path)))
-            })
-            .chain(
-                facts
-                    .iter()
-                    .filter(|fact| {
-                        fact.graph.documentation_public_api_count.is_none()
-                            || fact
-                                .graph
-                                .documentation_documented_public_api_count
-                                .is_none()
-                    })
-                    .map(|fact| {
-                        serde_json::json!(format!(
-                            "{}: helper lacks documentation model v2 counts",
-                            fact.path
-                        ))
-                    }),
-            )
-            .collect::<Vec<_>>();
-        if !limitations.is_empty() {
-            confidence["complete"] = serde_json::json!(false);
-            confidence["partial"] = serde_json::json!(true);
-            if let Some(unsupported) = confidence["unsupported_pattern"].as_array_mut() {
-                unsupported.extend(limitations);
-            }
-        }
-        confidence["confidence_scope"] = serde_json::json!(if include_safety {
-            "authored_documentation_and_safety"
-        } else {
-            "authored_documentation"
+    /// Reliability and safety findings: only what the safety checks could not
+    /// decide. Public documentation scope does not change whether a file
+    /// calls `unwrap` or leaves an unsafe block without a rationale.
+    pub(crate) fn safety_confidence(&self) -> serde_json::Value {
+        let limitations = self.source_facts.iter().flat_map(|fact| {
+            let path = &fact.path;
+            let limits = &fact.graph.safety_limitations;
+            limits.iter().map(move |reason| format!("{path}: {reason}"))
         });
-        confidence
+        limited(self.source_confidence(), limitations, "authored_safety")
     }
 
     pub(crate) fn correctness_confidence(&self) -> serde_json::Value {
@@ -495,4 +448,42 @@ fn resolve_identities(
         config.identity_resolution,
         reference_count,
     ))
+}
+
+/// `confidence` narrowed by the documentation inventory's own limitations.
+fn documentation_limited(confidence: serde_json::Value, facts: &[FileFacts]) -> serde_json::Value {
+    let limitations = facts.iter().flat_map(|fact| {
+        let path = &fact.path;
+        let counted = fact.graph.documentation_public_api_count.is_some()
+            && fact
+                .graph
+                .documentation_documented_public_api_count
+                .is_some();
+        let uncounted =
+            (!counted).then(|| format!("{path}: helper lacks documentation model v2 counts"));
+        let limits = &fact.graph.documentation_limitations;
+        limits
+            .iter()
+            .map(move |reason| format!("{path}: {reason}"))
+            .chain(uncounted)
+    });
+    limited(confidence, limitations, "authored_documentation")
+}
+
+/// `confidence`, partial when there is any limitation, labelled with its scope.
+fn limited(
+    mut confidence: serde_json::Value,
+    limitations: impl Iterator<Item = String>,
+    scope: &str,
+) -> serde_json::Value {
+    let limitations = limitations.map(serde_json::Value::from).collect::<Vec<_>>();
+    if !limitations.is_empty() {
+        confidence["complete"] = false.into();
+        confidence["partial"] = true.into();
+        if let Some(unsupported) = confidence["unsupported_pattern"].as_array_mut() {
+            unsupported.extend(limitations);
+        }
+    }
+    confidence["confidence_scope"] = scope.into();
+    confidence
 }

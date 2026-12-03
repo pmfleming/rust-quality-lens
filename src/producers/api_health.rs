@@ -37,7 +37,7 @@ fn record(
     fact: &FileFacts,
     hidden: &BTreeSet<String>,
 ) -> Value {
-    let confidence = context.file_documentation_confidence(fact, false);
+    let confidence = context.file_documentation_confidence(fact);
     let total = fact.graph.documentation_public_api_count.unwrap_or(0);
     let documented = fact
         .graph

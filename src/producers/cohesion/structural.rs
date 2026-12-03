@@ -278,6 +278,57 @@ impl Method {
     }
 }
 
+/// Whether macro input names the receiver: a `self` token, or `{self}` captured
+/// by a format string.
+const WHOLE_RECEIVER: &str =
+    "whole receiver escape, alias, destructuring or indirect access is not resolved";
+
+fn mentions_self(tokens: proc_macro2::TokenStream) -> bool {
+    tokens.into_iter().any(|token| match token {
+        proc_macro2::TokenTree::Ident(ident) => ident == "self",
+        proc_macro2::TokenTree::Literal(literal) => captures_self(&literal.to_string()),
+        proc_macro2::TokenTree::Group(group) => mentions_self(group.stream()),
+        proc_macro2::TokenTree::Punct(_) => false,
+    })
+}
+
+/// Standard and `anyhow` macros whose arguments are plain expressions.
+fn expression_macro(path: &syn::Path) -> bool {
+    let name = path
+        .segments
+        .last()
+        .map(|segment| segment.ident.to_string());
+    matches!(
+        name.as_deref(),
+        Some(
+            "format"
+                | "format_args"
+                | "print"
+                | "println"
+                | "eprint"
+                | "eprintln"
+                | "write"
+                | "writeln"
+                | "panic"
+                | "unreachable"
+                | "assert"
+                | "assert_eq"
+                | "assert_ne"
+                | "debug_assert"
+                | "debug_assert_eq"
+                | "debug_assert_ne"
+                | "dbg"
+                | "anyhow"
+                | "bail"
+                | "ensure"
+        )
+    )
+}
+
+fn captures_self(text: &str) -> bool {
+    text.contains("{self}") || text.contains("{self:")
+}
+
 fn is_self(expression: &syn::Expr) -> bool {
     match expression {
         syn::Expr::Path(path) => path.qself.is_none() && path.path.is_ident("self"),
@@ -310,16 +361,34 @@ impl<'ast> Visit<'ast> for Method {
     }
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
         if path.path.is_ident("self") {
-            self.reasons.insert(
-                "whole receiver escape, alias, destructuring or indirect access is not resolved"
-                    .into(),
-            );
+            self.reasons.insert(WHOLE_RECEIVER.into());
         }
         visit::visit_expr_path(self, path);
     }
-    fn visit_macro(&mut self, _: &'ast syn::Macro) {
-        self.reasons
-            .insert("macro body accesses are not expanded".into());
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        // `self` is hygienic: a macro reaches the receiver only through `self`
+        // in its input. Formatting and assertion arguments are expressions,
+        // read as written; any other macro given `self` is unknown.
+        if !mentions_self(mac.tokens.clone()) {
+            return;
+        }
+        let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+        match mac.parse_body_with(parser) {
+            Ok(arguments) if expression_macro(&mac.path) => {
+                arguments
+                    .iter()
+                    .for_each(|argument| self.visit_expr(argument));
+            }
+            _ => {
+                self.reasons
+                    .insert("macro body accesses are not expanded".into());
+            }
+        }
+    }
+    fn visit_lit_str(&mut self, literal: &'ast syn::LitStr) {
+        if captures_self(&literal.value()) {
+            self.reasons.insert(WHOLE_RECEIVER.into());
+        }
     }
     fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
         if conditional(std::slice::from_ref(attr)) {
@@ -463,6 +532,7 @@ mod tests {
             "let alias = self; alias.x",
             "unknown!(self.x)",
             "self.outside()",
+            "format!(\"{self:?}\").len() as i32",
         ] {
             let source = format!(
                 "struct S {{ x: i32 }} impl S {{ fn a(&self) -> i32 {{ {body} }} fn b(&self) -> i32 {{ self.x }} }}"
@@ -470,6 +540,17 @@ mod tests {
             let records = rows(&source)?;
             assert!(!records[0].0.complete);
             assert!(records[0].0.field_sharing_percent.is_none());
+        }
+        // Formatting arguments are read; macros without `self` cannot reach it.
+        for body in [
+            "format!(\"{}\", self.x).len() as i32",
+            "unknown!(1); self.x",
+        ] {
+            let source = format!(
+                "struct S {{ x: i32 }} impl S {{ fn a(&self) -> i32 {{ {body} }} fn b(&self) -> i32 {{ self.x }} }}"
+            );
+            let records = rows(&source)?;
+            assert_eq!(records[0].0.field_sharing_percent, Some(100.0), "{body}");
         }
         for source in [
             "struct S; impl S { fn a(&self) {} fn b(&self) {} }",

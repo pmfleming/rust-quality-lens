@@ -19,8 +19,8 @@ pub(crate) fn tool_confidence(
     let mut confidence: MeasurementConfidence =
         serde_json::from_value(explicit.unwrap_or_else(|| match tool {
             MeasureTool::TypeHealth => context.type_confidence(),
-            MeasureTool::ApiHealth => context.documentation_confidence(false),
-            MeasureTool::Reliability => context.documentation_confidence(true),
+            MeasureTool::ApiHealth => context.documentation_confidence(),
+            MeasureTool::Reliability => context.safety_confidence(),
             _ => context.source_confidence(),
         }))?;
     if tool.requires_semantic_identity() {

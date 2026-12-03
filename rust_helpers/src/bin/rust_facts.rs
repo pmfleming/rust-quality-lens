@@ -159,7 +159,7 @@ struct FactVisitor {
     documentation_hidden: bool,
     crate_documentation_unknown: bool,
     documentation_limitations: Vec<String>,
-    safety_comment_limitations: Vec<String>,
+    safety_limitations: Vec<String>,
     has_inline_tests: bool,
     source_line_count: usize,
     source_nonblank_line_count: usize,
@@ -187,6 +187,10 @@ struct FactVisitor {
     documentation_test_depth: usize,
     #[serde(skip)]
     documentation_unknown_depth: usize,
+    /// Inside a free function that declares no types or impls, where `#[cfg]`
+    /// cannot change the type inventory.
+    #[serde(skip)]
+    type_neutral_depth: usize,
     #[serde(skip)]
     is_cargo_crate_root: bool,
 }
@@ -308,12 +312,8 @@ impl FactVisitor {
         // It only matters where an unsafe operation needs a rationale.
         let Some(comments) = &self.rationales else {
             const REASON: &str = "Rust comment tokenizer unavailable or syntax unsupported; safety rationale association is unknown";
-            if !self
-                .safety_comment_limitations
-                .iter()
-                .any(|known| known == REASON)
-            {
-                self.safety_comment_limitations.push(REASON.into());
+            if !self.safety_limitations.iter().any(|known| known == REASON) {
+                self.safety_limitations.push(REASON.into());
             }
             return true;
         };
@@ -374,6 +374,7 @@ impl FactVisitor {
             return;
         }
         let reason = match path.as_str() {
+            "cfg" | "cfg_attr" if self.type_neutral_depth > 0 => None,
             "cfg" | "cfg_attr" => Some("conditional type/impl scope requires cfg evaluation"),
             // Inert built-in attributes do not expand the item inventory. Do not
             // assume derive/test names resolve to built-ins rather than imports.
@@ -966,7 +967,7 @@ impl FactVisitor {
     fn record_safety_contract(&mut self, attrs: &[Attribute], span: Span, kind: &str) {
         let docs = Docs::from_attrs(attrs);
         if docs.unknown {
-            self.documentation_limitations.push(format!(
+            self.safety_limitations.push(format!(
                 "line {}: unsafe contract documentation requires conditional/nonliteral evaluation",
                 span_start_line(span)
             ));
@@ -991,7 +992,10 @@ impl FactVisitor {
         self.record_fn(function);
         let test_scope = has_test_attrs(&function.attrs);
         self.test_scope_depth += usize::from(test_scope);
+        let neutral = !declares_types(&function.block);
+        self.type_neutral_depth += usize::from(neutral);
         visit::visit_item(self, item);
+        self.type_neutral_depth -= usize::from(neutral);
         self.test_scope_depth = self
             .test_scope_depth
             .saturating_sub(usize::from(test_scope));
@@ -1787,10 +1791,11 @@ fn collect_use_tree(
 ) {
     let (prefix, prefix_span) = prefix;
     match tree {
+        // Only what a tree imports is a dependency. The modules its path
+        // passes through are not: `use crate::schema::{Row}` depends on the
+        // module defining `Row`, not also on a `schema` that re-exports it.
         UseTree::Path(path) => {
             let next = join_path(prefix, &path.ident.to_string());
-            dependencies.push(next.clone());
-            push_dependency_reference(dependency_references, next.clone(), path.ident.span());
             collect_use_tree(
                 (&next, Some(path.ident.span())),
                 &path.tree,
@@ -1977,6 +1982,24 @@ fn returns_container_ref(output: &ReturnType) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a function body declares an item a `#[cfg]` could add to or remove
+/// from the type inventory: anything but nested functions, imports and values.
+fn declares_types(block: &syn::Block) -> bool {
+    struct Finder(bool);
+    impl<'ast> Visit<'ast> for Finder {
+        fn visit_item(&mut self, item: &'ast Item) {
+            self.0 |= !matches!(
+                item,
+                Item::Fn(_) | Item::Use(_) | Item::Const(_) | Item::Static(_)
+            );
+            visit::visit_item(self, item);
+        }
+    }
+    let mut finder = Finder(false);
+    finder.visit_block(block);
+    finder.0
+}
+
 fn is_public(vis: &syn::Visibility) -> bool {
     matches!(vis, syn::Visibility::Public(_))
 }
@@ -2084,7 +2107,7 @@ mod tests {
     #[test]
     fn ordinary_derives_and_formatting_keep_the_type_inventory_complete() {
         let ordinary = facts(
-            "#[derive(Debug, Clone, serde::Serialize)]\n#[serde(rename_all = \"snake_case\")]\npub struct A { x: u8 }\nfn f() -> String { format!(\"{}\", vec![1].len()) }\n#[cfg(test)]\nmod tests { #[test] fn t() { assert_eq!(1, 1); } }\n// Text is not a definition:\nconst NOTE: &str = \"macro_rules! format { () => {} }\";\n",
+            "#[derive(Debug, Clone, serde::Serialize)]\n#[serde(rename_all = \"snake_case\")]\npub struct A { x: u8 }\nfn f() -> String { format!(\"{}\", vec![1].len()) }\n#[cfg(test)]\nmod tests { #[test] fn t() { assert_eq!(1, 1); } }\n// Text is not a definition:\nconst NOTE: &str = \"macro_rules! format { () => {} }\";\n#[cfg(unix)]\nfn platform() { #[cfg(windows)] let _x = 1; }\n",
         );
         assert!(
             ordinary.type_identity_limitations.is_empty(),
@@ -2092,10 +2115,10 @@ mod tests {
             ordinary.type_identity_limitations
         );
         let opaque = facts(
-            "#[derive(Builder)] struct B;\nmake!();\nmacro_rules! format { () => {} }\nfn g() { format!(); }\n",
+            "#[derive(Builder)] struct B;\nmake!();\nmacro_rules! format { () => {} }\nfn g() { format!(); }\n#[cfg(unix)] fn h() { struct Local; }\n",
         );
         let limits = opaque.type_identity_limitations.join("\n");
-        for expected in ["#[derive]", "make!", "format!"] {
+        for expected in ["#[derive]", "make!", "format!", "#[cfg]"] {
             assert!(limits.contains(expected), "{expected}: {limits}");
         }
     }
@@ -2126,6 +2149,7 @@ mod tests {
         let facts = facts(
             r#"
 mod service;
+use crate::schema::{Row, nested::Other};
 fn local() {
     let service = 1;
     let _ = service;
@@ -2133,17 +2157,14 @@ fn local() {
 }
 "#,
         );
-        assert!(
-            facts
-                .dependencies
-                .iter()
-                .any(|dependency| dependency == "crate::service::run")
-        );
-        assert!(
-            !facts
-                .dependencies
-                .iter()
-                .any(|dependency| dependency == "service")
+        // Imported names are dependencies; the modules on their path are not.
+        assert_eq!(
+            facts.dependencies,
+            [
+                "crate::schema::Row",
+                "crate::schema::nested::Other",
+                "crate::service::run"
+            ]
         );
     }
 

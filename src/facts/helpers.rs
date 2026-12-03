@@ -87,7 +87,12 @@ fn documentation_target_scope(fact: &mut FileFacts, targets: &[CargoTarget]) {
 }
 
 fn mark_documentation_scopes(facts: &mut [FileFacts]) {
-    let mounts = ambiguous_documentation_mounts(facts);
+    let tests = documentation_paths(
+        facts,
+        |fact| fact.graph.documentation_test_scope,
+        |module| module.documentation_test_scope,
+    );
+    let mounts = ambiguous_documentation_mounts(facts, &tests);
     for fact in facts.iter_mut() {
         fact.graph.documentation_mount_ambiguous |=
             mounts.contains(&documentation_path(&fact.path));
@@ -101,11 +106,6 @@ fn mark_documentation_scopes(facts: &mut [FileFacts]) {
         facts,
         |fact| fact.graph.documentation_hidden,
         |module| module.documentation_hidden,
-    );
-    let tests = documentation_paths(
-        facts,
-        |fact| fact.graph.documentation_test_scope,
-        |module| module.documentation_test_scope,
     );
     let unknown = documentation_paths(
         facts,
@@ -136,20 +136,30 @@ fn mark_documentation_scopes(facts: &mut [FileFacts]) {
 fn documentation_path(path: &str) -> String {
     normalize_slashes(canonical_or_original(&absolutize(path)))
 }
-fn ambiguous_documentation_mounts(facts: &[FileFacts]) -> std::collections::BTreeSet<String> {
-    let mut counts = std::collections::BTreeMap::<String, usize>::new();
-    for fact in facts
-        .iter()
-        .filter(|fact| !fact.graph.documentation_cargo_roots.is_empty())
-    {
-        *counts.entry(documentation_path(&fact.path)).or_default() += 1;
+/// Files mounted more than once (as a Cargo root or a module), unless every
+/// mount is test-only: then the file is test code whichever mount compiles it.
+fn ambiguous_documentation_mounts(
+    facts: &[FileFacts],
+    tests: &std::collections::BTreeSet<String>,
+) -> std::collections::BTreeSet<String> {
+    // Path -> (mount count, whether every mount is test-only).
+    let mut mounts = std::collections::BTreeMap::<String, (usize, bool)>::new();
+    let mut mount = |path: &str, test_only: bool| {
+        let entry = mounts.entry(documentation_path(path)).or_insert((0, true));
+        *entry = (entry.0 + 1, entry.1 && test_only);
+    };
+    for fact in facts {
+        if !fact.graph.documentation_cargo_roots.is_empty() {
+            mount(&fact.path, fact.graph.documentation_test_scope);
+        }
+        let parent_test = tests.contains(&documentation_path(&fact.path));
+        for module in &fact.graph.module_files {
+            mount(&module.path, parent_test || module.documentation_test_scope);
+        }
     }
-    for module in facts.iter().flat_map(|fact| &fact.graph.module_files) {
-        *counts.entry(documentation_path(&module.path)).or_default() += 1;
-    }
-    counts
+    mounts
         .into_iter()
-        .filter(|(_, count)| *count > 1)
+        .filter(|(_, (count, test_only))| *count > 1 && !test_only)
         .map(|(path, _)| path)
         .collect()
 }

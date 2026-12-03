@@ -96,6 +96,13 @@ All notable changes to this project will be documented here. The format follows 
 
 ### Fixed
 
+- Measurement corrections found by measuring rqlens with itself:
+  - Reliability evidence is no longer made partial by public-API documentation scope, which does not decide whether a file calls `unwrap` or leaves an unsafe block without a rationale. Only safety-rationale and unsafe-contract gaps limit it, so configured reliability rules are evaluated instead of reported incomplete.
+  - A `use` path no longer adds a dependency on every module it passes through: `use crate::schema::{Row}` depends on the module defining `Row`, not also on a `schema` that re-exports it. This removed double-counted edges that inflated facade modules' inbound counts and their dependants' outbound counts in locality, leverage and the map.
+  - `#[cfg]` on a free function, or inside one, whose body declares no types or impls no longer makes type-health partial.
+  - A file mounted by several test crates (shared test support) is test code whichever mount compiles it, so its documentation scope is no longer unknown.
+  - Structural cohesion reads the arguments of formatting, assertion and `anyhow` macros, and treats macros whose input never names `self` as not touching the receiver (`self` is hygienic), instead of marking every method with a macro incomplete.
+
 - Duplicate Cargo test names no longer let later results overwrite failed evidence; incomplete capture cannot certify a passed run. Compiler-helper probe and capture errors propagate as failures, including unavailable compiler paths, instead of panicking or comparing two failed canonicalizations as equal.
 
 - Resolve nested relative module dependencies and repeated `super::` ascents within the Cargo target; invalidate semantic caches. Scan attributes once at every AST level, including previously missed crate-level lint suppressions.
