@@ -200,20 +200,7 @@ fn requested_but_disabled_or_missing_semantics_are_partial() -> anyhow::Result<(
 #[ignore = "requires an installed rust-analyzer; run explicitly for semantic integration"]
 fn independent_cargo_projects_resolve_without_cross_project_guesses() -> anyhow::Result<()> {
     let root = fixture("mod other; pub fn call() { other::go(); }\n")?;
-    fs::write(root.path().join("src/other.rs"), "pub fn go() {}\n")?;
-    let independent = root.path().join("independent");
-    fs::create_dir_all(independent.join("src"))?;
-    fs::write(
-        independent.join("Cargo.toml"),
-        "[package]\nname='independent'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
-    )?;
-    fs::write(
-        independent.join("src/lib.rs"),
-        "mod other; pub fn call() { other::go(); }\n",
-    )?;
-    fs::write(independent.join("src/other.rs"), "pub fn go() {}\n")?;
-    compile_fixture(root.path())?;
-    compile_fixture(&independent)?;
+    let independent = nested_independent_project(root.path())?;
     fs::write(
         root.path().join("rqlens.toml"),
         "source_roots=['src','independent/src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='required'\nidentity_timeout_seconds=30\n",
@@ -225,8 +212,8 @@ fn independent_cargo_projects_resolve_without_cross_project_guesses() -> anyhow:
         .context("records")?
         .iter()
         .filter(|row| row["outbound_dependencies"] == 1)
-        .map(|row| row["package_name"].as_str().context("package"))
-        .collect::<anyhow::Result<std::collections::BTreeSet<_>>>()?;
+        .filter_map(|row| row["package_name"].as_str())
+        .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(
         callers,
         ["independent", "trust-fixture"].into_iter().collect(),
@@ -236,19 +223,38 @@ fn independent_cargo_projects_resolve_without_cross_project_guesses() -> anyhow:
     assert_eq!(without_timestamps(first), without_timestamps(second));
     let previous = published_locality(root.path())?;
     let manifest = independent.join("Cargo.toml");
-    fs::write(
-        &manifest,
-        format!(
-            "{}\n[dependencies]\nmissing={{path='absent'}}\n",
-            fs::read_to_string(&manifest)?
-        ),
-    )?;
+    let unloadable = format!(
+        "{}\n[dependencies]\nmissing={{path='absent'}}\n",
+        fs::read_to_string(&manifest)?
+    );
+    fs::write(&manifest, unloadable)?;
     assert_locality_kept(
         root.path(),
         &previous,
         "unloadable projects must not publish or reuse complete evidence",
+    )
+}
+
+/// A second, independent Cargo project inside `root` with the same module
+/// layout as the fixture: `call` in the crate root uses `other::go`. Both
+/// are compiled.
+fn nested_independent_project(root: &Path) -> anyhow::Result<std::path::PathBuf> {
+    let independent = root.join("independent");
+    fs::create_dir_all(independent.join("src"))?;
+    fs::write(
+        independent.join("Cargo.toml"),
+        "[package]\nname='independent'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
     )?;
-    Ok(())
+    for directory in [root, independent.as_path()] {
+        fs::write(directory.join("src/other.rs"), "pub fn go() {}\n")?;
+    }
+    fs::write(
+        independent.join("src/lib.rs"),
+        "mod other; pub fn call() { other::go(); }\n",
+    )?;
+    compile_fixture(root)?;
+    compile_fixture(&independent)?;
+    Ok(independent)
 }
 
 #[test]

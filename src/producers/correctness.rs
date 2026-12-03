@@ -21,71 +21,96 @@ pub(super) fn produce(
     evidence: &Transaction<'_>,
     run: bool,
 ) -> Result<Produced> {
-    let facts = &context.correctness_facts;
     let mut confidence = context.correctness_confidence();
     let statuses = if run {
         run_tests(config)?
     } else {
         HashMap::new()
     };
-    let source_modules = context
-        .source_facts
-        .iter()
-        .filter(|fact| fact.parse_status == "ok")
-        .map(|fact| fact.module_key.clone())
-        .collect::<BTreeSet<_>>();
     let coverage = coverage::state(evidence, &context.snapshot.fingerprint);
     if coverage.status == InputStatus::Stale {
         mark_stale_coverage(&mut confidence);
     }
-    // Modules with executed lines in fresh aggregate coverage.
+    // Files with executed lines in fresh aggregate coverage.
     let mut covered = if coverage.status == InputStatus::Available {
         coverage::file_metrics(evidence)?
     } else {
         Vec::new()
     };
     covered.retain(|file| file.covered > 0);
-    let covered_modules = covered
-        .iter()
-        .filter_map(|file| file.module_key.as_deref())
-        .collect::<BTreeSet<_>>();
-    let covered_module_ids = covered
-        .iter()
-        .filter_map(|file| file.module_id.as_deref())
-        .collect::<BTreeSet<_>>();
-    let mut tests = Vec::new();
-    for fact in facts.iter().filter(|fact| fact.parse_status == "ok") {
-        let tested = tested_modules(config, fact, &source_modules);
-        let tested_ids = context
+    let covered_modules = Covered {
+        source_modules: context
             .source_facts
             .iter()
-            .filter(|source| {
-                source.package_name == fact.package_name && tested.contains(&source.module_key)
-            })
-            .map(|source| source.module_id.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        for test in &fact.items.tests {
-            let observed = |modules: &[String], covered: &BTreeSet<&str>| {
-                modules
-                    .iter()
-                    .filter(|module| covered.contains(module.as_str()))
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(",")
-            };
-            let mut row = test_row(config, fact, test, &tested, &tested_ids, &statuses);
-            row.coverage_observed_modules = observed(&tested, &covered_modules);
-            row.coverage_observed_module_ids = observed(&tested_ids, &covered_module_ids);
-            tests.push(row);
-        }
-    }
+            .filter(|fact| fact.parse_status == "ok")
+            .map(|fact| fact.module_key.clone())
+            .collect(),
+        keys: covered
+            .iter()
+            .filter_map(|file| file.module_key.as_deref())
+            .collect(),
+        ids: covered
+            .iter()
+            .filter_map(|file| file.module_id.as_deref())
+            .collect(),
+    };
+    let tests = context
+        .correctness_facts
+        .iter()
+        .filter(|fact| fact.parse_status == "ok")
+        .flat_map(|fact| file_tests(config, context, fact, &statuses, &covered_modules))
+        .collect::<Vec<_>>();
     let layers = layer_rows(&tests);
     let summary = run_summary(&tests, layers.len(), &statuses, covered.len());
     let mut rows = Rows::default();
     rows.add(tests).add(layers).add(vec![summary]);
     Ok(Produced::rows_with_confidence(rows, confidence))
+}
+
+/// Measured production modules, and those with executed lines by key and
+/// by identity.
+struct Covered<'a> {
+    source_modules: BTreeSet<String>,
+    keys: BTreeSet<&'a str>,
+    ids: BTreeSet<&'a str>,
+}
+
+/// Rows for the tests in one file, with the production modules they test and
+/// which of those coverage saw executed.
+fn file_tests(
+    config: &LensConfig,
+    context: &RunContext,
+    fact: &FileFacts,
+    statuses: &HashMap<String, TestStatus>,
+    covered: &Covered<'_>,
+) -> Vec<TestCase> {
+    let tested = tested_modules(config, fact, &covered.source_modules);
+    let tested_ids = context
+        .source_facts
+        .iter()
+        .filter(|source| {
+            source.package_name == fact.package_name && tested.contains(&source.module_key)
+        })
+        .map(|source| source.module_id.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let observed = |modules: &[String], covered: &BTreeSet<&str>| {
+        let seen = modules
+            .iter()
+            .filter(|module| covered.contains(module.as_str()));
+        seen.cloned().collect::<Vec<_>>().join(",")
+    };
+    fact.items
+        .tests
+        .iter()
+        .map(|test| {
+            let mut row = test_row(config, fact, test, &tested, &tested_ids, statuses);
+            row.coverage_observed_modules = observed(&tested, &covered.keys);
+            row.coverage_observed_module_ids = observed(&tested_ids, &covered.ids);
+            row
+        })
+        .collect()
 }
 
 fn mark_stale_coverage(confidence: &mut Value) {

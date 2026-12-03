@@ -6,7 +6,7 @@ pub mod project;
 #[path = "support/report.rs"]
 mod report;
 use anyhow::{Context, Result};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -190,69 +190,51 @@ fn reads_fixture() -> Result<(), &'static str> {
 }
 "#,
     )?;
-    invoke(root.path(), &["enforce", "--practices-only"], false)?;
-    let missing = report(root.path(), "policy_report.json")?;
-    assert_eq!(missing["passed"], false);
-    assert_eq!(
-        missing["policy_rule_evaluations"][0]["status"],
-        "incomplete"
-    );
-    assert_eq!(
-        missing["failed_policies"],
-        serde_json::json!(["configured-rules"])
-    );
-    assert!(
-        missing["practice_failures"]
-            .as_array()
-            .context("failures")?
-            .is_empty()
-    );
-
+    // Unmeasured, then measured with the unwrap: only the rule fails.
+    assert_eq!(rule_after_enforce(root.path(), false)?, "incomplete");
     invoke(root.path(), &["measure", "reliability"], true)?;
-    invoke(root.path(), &["enforce", "--practices-only"], false)?;
-    let measured = report(root.path(), "policy_report.json")?;
-    assert_eq!(
-        measured["policy_rule_evaluations"][0]["rule_id"],
-        "rust.reliability.unwrap"
-    );
-    assert_eq!(
-        measured["policy_rule_evaluations"][0]["status"], "exceeded",
-        "{}",
-        measured["policy_rule_evaluations"]
-    );
-    assert_eq!(
-        measured["failed_policies"],
-        serde_json::json!(["configured-rules"])
-    );
-    assert!(
-        measured["practice_failures"]
-            .as_array()
-            .context("failures")?
-            .is_empty()
-    );
-
+    assert_eq!(rule_after_enforce(root.path(), false)?, "exceeded");
     // Practices refresh alone must not turn stale source evidence into a pass.
     fs::write(
         root.path().join("src/lib.rs"),
         format!("{CLEAN}{TEST_MODULE}"),
     )?;
-    invoke(root.path(), &["enforce", "--practices-only"], false)?;
-    let stale = report(root.path(), "policy_report.json")?;
-    assert_eq!(stale["policy_rule_evaluations"][0]["status"], "incomplete");
-    assert_eq!(stale["passed"], false);
+    assert_eq!(rule_after_enforce(root.path(), false)?, "incomplete");
     invoke(root.path(), &["measure", "reliability"], true)?;
-    invoke(root.path(), &["enforce", "--practices-only"], true)?;
+    assert_eq!(rule_after_enforce(root.path(), true)?, "passed");
     let repaired = report(root.path(), "policy_report.json")?;
-    assert_eq!(repaired["policy_rule_evaluations"][0]["status"], "passed");
     assert_eq!(repaired["policy_rule_evaluations"][0]["observed"], 0);
+    // The test module's unwrap stays visible, outside the rule's scope.
+    let out_of_scope = repaired["reliability_out_of_scope"]
+        .as_array()
+        .context("out-of-scope reliability findings")?;
     assert!(
-        repaired["reliability_out_of_scope"]
-            .as_array()
-            .context("out-of-scope reliability findings")?
+        out_of_scope
             .iter()
             .any(|finding| finding["rule_id"] == "rust.reliability.unwrap"
                 && finding["path"] == "src/fixture_checks.rs")
     );
-    assert_eq!(repaired["passed"], true);
     Ok(())
+}
+
+/// `enforce --practices-only`, expected to pass or fail, and the status of the
+/// configured unwrap rule. A failure must come from that rule alone.
+fn rule_after_enforce(root: &Path, passes: bool) -> Result<String> {
+    invoke(root, &["enforce", "--practices-only"], passes)?;
+    let report = report(root, "policy_report.json")?;
+    let evaluation = &report["policy_rule_evaluations"][0];
+    assert_eq!(evaluation["rule_id"], "rust.reliability.unwrap");
+    assert_eq!(report["passed"], passes);
+    let failed = if passes {
+        json!([])
+    } else {
+        json!(["configured-rules"])
+    };
+    assert_eq!(report["failed_policies"], failed, "{report:#}");
+    let practice_failures = report["practice_failures"].as_array();
+    assert!(practice_failures.is_some_and(Vec::is_empty));
+    Ok(evaluation["status"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string())
 }

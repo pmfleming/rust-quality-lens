@@ -209,55 +209,11 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     project.git(&["init", "-q"])?;
     project.git(&["add", "."])?;
     project.git(&["commit", "-q", "-m", "initial version"])?;
-    record(&project, &db, &["measure", "reliability"])?;
-    let open = history(
-        &db,
-        "SELECT rule_id, path, status, scope, policy_selected FROM finding WHERE tool = 'reliability'",
-    )?;
-    assert!(
-        open.iter().any(|row| row["path"] == "src/lib.rs"
-            && row["status"] == "open"
-            && row["scope"] == "production"
-            && row["policy_selected"] == 1),
-        "{open:?}"
-    );
-    let rules = history(
-        &db,
-        "SELECT open, open_in_policy FROM review_rules WHERE rule_id = 'rust.reliability.unwrap'",
-    )?;
-    assert_eq!(rules[0]["open_in_policy"], rules[0]["open"], "{rules:?}");
-
-    // Commit times have whole seconds; the fix must land after the first run.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    project.write(
-        "src/lib.rs",
-        "pub fn first(values: &[u8]) -> Option<u8> {\n    values.first().copied()\n}\n",
-    )?;
-    project.git(&["commit", "-q", "-am", "fix crash in first"])?;
-    record(&project, &db, &["outcomes"])?;
-    let outcomes = history(
-        &db,
-        "SELECT o.kind, f.path FROM outcome o JOIN outcome_file f USING (project_id, commit_hash, kind)",
-    )?;
-    assert_eq!(
-        outcomes,
-        vec![serde_json::json!({"kind": "defect", "path": "src/lib.rs"})]
-    );
-    record(&project, &db, &["measure", "reliability"])?;
-    let resolved = history(
-        &db,
-        "SELECT f.status, f.resolution, e.kind FROM finding f JOIN finding_event e \
-         USING (project_id, finding_id) WHERE f.path = 'src/lib.rs' AND e.kind = 'resolved'",
-    )?;
-    assert!(!resolved.is_empty(), "the fix is recorded");
-    for row in &resolved {
-        assert_eq!(row["status"], "resolved");
-        assert_eq!(row["resolution"], "fixed", "{resolved:?}");
-    }
+    the_unwrap_is_flagged(&project, &db)?;
+    fixing_it_is_a_recorded_defect(&project, &db)?;
     record(&project, &db, &["adoption"])?;
     let capabilities = history(&db, "SELECT COUNT(*) AS n FROM run_capability")?;
     assert!(capabilities[0]["n"].as_i64() > Some(0));
-
     // The defect commit touched a file the lens had flagged beforehand.
     let right = history(
         &db,
@@ -273,8 +229,62 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     )?;
     assert_eq!(rules[0]["fixed"], 1, "{rules:?}");
     assert_eq!(rules[0]["open"], 0);
-
     check_report_and_pruning(&project, &db)
+}
+
+/// The first reliability run opens a production finding that policy counts.
+fn the_unwrap_is_flagged(project: &Project, db: &Path) -> Result<()> {
+    record(project, db, &["measure", "reliability"])?;
+    let open = history(
+        db,
+        "SELECT rule_id, path, status, scope, policy_selected FROM finding WHERE tool = 'reliability'",
+    )?;
+    assert!(
+        open.iter().any(|row| row["path"] == "src/lib.rs"
+            && row["status"] == "open"
+            && row["scope"] == "production"
+            && row["policy_selected"] == 1),
+        "{open:?}"
+    );
+    let rules = history(
+        db,
+        "SELECT open, open_in_policy FROM review_rules WHERE rule_id = 'rust.reliability.unwrap'",
+    )?;
+    assert_eq!(rules[0]["open_in_policy"], rules[0]["open"], "{rules:?}");
+    Ok(())
+}
+
+/// A "fix crash" commit is a defect outcome, and the next run resolves the
+/// finding as fixed.
+fn fixing_it_is_a_recorded_defect(project: &Project, db: &Path) -> Result<()> {
+    // Commit times have whole seconds; the fix must land after the first run.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    project.write(
+        "src/lib.rs",
+        "pub fn first(values: &[u8]) -> Option<u8> {\n    values.first().copied()\n}\n",
+    )?;
+    project.git(&["commit", "-q", "-am", "fix crash in first"])?;
+    record(project, db, &["outcomes"])?;
+    let outcomes = history(
+        db,
+        "SELECT o.kind, f.path FROM outcome o JOIN outcome_file f USING (project_id, commit_hash, kind)",
+    )?;
+    assert_eq!(
+        outcomes,
+        vec![serde_json::json!({"kind": "defect", "path": "src/lib.rs"})]
+    );
+    record(project, db, &["measure", "reliability"])?;
+    let resolved = history(
+        db,
+        "SELECT f.status, f.resolution, e.kind FROM finding f JOIN finding_event e \
+         USING (project_id, finding_id) WHERE f.path = 'src/lib.rs' AND e.kind = 'resolved'",
+    )?;
+    assert!(!resolved.is_empty(), "the fix is recorded");
+    for row in &resolved {
+        assert_eq!(row["status"], "resolved");
+        assert_eq!(row["resolution"], "fixed", "{resolved:?}");
+    }
+    Ok(())
 }
 
 fn check_report_and_pruning(project: &Project, db: &Path) -> Result<()> {

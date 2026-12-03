@@ -140,18 +140,7 @@ fn init_turns_on_every_applicable_capability_and_writes_ci() -> Result<()> {
         "Cargo.toml",
         "[package]\nname='published'\nversion='0.1.0'\nedition='2024'\nrust-version='1.85'\n[features]\nextra=[]\n[workspace]\n",
     )?;
-    let init = |force: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
-        command.env("RQLENS_RUNS_DB", "off");
-        command
-            .args(["init", "--ci", "--path"])
-            .arg(project.config_path());
-        if force {
-            command.arg("--force");
-        }
-        command.output()
-    };
-    assert!(init(true)?.status.success());
+    assert!(init(&project, true)?.status.success());
     let text = project.read("rqlens.toml")?;
     for expected in [
         "semver = true",
@@ -169,15 +158,25 @@ fn init_turns_on_every_applicable_capability_and_writes_ci() -> Result<()> {
     let workflow = project.read(".github/workflows/rqlens.yml")?;
     assert!(workflow.contains("rqlens enforce") && workflow.contains("rqlens verify --slow"));
     // The written config loads, and everything applicable is on.
+    let judged = |id: &str| !matches!(id, "design-review" | "architecture-rules");
     for (id, row) in adoption(&project)? {
-        if row["tier"] == "fast" && id != "design-review" && id != "architecture-rules" {
-            assert!(
-                matches!(row["status"].as_str(), Some("enabled" | "not-applicable")),
-                "{id}: {row}"
-            );
-        }
+        let on = matches!(row["status"].as_str(), Some("enabled" | "not-applicable"));
+        assert!(on || row["tier"] != "fast" || !judged(&id), "{id}: {row}");
     }
     // A second init does not overwrite without --force.
-    assert!(!init(false)?.status.success());
+    assert!(!init(&project, false)?.status.success());
     Ok(())
+}
+
+/// `rqlens init --ci` for the project's config, optionally forced.
+fn init(project: &Project, force: bool) -> std::io::Result<std::process::Output> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
+    command.env("RQLENS_RUNS_DB", "off");
+    command
+        .args(["init", "--ci", "--path"])
+        .arg(project.config_path());
+    if force {
+        command.arg("--force");
+    }
+    command.output()
 }

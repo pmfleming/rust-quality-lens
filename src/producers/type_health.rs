@@ -37,58 +37,11 @@ fn syntax_types<'a>(
 fn produce_rustdoc(config: &LensConfig, context: &RunContext) -> Produced {
     let inventory = rustdoc::capture(config, context);
     let syntax = context.type_confidence();
-    let covered = context
-        .source_facts
-        .iter()
-        .filter(|fact| rustdoc::is_covered(fact, &inventory))
-        .map(|fact| fact.path.as_str())
-        .collect::<Vec<_>>();
-    // Macro and attribute limitations inside covered files are resolved by
-    // rustdoc; limitations elsewhere still apply.
-    let unsupported = syntax["unsupported_pattern"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|reason| {
-            let reason = reason.as_str().unwrap_or_default();
-            !covered.iter().any(|path| reason.starts_with(path))
-        })
-        .cloned()
-        .collect::<Vec<_>>();
+    let unsupported = uncovered_limitations(context, &inventory, &syntax);
     let complete = inventory.failures.is_empty()
         && unsupported.is_empty()
         && context.snapshot.fingerprint["complete"] == true;
-    let mut builder = Builder::default();
-    for doc_type in &inventory.types {
-        let fact = context
-            .source_facts
-            .iter()
-            .find(|fact| fact.path == doc_type.fact.path);
-        if let Some(fact) = fact {
-            let files = doc_type
-                .impl_files
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>();
-            builder.row(
-                fact,
-                &doc_type.fact,
-                (doc_type.method_count, doc_type.impl_blocks, &files),
-                complete,
-                "rustdoc-json",
-            );
-        }
-    }
-    for (fact, ty) in syntax_types(context.source_facts.iter()) {
-        let observed = inventory.types.iter().any(|doc| {
-            doc.fact.path == ty.path
-                && doc.fact.type_name == ty.type_name
-                && doc.fact.line == ty.line
-        });
-        if !observed {
-            builder.syntax_row(fact, ty, context.type_impl_index(), complete);
-        }
-    }
+    let rows = rustdoc_rows(context, &inventory, complete);
     let confidence = json!({
         "complete": complete, "partial": !complete,
         "confidence_scope": "rustdoc_types_and_impls_with_syntax_fallback",
@@ -104,7 +57,62 @@ fn produce_rustdoc(config: &LensConfig, context: &RunContext) -> Produced {
         "stale_input": Vec::<Value>::new(),
         "unsupported_pattern": unsupported,
     });
-    Produced::rows_with_confidence(builder.finish(), confidence)
+    Produced::rows_with_confidence(rows, confidence)
+}
+
+/// Syntax limitations outside the files rustdoc covered: inside them, rustdoc
+/// resolved macros and attributes.
+fn uncovered_limitations(
+    context: &RunContext,
+    inventory: &rustdoc::Inventory,
+    syntax: &Value,
+) -> Vec<Value> {
+    let covered = context
+        .source_facts
+        .iter()
+        .filter(|fact| rustdoc::is_covered(fact, inventory))
+        .map(|fact| fact.path.as_str())
+        .collect::<Vec<_>>();
+    let outside = |reason: &&Value| {
+        let reason = reason.as_str().unwrap_or_default();
+        !covered.iter().any(|path| reason.starts_with(path))
+    };
+    let reasons = syntax["unsupported_pattern"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    reasons.filter(outside).cloned().collect()
+}
+
+/// A row per rustdoc-observed type, then per syntax type rustdoc did not see.
+fn rustdoc_rows(context: &RunContext, inventory: &rustdoc::Inventory, complete: bool) -> Rows {
+    let mut builder = Builder::default();
+    for doc_type in &inventory.types {
+        let fact = context
+            .source_facts
+            .iter()
+            .find(|fact| fact.path == doc_type.fact.path);
+        if let Some(fact) = fact {
+            let files = doc_type
+                .impl_files
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            let counts = (doc_type.method_count, doc_type.impl_blocks, &files[..]);
+            builder.row(fact, &doc_type.fact, counts, complete, "rustdoc-json");
+        }
+    }
+    for (fact, ty) in syntax_types(context.source_facts.iter()) {
+        let observed = inventory.types.iter().any(|doc| {
+            doc.fact.path == ty.path
+                && doc.fact.type_name == ty.type_name
+                && doc.fact.line == ty.line
+        });
+        if !observed {
+            builder.syntax_row(fact, ty, context.type_impl_index(), complete);
+        }
+    }
+    builder.finish()
 }
 
 #[derive(Default)]

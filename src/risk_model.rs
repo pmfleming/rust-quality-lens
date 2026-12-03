@@ -47,109 +47,80 @@ pub(crate) struct ArchitectureRiskScores {
 }
 
 pub(crate) fn architecture_risk_scores(inputs: ArchitectureRiskInputs) -> ArchitectureRiskScores {
-    let scored_outbound_dependencies = if inputs.is_entrypoint {
-        inputs.outbound_dependencies.saturating_sub(8)
-    } else {
-        inputs.outbound_dependencies
+    // Entrypoints orchestrate: some outbound edges and layer crossings are free.
+    let allowance = |value: usize, free: usize| {
+        if inputs.is_entrypoint {
+            value.saturating_sub(free)
+        } else {
+            value
+        }
     };
-    let scored_layer_violations = if inputs.is_entrypoint {
-        inputs.layer_violations.saturating_sub(2)
-    } else {
-        inputs.layer_violations
-    };
+    let outbound = allowance(inputs.outbound_dependencies, 8);
+    let violations = allowance(inputs.layer_violations, 2);
     let maintainability = inputs
         .complexity_score
-        .map(|complexity| maintainability_score(&inputs, scored_outbound_dependencies, complexity));
+        .map(|complexity| maintainability_score(&inputs, outbound, complexity));
     let change = inputs.change.as_ref().map(change_score);
     let correctness = inputs.correctness.as_ref().map(correctness_score);
-    let architecture = architecture_score(
-        &inputs,
-        scored_outbound_dependencies,
-        scored_layer_violations,
-    );
-    let maintainability_risk = maintainability.as_ref().map(|score| score.0);
-    let change_risk = change.as_ref().map(|score| score.0);
-    let correctness_risk = correctness.as_ref().map(|score| score.0);
-    let architectural_risk = architecture.0;
-    let quality_risk = match (
+    let architecture = architecture_score(&inputs, outbound, violations);
+    let risk = |score: &Option<Score>| score.as_ref().map(|score| score.0);
+    let (maintainability_risk, change_risk, correctness_risk) =
+        (risk(&maintainability), risk(&change), risk(&correctness));
+    let quality_risk = [
         maintainability_risk,
         inputs.locality_risk,
         inputs.leverage_pressure,
-    ) {
-        (Some(maintainability), Some(locality), Some(leverage)) => {
-            Some(round2((maintainability + locality + leverage).min(600.0)))
-        }
-        _ => None,
-    };
-    let mut unknown_metrics = Vec::new();
-    for (name, value) in [
+    ]
+    .into_iter()
+    .sum::<Option<f64>>()
+    .map(|sum| round2(sum.min(600.0)));
+    let total_score = [change_risk, correctness_risk, quality_risk]
+        .into_iter()
+        .sum::<Option<f64>>()
+        .map(|sum| round2(sum + architecture.0));
+    let unknown_metrics = [
         ("maintainability_risk", maintainability_risk),
         ("change_risk", change_risk),
         ("correctness_risk", correctness_risk),
         ("quality_risk", quality_risk),
-    ] {
-        if value.is_none() {
-            unknown_metrics.push(name.to_string());
-        }
-    }
-    let total_score = match (change_risk, correctness_risk, quality_risk) {
-        (Some(change), Some(correctness), Some(quality)) => {
-            Some(round2(change + correctness + quality + architectural_risk))
-        }
-        _ => {
-            unknown_metrics.push("total_score".to_string());
-            None
-        }
-    };
-    let maintainability_components = maintainability.map(|score| score.1);
-    let change_components = change.map(|score| score.1);
-    let correctness_components = correctness.map(|score| score.1);
-    let architectural_components = architecture.1;
-    let quality_components = serde_json::json!([
-        component(
-            "maintainability_risk",
-            maintainability_risk,
-            maintainability_risk.unwrap_or(0.0)
-        ),
-        component(
-            "locality_risk",
-            inputs.locality_risk,
-            inputs.locality_risk.unwrap_or(0.0)
-        ),
-        component(
-            "leverage_pressure",
-            inputs.leverage_pressure,
-            inputs.leverage_pressure.unwrap_or(0.0)
-        ),
-    ]);
-    let total_components = serde_json::json!([
-        component("quality_risk", quality_risk, quality_risk.unwrap_or(0.0)),
-        component("change_risk", change_risk, change_risk.unwrap_or(0.0)),
-        component(
-            "correctness_risk",
-            correctness_risk,
-            correctness_risk.unwrap_or(0.0)
-        ),
-        component("architectural_risk", architectural_risk, architectural_risk),
-    ]);
+        ("total_score", total_score),
+    ]
+    .into_iter()
+    .filter(|(_, value)| value.is_none())
+    .map(|(name, _)| name.to_string())
+    .collect();
     let score_components = serde_json::json!({
-        "maintainability_risk": maintainability_components,
-        "change_risk": change_components,
-        "correctness_risk": correctness_components,
-        "architectural_risk": architectural_components,
-        "quality_risk": quality_components,
-        "total_score": total_components,
+        "maintainability_risk": maintainability.map(|score| score.1),
+        "change_risk": change.map(|score| score.1),
+        "correctness_risk": correctness.map(|score| score.1),
+        "architectural_risk": architecture.1,
+        "quality_risk": [
+            optional("maintainability_risk", maintainability_risk),
+            optional("locality_risk", inputs.locality_risk),
+            optional("leverage_pressure", inputs.leverage_pressure),
+        ],
+        "total_score": [
+            optional("quality_risk", quality_risk),
+            optional("change_risk", change_risk),
+            optional("correctness_risk", correctness_risk),
+            component("architectural_risk", architecture.0, architecture.0),
+        ],
     });
     ArchitectureRiskScores {
         maintainability_risk,
         change_risk,
         correctness_risk,
-        architectural_risk,
+        architectural_risk: architecture.0,
         quality_risk,
         total_score,
         unknown_metrics,
         score_components,
     }
+}
+
+/// A component whose raw value may be unknown; unknown contributes nothing.
+fn optional(signal: &str, value: Option<f64>) -> serde_json::Value {
+    component(signal, value, value.unwrap_or(0.0))
 }
 
 type Score = (f64, serde_json::Value);

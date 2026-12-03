@@ -188,60 +188,76 @@ fn library(
         "cargo_target":target,"metadata_resolve_node":features,"cfg_doc":true,"command":outcome,
         "capture":{"private_target_directory":directory.path(),"fresh_directory":true,"output_reused_after_failure":false,"directory_retained":false},
         "reason":"Cargo rustdoc did not successfully complete; output was not parsed"});
-    if !capture::successful(&outcome) {
-        return Ok(context);
+    if capture::successful(&outcome) {
+        let library = Library {
+            config,
+            metadata,
+            package,
+            target,
+            probes,
+            triple,
+            directory: directory.path(),
+        };
+        if let Err(error) = library.complete(&mut context, &outcome.stdout) {
+            context["reason"] = json!(error.to_string());
+        }
     }
-    let artifact = compilation_artifact(&outcome.stdout, package, target);
-    let (artifact, artifacts) = match artifact {
-        Ok(artifact) => artifact,
-        Err(error) => {
-            context["reason"] = json!(error.to_string());
-            return Ok(context);
-        }
-    };
-    context["cargo_compilation_artifact"] = artifact.clone();
-    context["dependency_compilation_artifacts"] = json!(artifacts);
-    let captured = capture::owned_output(directory.path(), target, package, &config.project_root);
-    let (document, path, digest) = match captured {
-        Ok(captured) => captured,
-        Err(error) => {
-            context["reason"] = json!(error.to_string());
-            return Ok(context);
-        }
-    };
-    let capture = &mut context["capture"];
-    capture["canonical_document_digest"] = json!(crate::util::stable_hash(&document.to_string()));
-    capture["output_digest"] = json!(digest);
-    capture["raw_document"] = document;
-    let document = &context["capture"]["raw_document"];
-    if document["target"]["triple"] != triple {
-        context["reason"] =
-            json!("actual rustdoc target differs from filtered Cargo metadata target");
-        return Ok(context);
-    }
-    let inventory = match graph::enrich(
-        document,
-        metadata,
-        package,
-        &artifacts,
-        probes["sysroot_path"].as_str().unwrap_or_default(),
-    ) {
-        Ok(inventory) => inventory,
-        Err(error) => {
-            context["reason"] = json!(error.to_string());
-            return Ok(context);
-        }
-    };
-    let format_version = document["format_version"].clone();
-    let rustdoc_target = document["target"].clone();
-    let identity = json!({"package":package["id"],"library":target,"target":document["target"],"requested_features":config.verification.cargo_feature_arguments(),"actual_features":artifact["features"],"actual_profile":artifact["profile"],"cfg_doc":true,"toolchain":probes["rustdoc"]["stdout_tail"],"environment":crate::lint_profiles::execution_context(&config.project_root)});
-    context["context_id"] = json!(crate::util::stable_hash(&identity.to_string()));
-    context["identity"] = identity;
-    context["status"] = json!("completed");
-    context["reason"] = Value::Null;
-    context["inventory"] = inventory;
-    context["capture"]["output_file"] = json!(path.strip_prefix(directory.path())?);
-    context["capture"]["format_version"] = format_version;
-    context["rustdoc_target"] = rustdoc_target;
     Ok(context)
+}
+
+/// One library's rustdoc capture, after Cargo reported success.
+struct Library<'a> {
+    config: &'a LensConfig,
+    metadata: &'a Value,
+    package: &'a Value,
+    target: &'a Value,
+    probes: &'a Value,
+    triple: &'a str,
+    directory: &'a std::path::Path,
+}
+
+impl Library<'_> {
+    /// Completes `context` from the captured output. An error leaves it
+    /// unavailable, keeping whatever was captured before the failure.
+    fn complete(&self, context: &mut Value, stdout: &str) -> Result<()> {
+        let (artifact, artifacts) = compilation_artifact(stdout, self.package, self.target)?;
+        context["cargo_compilation_artifact"] = artifact.clone();
+        context["dependency_compilation_artifacts"] = json!(artifacts);
+        let root = &self.config.project_root;
+        let (document, path, digest) =
+            capture::owned_output(self.directory, self.target, self.package, root)?;
+        let enriched = self.enrich(&document, &artifact, &artifacts);
+        let capture = &mut context["capture"];
+        capture["canonical_document_digest"] =
+            json!(crate::util::stable_hash(&document.to_string()));
+        capture["output_digest"] = json!(digest);
+        capture["format_version"] = document["format_version"].clone();
+        context["rustdoc_target"] = document["target"].clone();
+        context["capture"]["raw_document"] = document;
+        let (inventory, identity) = enriched?;
+        context["context_id"] = json!(crate::util::stable_hash(&identity.to_string()));
+        context["identity"] = identity;
+        context["status"] = json!("completed");
+        context["reason"] = Value::Null;
+        context["inventory"] = inventory;
+        context["capture"]["output_file"] = json!(path.strip_prefix(self.directory)?);
+        Ok(())
+    }
+
+    /// The compiler-observed inventory and the context's identity.
+    fn enrich(
+        &self,
+        document: &Value,
+        artifact: &Value,
+        artifacts: &[Value],
+    ) -> Result<(Value, Value)> {
+        ensure!(
+            document["target"]["triple"] == self.triple,
+            "actual rustdoc target differs from filtered Cargo metadata target"
+        );
+        let sysroot = self.probes["sysroot_path"].as_str().unwrap_or_default();
+        let inventory = graph::enrich(document, self.metadata, self.package, artifacts, sysroot)?;
+        let identity = json!({"package":self.package["id"],"library":self.target,"target":document["target"],"requested_features":self.config.verification.cargo_feature_arguments(),"actual_features":artifact["features"],"actual_profile":artifact["profile"],"cfg_doc":true,"toolchain":self.probes["rustdoc"]["stdout_tail"],"environment":crate::lint_profiles::execution_context(&self.config.project_root)});
+        Ok((inventory, identity))
+    }
 }

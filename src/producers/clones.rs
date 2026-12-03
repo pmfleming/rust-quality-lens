@@ -579,16 +579,10 @@ fn module_responsibility_row(groups: &mut Groups, signature: String, facts: Vec<
         .map(|fact| normalize_slashes(&fact.path))
         .collect::<HashSet<_>>()
         .len();
-    let max_public_api_count = facts
-        .iter()
-        .map(|fact| fact.graph.public_api_count)
-        .max()
-        .unwrap_or(0);
-    let max_function_count = facts
-        .iter()
-        .map(|fact| fact.source.function_count)
-        .max()
-        .unwrap_or(0);
+    let largest =
+        |count: fn(&FileFacts) -> usize| facts.iter().map(|fact| count(fact)).max().unwrap_or(0);
+    let max_public_api_count = largest(|fact| fact.graph.public_api_count);
+    let max_function_count = largest(|fact| fact.source.function_count);
     let score = round2(
         facts.len() as f64 * (8.0 + max_public_api_count as f64 + max_function_count as f64 * 1.5),
     );
@@ -612,21 +606,28 @@ fn module_responsibility_row(groups: &mut Groups, signature: String, facts: Vec<
     row.max_public_api_count = Some(max_public_api_count);
     row.max_function_count = Some(max_function_count);
     groups.component(&row, "responsibility_instances", facts.len() as f64, score);
-    for fact in facts {
-        let mut member = instance(&row, normalize_slashes(&fact.path));
-        member.module_key = Some(fact.module_key.clone());
-        member.target_kind = Some(fact.target_kind.clone());
-        member.entrypoint_kind = fact.entrypoint_kind.clone();
-        member.is_entrypoint = Some(fact.is_entrypoint);
-        member.public_api_count = Some(fact.graph.public_api_count);
-        member.function_count = Some(fact.source.function_count);
-        member.sloc = Some(fact.source.source_nonblank_line_count);
-        member.type_shapes = Some(type_shape_signature(fact));
-        member.impl_shapes = Some(impl_shape_signature(fact));
-        member.dependencies = Some(dependency_signature(fact));
-        groups.instances.push(member);
-    }
+    groups.instances.extend(
+        facts
+            .into_iter()
+            .map(|fact| responsibility_member(&row, fact)),
+    );
     groups.groups.push(row);
+}
+
+fn responsibility_member(row: &CloneGroup, fact: &FileFacts) -> InstanceRow {
+    InstanceRow {
+        module_key: Some(fact.module_key.clone()),
+        target_kind: Some(fact.target_kind.clone()),
+        entrypoint_kind: fact.entrypoint_kind.clone(),
+        is_entrypoint: Some(fact.is_entrypoint),
+        public_api_count: Some(fact.graph.public_api_count),
+        function_count: Some(fact.source.function_count),
+        sloc: Some(fact.source.source_nonblank_line_count),
+        type_shapes: Some(type_shape_signature(fact)),
+        impl_shapes: Some(impl_shape_signature(fact)),
+        dependencies: Some(dependency_signature(fact)),
+        ..instance(row, normalize_slashes(&fact.path))
+    }
 }
 
 fn test_ast_clone_rows(

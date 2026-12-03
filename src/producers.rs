@@ -31,6 +31,9 @@ pub(crate) fn produce_measurement(
     context: &RunContext,
     evidence: &Transaction<'_>,
 ) -> Result<Produced> {
+    if let Some(document) = produce_document(tool, config, context, evidence) {
+        return document.map(Produced::Document);
+    }
     match tool {
         MeasureTool::Hotspots => Ok(hotspots::produce(context)),
         MeasureTool::Reliability => Ok(reliability::produce(config, context)),
@@ -39,18 +42,7 @@ pub(crate) fn produce_measurement(
         MeasureTool::TypeHealth => Ok(type_health::produce(config, context)),
         MeasureTool::Coverage => coverage::produce(config, context),
         MeasureTool::FunctionRisk => function_risk::produce(config, context, evidence),
-        MeasureTool::BalanceRisk => {
-            crate::balance_risk::produce(config, context).map(Produced::Document)
-        }
         MeasureTool::ArchitectureRules => architecture_rules::produce(config, context),
-        MeasureTool::TestQuality => {
-            test_quality::produce(config, context, evidence).map(Produced::Document)
-        }
-        MeasureTool::ApiHealth => api_health::produce(config, context).map(Produced::Document),
-        MeasureTool::SemanticApi => semantic_api::produce(config).map(Produced::Document),
-        MeasureTool::SourceExpansion => {
-            crate::semantic::expansion::produce(config, context).map(Produced::Document)
-        }
         MeasureTool::Correctness | MeasureTool::CorrectnessRun => correctness::produce(
             config,
             context,
@@ -61,10 +53,25 @@ pub(crate) fn produce_measurement(
         MeasureTool::Leverage => Ok(topology::leverage(context)),
         MeasureTool::ModuleCohesion => cohesion::produce(config, context),
         MeasureTool::Map => map::produce(config, context, evidence),
-        MeasureTool::Practices => practices::produce(config, context).map(Produced::Document),
-        MeasureTool::SlowPractices => {
-            practices::produce_slow(config, context).map(Produced::Document)
-        }
-        MeasureTool::All => bail!("measure all must expand to individual tools"),
+        _ => bail!("{} is not a single measurement", tool.name()),
     }
+}
+
+/// The output of a producer that still builds a JSON document, if `tool`'s does.
+fn produce_document(
+    tool: &MeasureTool,
+    config: &LensConfig,
+    context: &RunContext,
+    evidence: &Transaction<'_>,
+) -> Option<Result<serde_json::Value>> {
+    Some(match tool {
+        MeasureTool::BalanceRisk => crate::balance_risk::produce(config, context),
+        MeasureTool::TestQuality => test_quality::produce(config, context, evidence),
+        MeasureTool::ApiHealth => api_health::produce(config, context),
+        MeasureTool::SemanticApi => semantic_api::produce(config),
+        MeasureTool::SourceExpansion => crate::semantic::expansion::produce(config, context),
+        MeasureTool::Practices => practices::produce(config, context),
+        MeasureTool::SlowPractices => practices::produce_slow(config, context),
+        _ => return None,
+    })
 }

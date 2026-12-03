@@ -299,51 +299,55 @@ mod tests {
     use serde_json::json;
     use std::path::Path;
 
+    /// A cargo-llvm-cov report for `/project/src/domain.rs`, plus files
+    /// outside the measured scope.
+    fn report() -> serde_json::Value {
+        let summary = json!({
+            "lines": {"count": 6, "covered": 3, "percent": 50.0},
+            "regions": {"count": 12, "covered": 9, "percent": 75.0},
+            "functions": {"count": 2, "covered": 2, "percent": 100.0},
+            "branches": {"count": 0, "covered": 0}
+        });
+        let segments = json!([
+            [1, 1, 1, true, true, false],
+            [4, 1, 0, false, true, false],
+            [6, 1, 0, true, true, false],
+            [6, 2, 9, true, true, true],
+            [6, 3, 0, true, false, false],
+            [8, 2, 0, false, false, false]
+        ]);
+        json!({"data": [{"totals": summary, "files": [
+            {"filename": "/project/src/domain.rs", "segments": segments, "summary": summary},
+            {"filename": "/project/non-source.toml"},
+            {"filename": "/other/src/domain.rs"}
+        ]}]})
+    }
+
     #[test]
     fn parses_llvm_coverage_metrics() -> anyhow::Result<()> {
         let config = LensConfig::test_config("demo", Path::new("/project"));
         let mut fact = FileFacts::test_fact("/project/src/domain.rs", "domain");
         fact.module_id = "demo::demo::domain".to_string();
-        let mut document = json!({"data": [{
-            "files": [
-            {
-                "filename": "/project/src/domain.rs",
-                "segments": [
-                    [1, 1, 1, true, true, false],
-                    [4, 1, 0, false, true, false],
-                    [6, 1, 0, true, true, false],
-                    [6, 2, 9, true, true, true],
-                    [6, 3, 0, true, false, false],
-                    [8, 2, 0, false, false, false]
-                ],
-                "summary": {
-                    "lines": {"count": 6, "covered": 3, "percent": 50.0},
-                    "regions": {"count": 12, "covered": 9, "percent": 75.0},
-                    "functions": {"count": 2, "covered": 2, "percent": 100.0},
-                    "branches": {"count": 0, "covered": 0}
-                }
-            },
-            {"filename": "/project/non-source.toml"},
-            {"filename": "/other/src/domain.rs"}
-            ]
-        }]});
-        document["data"][0]["totals"] = document["data"][0]["files"][0]["summary"].clone();
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("report.json");
         let project = || project_coverage(&config, std::slice::from_ref(&fact), &path);
-        assert!(project().is_err(), "missing report");
-        std::fs::write(&path, "{")?;
-        assert!(project().is_err(), "malformed report");
-        std::fs::write(&path, "[]")?;
-        assert!(project().is_err(), "missing data set");
+        let mut document = report();
+        for (contents, problem) in [
+            (None, "missing report"),
+            (Some("{"), "malformed report"),
+            (Some("[]"), "missing data set"),
+        ] {
+            if let Some(contents) = contents {
+                std::fs::write(&path, contents)?;
+            }
+            assert!(project().is_err(), "{problem}");
+        }
         std::fs::write(&path, document.to_string())?;
         let Produced::Rows(output) = project().map_err(anyhow::Error::msg)? else {
             anyhow::bail!("coverage did not return typed rows");
         };
-        assert_eq!(
-            output.confidence.unwrap_or_default()["observed_inputs"]["line_model"],
-            LINE_MODEL
-        );
+        let model = &output.confidence.unwrap_or_default()["observed_inputs"]["line_model"];
+        assert_eq!(model, LINE_MODEL);
         let rows = output.rows.json();
         let metrics = &rows["coverage_metric"];
         let line_metric = &metrics[0];
@@ -354,33 +358,25 @@ mod tests {
         assert!(metrics[4]["path"].is_null(), "workspace totals");
         assert_eq!(metrics[3]["available"], false);
         assert!(metrics[3]["percent"].is_null());
-        assert_eq!(
-            rows["coverage_line"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|row| (
-                    row["line"].as_u64().unwrap_or_default(),
-                    row["covered"] == true
-                ))
-                .collect::<Vec<_>>(),
-            vec![
-                (1, true),
-                (2, true),
-                (3, true),
-                (6, false),
-                (7, false),
-                (8, false)
-            ]
-        );
+        let lines = rows["coverage_line"].as_array().into_iter().flatten();
+        let covered = lines.map(|row| {
+            (
+                row["line"].as_u64().unwrap_or_default(),
+                row["covered"] == true,
+            )
+        });
+        let expected = [
+            (1, true),
+            (2, true),
+            (3, true),
+            (6, false),
+            (7, false),
+            (8, false),
+        ];
+        assert_eq!(covered.collect::<Vec<_>>(), expected);
         assert!(line_hits(&json!([[1, 1, 0, true]])).is_err());
-        assert!(
-            line_hits(&json!([
-                [2, 1, 0, true, true, false],
-                [1, 1, 0, true, true, false]
-            ]))
-            .is_err()
-        );
+        let unordered = json!([[2, 1, 0, true, true, false], [1, 1, 0, true, true, false]]);
+        assert!(line_hits(&unordered).is_err());
         document["data"][0]["files"] = json!([]);
         std::fs::write(&path, document.to_string())?;
         assert!(project().is_err(), "no Rust files for a nonempty scope");

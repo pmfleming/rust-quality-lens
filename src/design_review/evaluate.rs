@@ -47,50 +47,17 @@ pub(super) fn evaluate(root: &Path, config: Option<&Config>, now: OffsetDateTime
     if let Err(error) = validate_requirements(config) {
         errors.push(error.to_string());
     }
-    let records = manifest
-        .as_ref()
-        .map(|manifest| {
-            manifest
-                .records
-                .iter()
-                .map(|record| (record.requirement_id.as_str(), record))
-                .collect::<BTreeMap<_, _>>()
-        })
-        .unwrap_or_default();
-    let mut rows = Vec::new();
-    let mut findings = Vec::new();
-    let mut complete = errors.is_empty();
-    for requirement in &config.requirements {
-        let snapshot = binding::snapshot(root, config, requirement);
-        let state = obligation_state(
-            requirement,
-            records.get(requirement.id.as_str()).copied(),
-            snapshot.as_ref().ok(),
-            manifest.as_ref(),
-            now,
-            errors.is_empty(),
-        );
-        if requirement.required && state.unsupported {
-            complete = false;
-        }
-        let binding_error = snapshot.as_ref().err().map(ToString::to_string);
-        let current_binding = snapshot.ok();
-        let row = json!({"requirement":requirement,"requirement_digest":requirement_digest(requirement),"state":state.name,"qualified_human_declaration":state.qualified,
-            "binding":current_binding,"binding_error":binding_error,"record":records.get(requirement.id.as_str()),"guidance":rubric()["topics"][&requirement.topic]});
-        if requirement.required && !state.qualified {
-            findings.push(finding(requirement, &row));
-        }
-        rows.push(row);
-    }
+    let obligations =
+        Obligations::evaluate(root, config, manifest.as_ref(), now, errors.is_empty());
     let required = config
         .requirements
         .iter()
         .filter(|requirement| requirement.required)
         .count();
     if required == 0 {
-        complete = false;
         errors.push("no nonempty required review scope is declared".into());
     }
+    let complete = errors.is_empty() && obligations.supported;
     let unavailable = (!complete).then(|| {
         format!(
             "required human review coverage unsupported/incomplete: {}",
@@ -100,14 +67,77 @@ pub(super) fn evaluate(root: &Path, config: Option<&Config>, now: OffsetDateTime
                 .unwrap_or("one or more required source/binding scopes are unsupported")
         )
     });
+    let unmet = obligations.findings.len();
     let evidence = json!({"schema_version":1,"rubric_version":"design-review-v1","rubric_digest":rubric_digest(),"evaluated_at":crate::clock::rfc3339(now),
-        "status":if complete {"evaluated"} else {"incomplete"},"counting_unit":UNIT,"required_obligations":required,"unmet_required":complete.then_some(findings.len()),"observed_unmet_required":findings.len(),"accepted_required":complete.then_some(required.saturating_sub(findings.len())),
-        "required_coverage_complete":complete,"required_human_declarations_satisfied":complete.then_some(findings.is_empty()),"coverage_meaning":"machine evaluation of declared obligations, not completed or authenticated human design review","errors":errors,"obligations":rows,"identity_authenticated":false,
-        "limitations":["Human kind/identity and judgments are declarations, not authenticated approvals or safety/API proofs", "Rationale length checks establish minimum record shape, not usefulness or correctness", "Applicability is configured per topic/source; syntax and compiled observations never substitute for human judgment", "No sandbox against concurrently malicious filesystem replacement; scope must remain stable during inspection", "A configured numeric debt budget is not acceptance of the outstanding review records"]});
+        "status":if complete {"evaluated"} else {"incomplete"},"counting_unit":UNIT,"required_obligations":required,"unmet_required":complete.then_some(unmet),"observed_unmet_required":unmet,"accepted_required":complete.then_some(required.saturating_sub(unmet)),
+        "required_coverage_complete":complete,"required_human_declarations_satisfied":complete.then_some(unmet == 0),"coverage_meaning":"machine evaluation of declared obligations, not completed or authenticated human design review","errors":errors,"obligations":obligations.rows,"identity_authenticated":false,
+        "limitations":LIMITATIONS});
     Projection {
         evidence,
-        findings,
+        findings: obligations.findings,
         unavailable,
+    }
+}
+
+const LIMITATIONS: [&str; 5] = [
+    "Human kind/identity and judgments are declarations, not authenticated approvals or safety/API proofs",
+    "Rationale length checks establish minimum record shape, not usefulness or correctness",
+    "Applicability is configured per topic/source; syntax and compiled observations never substitute for human judgment",
+    "No sandbox against concurrently malicious filesystem replacement; scope must remain stable during inspection",
+    "A configured numeric debt budget is not acceptance of the outstanding review records",
+];
+
+/// Each requirement's state, and a finding for every required one not met.
+struct Obligations {
+    rows: Vec<Value>,
+    findings: Vec<Value>,
+    /// Every required requirement's scope could be evaluated.
+    supported: bool,
+}
+
+impl Obligations {
+    fn evaluate(
+        root: &Path,
+        config: &Config,
+        manifest: Option<&Manifest>,
+        now: OffsetDateTime,
+        manifest_valid: bool,
+    ) -> Self {
+        let records = manifest
+            .map(|manifest| {
+                manifest
+                    .records
+                    .iter()
+                    .map(|record| (record.requirement_id.as_str(), record))
+                    .collect::<BTreeMap<_, _>>()
+            })
+            .unwrap_or_default();
+        let mut obligations = Self {
+            rows: Vec::new(),
+            findings: Vec::new(),
+            supported: true,
+        };
+        for requirement in &config.requirements {
+            let record = records.get(requirement.id.as_str()).copied();
+            let snapshot = binding::snapshot(root, config, requirement);
+            let state = obligation_state(
+                requirement,
+                record,
+                snapshot.as_ref().ok(),
+                manifest,
+                now,
+                manifest_valid,
+            );
+            obligations.supported &= !(requirement.required && state.unsupported);
+            let binding_error = snapshot.as_ref().err().map(ToString::to_string);
+            let row = json!({"requirement":requirement,"requirement_digest":requirement_digest(requirement),"state":state.name,"qualified_human_declaration":state.qualified,
+                "binding":snapshot.ok(),"binding_error":binding_error,"record":record,"guidance":rubric()["topics"][&requirement.topic]});
+            if requirement.required && !state.qualified {
+                obligations.findings.push(finding(requirement, &row));
+            }
+            obligations.rows.push(row);
+        }
+        obligations
     }
 }
 pub(super) fn validate_requirements(config: &Config) -> Result<()> {

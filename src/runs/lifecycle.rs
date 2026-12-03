@@ -280,8 +280,8 @@ mod tests {
         )
     }
 
-    #[test]
-    fn findings_open_resolve_with_a_reason_and_reopen() -> Result<()> {
+    /// A project with source files a, b, c and e, and a run store that knows it.
+    fn project() -> Result<(tempfile::TempDir, std::path::PathBuf, RunStore)> {
         let directory = tempfile::tempdir()?;
         let root = directory.path().join("project");
         std::fs::create_dir_all(root.join("src"))?;
@@ -289,23 +289,37 @@ mod tests {
             std::fs::write(root.join("src").join(file), "fn f() {}")?;
         }
         let store = RunStore::open(&directory.path().join("runs.db"), &SCHEMA)?.store;
-        store.upsert(
-            &[Project {
-                project_id: "p".into(),
-                name: "p".into(),
-                root_commit: None,
-                relative_root: None,
-                path: "/".into(),
-                first_seen: "t".into(),
-                last_seen: "t".into(),
-            }],
-            &[],
-        )?;
-        let sight = |run_id: &str, build: &str, scope: Scope, items: Vec<Seen>| -> Result<()> {
-            run(&store, run_id)?;
+        let project = Project {
+            project_id: "p".into(),
+            name: "p".into(),
+            root_commit: None,
+            relative_root: None,
+            path: "/".into(),
+            first_seen: "t".into(),
+            last_seen: "t".into(),
+        };
+        store.upsert(&[project], &[])?;
+        Ok((directory, root, store))
+    }
+
+    /// Column `e` of every row `sql` selects.
+    fn texts(store: &RunStore, sql: &str) -> Result<Vec<String>> {
+        let rows = store.query_json(sql)?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| row["e"].as_str().map(str::to_string))
+            .collect())
+    }
+
+    /// Five reliability runs: the first sees A-F; then b changes, c goes and
+    /// only A, E and F remain; a partial run gaps a.rs; a gap names no file;
+    /// A and B return; a new build sees only B, now an error.
+    fn five_runs(store: &RunStore, root: &std::path::Path) -> Result<()> {
+        let sight = |run_id: &str, build: &str, scope: Scope, items: &[(&str, &str)]| {
+            run(store, run_id)?;
             let sighting = Sighting {
                 project_id: "p",
-                root: &root,
+                root,
                 tool: "reliability",
                 run_id,
                 at: run_id,
@@ -313,79 +327,44 @@ mod tests {
                 config_digest: Some("config"),
                 scope,
             };
-            follow(&store, &sighting, items)
-        };
-        let pathless = Seen {
-            path: None,
-            ..seen("F", "", "warning")
+            let severity = if build == "b2" { "error" } else { "warning" };
+            let items = items.iter().map(|(id, path)| match *path {
+                "" => Seen {
+                    path: None,
+                    ..seen(id, "", severity)
+                },
+                path => seen(id, path, severity),
+            });
+            follow(store, &sighting, items.collect())
         };
         let gap = |detail: &str| vec![("unsupported".to_string(), detail.to_string())];
-        sight(
-            "r1",
-            "b1",
-            Scope::Everywhere,
-            vec![
-                seen("A", "src/a.rs", "warning"),
-                seen("B", "src/b.rs", "warning"),
-                seen("C", "src/c.rs", "warning"),
-                seen("D", "src/a.rs", "warning"),
-                seen("E", "src/e.rs", "warning"),
-                pathless.clone(),
-            ],
-        )?;
+        let (a, b, e) = (("A", "src/a.rs"), ("B", "src/b.rs"), ("E", "src/e.rs"));
+        let everything = [a, b, ("C", "src/c.rs"), ("D", "src/a.rs"), e, ("F", "")];
+        sight("r1", "b1", Scope::Everywhere, &everything)?;
         std::fs::write(root.join("src/b.rs"), "fn f() -> u8 { 1 }")?;
         std::fs::remove_file(root.join("src/c.rs"))?;
-        sight(
-            "r2",
-            "b1",
-            Scope::Everywhere,
-            vec![
-                seen("A", "src/a.rs", "warning"),
-                seen("E", "src/e.rs", "warning"),
-                pathless,
-            ],
-        )?;
+        sight("r2", "b1", Scope::Everywhere, &[a, e, ("F", "")])?;
         // A partial run resolves findings only in the files it measured
         // fully: E, but not A in the partial a.rs, nor F, which has no file.
         let partial = Scope::of(Some(false), &gap("src/a.rs:3: unexpanded macro"));
-        sight("r3", "b1", partial, Vec::new())?;
+        sight("r3", "b1", partial, &[])?;
         // A gap that names no file leaves nothing resolvable.
         let nowhere = Scope::of(Some(false), &gap("3 files used path-based identity"));
-        sight("r3b", "b1", nowhere, Vec::new())?;
-        sight(
-            "r4",
-            "b1",
-            Scope::Everywhere,
-            vec![
-                seen("A", "src/a.rs", "warning"),
-                seen("B", "src/b.rs", "warning"),
-            ],
-        )?;
-        sight(
-            "r5",
-            "b2",
-            Scope::Everywhere,
-            vec![seen("B", "src/b.rs", "error")],
-        )?;
+        sight("r3b", "b1", nowhere, &[])?;
+        sight("r4", "b1", Scope::Everywhere, &[a, b])?;
+        sight("r5", "b2", Scope::Everywhere, &[b])
+    }
 
-        let state = store.query_json(
-            "SELECT finding_id, status, resolution, first_run_id, last_run_id, severity \
+    #[test]
+    fn findings_open_resolve_with_a_reason_and_reopen() -> Result<()> {
+        let (_directory, root, store) = project()?;
+        five_runs(&store, &root)?;
+        let state = texts(
+            &store,
+            "SELECT finding_id || ' ' || status || ' ' || COALESCE(resolution, '-') || ' ' \
+             || first_run_id || '..' || last_run_id || ' ' || severity AS e \
              FROM finding ORDER BY finding_id",
         )?;
-        let state = state
-            .iter()
-            .map(|row| {
-                format!(
-                    "{} {} {} {}..{} {}",
-                    row["finding_id"].as_str().unwrap_or_default(),
-                    row["status"].as_str().unwrap_or_default(),
-                    row["resolution"].as_str().unwrap_or("-"),
-                    row["first_run_id"].as_str().unwrap_or_default(),
-                    row["last_run_id"].as_str().unwrap_or_default(),
-                    row["severity"].as_str().unwrap_or_default(),
-                )
-            })
-            .collect::<Vec<_>>();
         assert_eq!(
             state,
             [
@@ -397,14 +376,11 @@ mod tests {
                 "F resolved other-change r1..r2 warning",
             ]
         );
-        let events = store.query_json(
+        let events = texts(
+            &store,
             "SELECT finding_id || ':' || run_id || ':' || kind || ':' || COALESCE(resolution, '') AS e \
              FROM finding_event WHERE finding_id = 'B' ORDER BY run_id",
         )?;
-        let events = events
-            .iter()
-            .filter_map(|row| row["e"].as_str())
-            .collect::<Vec<_>>();
         assert_eq!(
             events,
             [
@@ -414,14 +390,11 @@ mod tests {
                 "B:r5:severity-changed:"
             ]
         );
-        let resolved_in = store.query_json(
+        let resolved_in = texts(
+            &store,
             "SELECT finding_id || ':' || resolved_run_id AS e FROM finding \
              WHERE finding_id IN ('E', 'F') ORDER BY finding_id",
         )?;
-        let resolved_in = resolved_in
-            .iter()
-            .filter_map(|row| row["e"].as_str())
-            .collect::<Vec<_>>();
         assert_eq!(resolved_in, ["E:r3", "F:r4"]);
         Ok(())
     }

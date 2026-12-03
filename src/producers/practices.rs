@@ -65,8 +65,87 @@ fn report(
     scope: &str,
     revision: Option<String>,
 ) -> Result<Value> {
-    let toolchain = &context.snapshot.toolchain;
-    let diagnostic_count = checks
+    let tally = Tally::of(&checks);
+    let complete = tally.unavailable == 0 && tally.incomplete_metrics == 0;
+    let rules = |keep: fn(&Value) -> bool| {
+        checks
+            .iter()
+            .filter(|check| keep(check))
+            .filter_map(|check| check["rule_id"].as_str())
+            .collect::<Vec<_>>()
+    };
+    let mut report = json!({
+        "version": 2,
+        "profile": "baseline",
+        "lint_profile": checks.iter().find_map(|check| check.get("lint_profile").map(|profile| profile["identity"].clone())),
+        "toolchain": crate::toolchain::as_json(&context.snapshot.toolchain),
+        "summary": {
+            "check_count": checks.len(),
+            "diagnostic_count": distinct_diagnostics(&checks),
+            "passed": tally.passed,
+            "failed_errors": tally.failed_errors,
+            "failed_warnings": tally.failed_warnings,
+            "unavailable": tally.unavailable,
+            "skipped": tally.skipped,
+            "conformant": tally.failed_errors == 0 && complete,
+        },
+        "measurement_confidence": {
+            "complete": complete,
+            "partial": !complete,
+            "confidence_scope": scope,
+            "required_inputs": ["cargo", "rustfmt", "clippy", "rustdoc"],
+            "observed_inputs": {"completed_checks": tally.passed + tally.failed_errors + tally.failed_warnings},
+            "missing_input": rules(|check| check["status"] == "unavailable" || incomplete_metrics(check)),
+            "stale_input": [],
+            "unsupported_pattern": rules(|check| check["status"] == "timed-out"),
+        }
+    });
+    if let Some(revision) = revision {
+        report["measurement_confidence"]["observed_inputs"]["git_revision"] = json!(revision);
+    }
+    report["checks"] = Value::Array(checks);
+    Ok(report)
+}
+
+/// Check outcomes counted for the practices summary.
+struct Tally {
+    passed: usize,
+    failed_errors: usize,
+    failed_warnings: usize,
+    unavailable: usize,
+    skipped: usize,
+    incomplete_metrics: usize,
+}
+
+impl Tally {
+    fn of(checks: &[Value]) -> Self {
+        let status = |wanted: &str| {
+            checks
+                .iter()
+                .filter(|check| check["status"] == wanted)
+                .count()
+        };
+        Self {
+            passed: status("passed"),
+            failed_errors: count(checks, "failed", "error"),
+            failed_warnings: count(checks, "failed", "warning"),
+            unavailable: status("unavailable") + status("timed-out"),
+            skipped: status("skipped"),
+            incomplete_metrics: checks
+                .iter()
+                .filter(|check| incomplete_metrics(check))
+                .count(),
+        }
+    }
+}
+
+fn incomplete_metrics(check: &Value) -> bool {
+    check["metrics"]["measurement_confidence"]["complete"] == false
+}
+
+/// Diagnostics counted once each, however many checks reported them.
+fn distinct_diagnostics(checks: &[Value]) -> usize {
+    checks
         .iter()
         .flat_map(|check| check["diagnostics"].as_array().into_iter().flatten())
         .filter_map(|diagnostic| {
@@ -80,56 +159,7 @@ fn report(
             .ok()
         })
         .collect::<std::collections::BTreeSet<_>>()
-        .len();
-    let failed_errors = count(&checks, "failed", "error");
-    let failed_warnings = count(&checks, "failed", "warning");
-    let unavailable = checks
-        .iter()
-        .filter(|check| matches!(check["status"].as_str(), Some("unavailable" | "timed-out")))
-        .count();
-    let incomplete_metrics = checks
-        .iter()
-        .filter(|check| check["metrics"]["measurement_confidence"]["complete"] == false)
-        .count();
-    let passed = checks
-        .iter()
-        .filter(|check| check["status"] == "passed")
-        .count();
-    let skipped = checks
-        .iter()
-        .filter(|check| check["status"] == "skipped")
-        .count();
-    let mut report = json!({
-        "version": 2,
-        "profile": "baseline",
-        "lint_profile": checks.iter().find_map(|check| check.get("lint_profile").map(|profile| profile["identity"].clone())),
-        "toolchain": crate::toolchain::as_json(toolchain),
-        "summary": {
-            "check_count": checks.len(),
-            "diagnostic_count": diagnostic_count,
-            "passed": passed,
-            "failed_errors": failed_errors,
-            "failed_warnings": failed_warnings,
-            "unavailable": unavailable,
-            "skipped": skipped,
-            "conformant": failed_errors == 0 && unavailable == 0 && incomplete_metrics == 0,
-        },
-        "checks": checks,
-        "measurement_confidence": {
-            "complete": unavailable == 0 && incomplete_metrics == 0,
-            "partial": unavailable > 0 || incomplete_metrics > 0,
-            "confidence_scope": scope,
-            "required_inputs": ["cargo", "rustfmt", "clippy", "rustdoc"],
-            "observed_inputs": {"completed_checks": passed + failed_errors + failed_warnings},
-            "missing_input": checks.iter().filter(|check| check["status"] == "unavailable" || check["metrics"]["measurement_confidence"]["complete"] == false).filter_map(|check| check["rule_id"].as_str()).collect::<Vec<_>>(),
-            "stale_input": [],
-            "unsupported_pattern": checks.iter().filter(|check| check["status"] == "timed-out").filter_map(|check| check["rule_id"].as_str()).collect::<Vec<_>>(),
-        }
-    });
-    if let Some(revision) = revision {
-        report["measurement_confidence"]["observed_inputs"]["git_revision"] = json!(revision);
-    }
-    Ok(report)
+        .len()
 }
 
 fn official_checks(config: &LensConfig, context: &crate::facts::RunContext) -> Result<Vec<Value>> {
