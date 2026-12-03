@@ -186,7 +186,7 @@ rqlens check \
   --fail-on reliability-finding
 ```
 
-`verify` writes authoritative command results to `rust_practices.json`. It is
+`verify` records authoritative command results as `practices` evidence. It is
 **report-only**: a failed child command does not make successful report publication
 exit nonzero. A plain `check` has no default CLI gates; select `--fail-on` or
 configure rule limits (production unwrap/expect findings are warnings by default).
@@ -461,7 +461,7 @@ flags or populate compiler-verified type counts. See
 
 ### Complexity and clones
 
-`hotspots.json` reports versioned cyclomatic and cognitive complexity.
+`hotspots` evidence reports versioned cyclomatic and cognitive complexity.
 Cyclomatic complexity counts Rust decisions, match arms and guards, `?`, and
 short-circuit operators. Cognitive complexity also reflects nesting, `else`
 branches, logical sequences, labeled jumps, and closures. These raw metrics do

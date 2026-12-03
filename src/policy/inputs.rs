@@ -16,14 +16,6 @@ pub(super) struct Inputs {
     pub(super) status: BTreeMap<String, InputState>,
 }
 
-/// Tool that published a contract's legacy artifact file name.
-pub(super) fn tool_for_file(file: &str) -> Option<String> {
-    MeasureTool::schema_tools()
-        .into_iter()
-        .find(|tool| tool.output_file() == file)
-        .map(|tool| tool.name())
-}
-
 impl Inputs {
     pub(super) fn load(evidence: &Evidence) -> Self {
         let mut inputs = Self::default();
@@ -107,7 +99,7 @@ impl Inputs {
         if rule == crate::design_review::RULE {
             return crate::design_review::evaluate(config).unavailable;
         }
-        if crate::findings::api::artifact(rule).is_some() {
+        if crate::findings::api::tool(rule).is_some() {
             return evidence.api_rule_unavailability(rule);
         }
         let tool = match rule_tool(config, rule) {
@@ -196,8 +188,13 @@ fn rule_tool(config: &LensConfig, rule: &str) -> Result<String, &'static str> {
         .as_str()
         .or_else(|| architecture.map(|_| "architecture"));
     let tool = family
-        .and_then(|name| contracts["families"][name]["artifact"].as_str())
-        .and_then(tool_for_file)
+        .and_then(|name| contracts["families"][name]["tool"].as_str())
+        .filter(|tool| {
+            MeasureTool::schema_tools()
+                .iter()
+                .any(|known| known.name() == *tool)
+        })
+        .map(str::to_string)
         .ok_or(
             "No supported per-rule evaluation coverage; finding absence is not a negative result",
         )?;

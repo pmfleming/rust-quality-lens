@@ -151,7 +151,7 @@ pub(crate) struct MapArtifacts {
 impl MapArtifacts {
     pub(crate) fn load(fingerprint: &Value, evidence: &crate::store::Transaction<'_>) -> Self {
         let digest = fingerprint["digest"].as_str().unwrap_or_default();
-        let hotspot_read = stored_read(evidence, "hotspots", "hotspots.json", true, digest);
+        let hotspot_read = stored_read(evidence, "hotspots", true, digest);
         // Executed correctness evidence wins over a static inventory.
         let correctness_tool = ["correctness-run", "correctness"]
             .into_iter()
@@ -160,18 +160,10 @@ impl MapArtifacts {
                     != crate::contracts::InputStatus::Missing
             })
             .unwrap_or("correctness-run");
-        let correctness_read = stored_read(
-            evidence,
-            correctness_tool,
-            "correctness_review.json",
-            true,
-            digest,
-        );
-        let locality_read =
-            stored_read(evidence, "locality", "locality_metrics.json", true, digest);
-        let leverage_read =
-            stored_read(evidence, "leverage", "leverage_metrics.json", true, digest);
-        let coverage_read = stored_read(evidence, "coverage", "coverage.json", false, digest);
+        let correctness_read = stored_read(evidence, correctness_tool, true, digest);
+        let locality_read = stored_read(evidence, "locality", true, digest);
+        let leverage_read = stored_read(evidence, "leverage", true, digest);
+        let coverage_read = stored_read(evidence, "coverage", false, digest);
         let hotspots = (hotspot_read.status != "missing")
             .then(|| {
                 evidence
@@ -247,15 +239,14 @@ impl MapArtifacts {
 /// Status of a tool published as typed rows, as a map input.
 fn stored_read(
     evidence: &crate::store::Transaction<'_>,
-    tool: &str,
-    name: &'static str,
+    tool: &'static str,
     required: bool,
     digest: &str,
 ) -> ArtifactRead {
     use crate::contracts::InputStatus;
     let state = crate::evidence::state_in(evidence, tool, digest);
     ArtifactRead {
-        name,
+        name: tool,
         required,
         status: match state.status {
             InputStatus::Available => "available",

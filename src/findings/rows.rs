@@ -32,7 +32,6 @@ const COLUMNS: &[&str] = &[
     "policy_selected",
     // Bulky or derived envelopes are not finding detail.
     "measurement_confidence",
-    "origin",
     "policy_scope",
     "module_id",
     "identity_backend",
@@ -172,87 +171,69 @@ impl PracticeCheck {
     }
 }
 
-/// Legacy documents projected entirely into rows; no JSON file is written.
 /// Typed rows for a document produced by a not-yet-typed producer: its
 /// findings, and for practices and API health the full evidence.
-pub(crate) fn projected_rows(config: &LensConfig, file: &str, document: &Value) -> Rows {
+pub(crate) fn projected_rows(config: &LensConfig, tool: &str, document: &Value) -> Rows {
     let mut rows = Rows::default();
-    match file {
-        "rust_practices.json" => {
-            let projection = super::practices::project(config, Some(document));
-            let checks = document["data"]["checks"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            rows.add(
-                projection
-                    .findings
-                    .iter()
-                    .map(Finding::from_value)
-                    .collect::<Vec<_>>(),
-            )
-            .add(
-                checks
-                    .iter()
-                    .map(PracticeCheck::from_value)
-                    .collect::<Vec<_>>(),
-            )
-            .add(checks.iter().flat_map(practice_metrics).collect::<Vec<_>>())
-            .add(vec![practice_summary(&document["data"])])
-            .add(rule_coverage(config, "rust_practices.json", document));
-            lint_rows(&checks, &mut rows);
-        }
-        "api_health.json" => {
-            rows.add(source_findings(config, file, document))
-                .add(
-                    document["records"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(api_documentation)
-                        .collect::<Vec<_>>(),
-                )
-                .add(rule_coverage(config, "api_health.json", document))
-                .add(
-                    document["api_policy_coverage"]["files"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(api_coverage_file)
-                        .collect::<Vec<_>>(),
-                );
-        }
-        "semantic_api.json" => {
-            crate::producers::semantic_api::rows::add(&document["data"], &mut rows);
-        }
-        "source_expansion.json" => {
-            crate::semantic::expansion::rows::add(&document["data"], &mut rows);
-        }
-        "balance_risk.json" => {
-            rows.add(source_findings(config, file, document));
+    match tool {
+        "practices" | "practices-slow" => practice_rows(config, document, &mut rows),
+        "api-health" => api_rows(config, document, &mut rows),
+        "semantic-api" => crate::producers::semantic_api::rows::add(&document["data"], &mut rows),
+        "source-expansion" => crate::semantic::expansion::rows::add(&document["data"], &mut rows),
+        "balance-risk" => {
+            rows.add(source_findings(config, tool, document));
             crate::balance_risk::rows::add(&document["data"], &mut rows);
         }
-        "test_quality.json" => {
-            rows.add(source_findings(config, file, document));
+        "test-quality" => {
+            rows.add(source_findings(config, tool, document));
             crate::testing_policy::rows::add(&document["data"], &mut rows);
-        }
-        _ if super::SOURCE_FILES.iter().any(|(name, _)| *name == file) => {
-            rows.add(source_findings(config, file, document));
         }
         _ => {}
     }
     rows
 }
 
-fn source_findings(config: &LensConfig, file: &str, document: &Value) -> Vec<Finding> {
-    super::source(config, file, Some(document))
+fn practice_rows(config: &LensConfig, document: &Value, rows: &mut Rows) {
+    let projection = super::practices::project(config, Some(document));
+    let checks = document["data"]["checks"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let findings = projection.findings.iter().map(Finding::from_value);
+    rows.add(findings.collect::<Vec<_>>())
+        .add(
+            checks
+                .iter()
+                .map(PracticeCheck::from_value)
+                .collect::<Vec<_>>(),
+        )
+        .add(checks.iter().flat_map(practice_metrics).collect::<Vec<_>>())
+        .add(vec![practice_summary(&document["data"])])
+        .add(rule_coverage(config, "practices", document));
+    lint_rows(&checks, rows);
+}
+
+fn api_rows(config: &LensConfig, document: &Value, rows: &mut Rows) {
+    let records = document["records"].as_array().into_iter().flatten();
+    let files = document["api_policy_coverage"]["files"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    rows.add(source_findings(config, "api-health", document))
+        .add(records.map(api_documentation).collect::<Vec<_>>())
+        .add(rule_coverage(config, "api-health", document))
+        .add(files.map(api_coverage_file).collect::<Vec<_>>());
+}
+
+fn source_findings(config: &LensConfig, tool: &str, document: &Value) -> Vec<Finding> {
+    super::source(config, tool, document)
         .iter()
         .map(Finding::from_value)
         .collect()
 }
 
-/// Evaluation coverage of the API rules whose evidence `file` carries.
-fn rule_coverage(config: &LensConfig, file: &str, document: &Value) -> Vec<ApiRuleCoverage> {
+/// Evaluation coverage of the API rules whose evidence `tool` produces.
+fn rule_coverage(config: &LensConfig, tool: &str, document: &Value) -> Vec<ApiRuleCoverage> {
     let registry = super::api::contracts();
     std::iter::once(super::api::DOCS_RULE)
         .chain(
@@ -261,7 +242,7 @@ fn rule_coverage(config: &LensConfig, file: &str, document: &Value) -> Vec<ApiRu
                 .into_iter()
                 .flat_map(|rules| rules.keys().map(String::as_str)),
         )
-        .filter(|rule| super::api::artifact(rule) == Some(file))
+        .filter(|rule| super::api::tool(rule) == Some(tool))
         .map(|rule| {
             let reason = super::api::unavailability(config, rule, document);
             ApiRuleCoverage {

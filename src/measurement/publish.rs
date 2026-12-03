@@ -1,6 +1,6 @@
 //! Publish measurements in one store transaction, so an input change or
 //! producer failure cannot replace previous evidence with a partial run.
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde_json::Value;
 
 use super::{InputSnapshot, Rows};
@@ -14,17 +14,17 @@ pub(crate) struct Publication {
     pub(crate) confidence: Option<Value>,
     pub(crate) rows: Rows,
     /// A document producer's in-memory output, projected to rows on publish.
-    pub(crate) document: Option<(String, Value)>,
+    pub(crate) document: Option<Value>,
 }
 
 impl Publication {
     /// A document producer's output, stored as the rows projected from it.
-    pub(crate) fn new(tool: String, file: &str, document: Value) -> Self {
+    pub(crate) fn new(tool: String, document: Value) -> Self {
         Self {
             tool,
             confidence: document.get("measurement_confidence").cloned(),
             rows: Rows::default(),
-            document: Some((file.to_string(), document)),
+            document: Some(document),
         }
     }
 
@@ -39,7 +39,6 @@ impl Publication {
         Ok(match produced {
             super::Produced::Document(payload) => Self::new(
                 tool.name(),
-                tool.output_file(),
                 crate::contracts::artifact_document(tool, config, context, payload)?,
             ),
             super::Produced::Rows(output) => Self::rows(
@@ -79,12 +78,8 @@ pub(crate) fn publish_in(
             .publish(transaction, tool)?;
     }
     publication.rows.insert(transaction, tool)?;
-    if let Some((file, document)) = &publication.document {
-        ensure!(
-            file.ends_with(".json") && !file.contains(['/', '\\', ':']),
-            "artifact must be a JSON basename"
-        );
-        crate::findings::rows::projected_rows(config, file, document).insert(transaction, tool)?;
+    if let Some(document) = &publication.document {
+        crate::findings::rows::projected_rows(config, tool, document).insert(transaction, tool)?;
     }
     crate::runs::published(transaction, config, snapshot, tool);
     Ok(())
@@ -129,11 +124,7 @@ mod tests {
         publish(
             &config,
             &snapshot,
-            &[Publication::new(
-                "hotspots".into(),
-                "hotspots.json",
-                confidence(true, &[]),
-            )],
+            &[Publication::new("hotspots".into(), confidence(true, &[]))],
         )?;
         let store = Store::open(&config.output_dir)?;
         let first = store.rows::<Artifact>("hotspots")?;
@@ -144,7 +135,6 @@ mod tests {
         fs::write(root.path().join("src/lib.rs"), "pub fn changed() {}")?;
         let replaced = [Publication::new(
             "hotspots".into(),
-            "hotspots.json",
             confidence(false, &["late"]),
         )];
         assert!(publish(&config, &snapshot, &replaced).is_err());
@@ -157,14 +147,6 @@ mod tests {
         assert!(
             gaps.iter()
                 .any(|gap| gap.kind == "missing" && gap.detail == "late")
-        );
-        assert!(
-            publish(
-                &config,
-                &fresh,
-                &[Publication::new("x".into(), "../x.json", json!({}))]
-            )
-            .is_err()
         );
         Ok(())
     }

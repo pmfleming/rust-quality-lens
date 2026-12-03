@@ -84,7 +84,7 @@ tests = [{package = "shop", target = "checkout", path = "tests/checkout.rs", nam
 ```
 
 Use exact `package_name`, `target_name`, `relative_path`, and `qualified_name` values
-from `test_quality.json` as selector `package`, `target`, `path`, and `name`.
+from `test-quality` evidence as selector `package`, `target`, `path`, and `name`.
 Catalog names can be source-local rather than full native libtest module paths.
 The [independent pilot](self-review-7.md) found that a suggested `--exact` command
 can consequently select zero tests. Until command generation is corrected, use
@@ -105,7 +105,7 @@ rqlens measure test-quality
 # Or: rqlens measure all (execution precedes ownership review)
 ```
 
-`test_quality.json` retains syntax hints and adds versioned `data.testing_policy`:
+`test-quality` evidence keeps syntax hints and adds versioned testing-policy rows:
 declared behaviors, exact owner resolution, bounded execution observations,
 limitations and advisory findings. Test-quality never executes tests itself.
 Missing/stale/partial execution cannot become a pass. Duplicate qualified names
@@ -213,7 +213,7 @@ commands/logs are truthful or that all important defects are detected.
 
 Required behaviors without bounded detection evidence receive non-blocking advice
 to try a representative controlled failure where practical. Existing cargo-mutants
-results are linked through `rust_practices.json` / `rust.tests.mutation`; aggregate
+results are linked through `practices` evidence / `rust.tests.mutation`; aggregate
 results are never automatically credited to a particular owner.
 
 See [the implementation plan](testing-policy-plan.md) for acceptance criteria.

@@ -131,14 +131,9 @@ impl Evidence {
     /// Whether an API rule could be evaluated: the producing tool must be
     /// current with complete provenance, then its stored coverage decides.
     pub(crate) fn api_rule_unavailability(&self, rule: &str) -> Option<String> {
-        let file = crate::findings::api::artifact(rule)?;
-        let tool = if file == "api_health.json" {
-            "api-health"
-        } else {
-            "practices"
-        };
+        let tool = crate::findings::api::tool(rule)?;
         let Some(artifact) = self.artifacts.get(tool) else {
-            return Some(format!("{file}: missing/invalid API evidence"));
+            return Some(format!("{tool}: missing/invalid API evidence"));
         };
         if artifact.input_digest != self.current_digest || !artifact.input_complete {
             return Some("API evidence has stale/incomplete provenance".into());

@@ -1,6 +1,6 @@
 # Rust Halstead measurement
 
-`hotspots.json` reports model **`rqlens.rust_halstead`, version `1`** for files
+`hotspots` evidence reports model **`rqlens.rust_halstead`, version `1`** for files
 and extracted functions. This is a syntax-token measurement, not an estimate
 from lines of code or cyclomatic complexity. It runs in the bundled Rust
 extractor; no external executable or compiler execution is needed.

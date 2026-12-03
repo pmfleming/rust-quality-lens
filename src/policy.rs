@@ -190,17 +190,18 @@ impl Groups {
                 .collect()
         };
         // Practice findings with an API rule also count as API findings.
-        let api_findings =
-            self.api
-                .active
-                .iter()
-                .chain(
-                    self.practices.active.iter().filter(|finding| {
-                        crate::findings::api::artifact(&finding.rule_id).is_some()
-                    }),
-                )
-                .cloned()
-                .collect::<Vec<_>>();
+        let api_findings = self
+            .api
+            .active
+            .iter()
+            .chain(
+                self.practices
+                    .active
+                    .iter()
+                    .filter(|finding| crate::findings::api::tool(&finding.rule_id).is_some()),
+            )
+            .cloned()
+            .collect::<Vec<_>>();
         json!({
             "api_findings": view(&api_findings),
             "design_review_findings": view(&self.design.active),

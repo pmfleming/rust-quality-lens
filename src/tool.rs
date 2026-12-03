@@ -124,29 +124,4 @@ impl MeasureTool {
         self.to_possible_value()
             .map_or_else(|| format!("{self:?}"), |value| value.get_name().to_string())
     }
-
-    pub(crate) fn output_file(&self) -> &'static str {
-        match self {
-            Self::Hotspots => "hotspots.json",
-            Self::Clones => "clones.json",
-            Self::EscapeHatches => "rust_escape_hatches.json",
-            Self::TypeHealth => "type_health.json",
-            Self::Reliability => "reliability_findings.json",
-            Self::BalanceRisk => "balance_risk.json",
-            Self::ArchitectureRules => "architecture_rules.json",
-            Self::TestQuality => "test_quality.json",
-            Self::ApiHealth => "api_health.json",
-            Self::SemanticApi => "semantic_api.json",
-            Self::SourceExpansion => "source_expansion.json",
-            Self::Correctness | Self::CorrectnessRun => "correctness_review.json",
-            Self::Locality => "locality_metrics.json",
-            Self::Leverage => "leverage_metrics.json",
-            Self::ModuleCohesion => "module_cohesion.json",
-            Self::Map => "map.json",
-            Self::Coverage => "coverage.json",
-            Self::FunctionRisk => "function_risk.json",
-            Self::Practices | Self::SlowPractices => "rust_practices.json",
-            Self::All => unreachable!("all has no direct output file"),
-        }
-    }
 }

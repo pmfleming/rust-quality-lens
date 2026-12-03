@@ -71,6 +71,8 @@ All notable changes to this project will be documented here. The format follows 
 
 ### Changed
 
+- Evidence, contracts and policy name producers by their tool (`practices`, `api-health`, `hotspots`...) instead of the JSON file names they wrote before evidence moved to `lens.db`. The blocking-rule contract families carry a `tool` instead of an `artifact` file name, and map inputs are named by tool.
+
 - Authored documentation model v2 includes public members, excludes hidden documentation trees, and preserves unknown generated/conditional documentation as null totals with observed counts. Native safety contracts now inspect Markdown sections and parsed adjacent comments, including public unsafe methods and multi-line rationales; strings and empty/metadata-only doc attributes are not documentation evidence.
 
 - Semantic identity no longer labels unindexed project files or unmapped Cargo build output as external dependencies. Unknown ownership remains partial, including with trusted build scripts enabled. Artifacts distinguish authored inventory scope from collected-reference resolution and report unresolved counts by status; semantic cache v15 invalidates older classifications.

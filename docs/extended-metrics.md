@@ -31,7 +31,7 @@ mutation = true
 flaky_test_runs = 5
 ```
 
-`rust_practices.json` retains command gate status and adds `checks[].metrics` for
+`practices` evidence keeps command gate status and adds per-check metrics for
 `rust.tests.mutation` and `rust.tests.flaky-repeat`. Incomplete structured results
 also make the practices artifact partial, even if a command returned success.
 

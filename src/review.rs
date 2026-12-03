@@ -159,9 +159,10 @@ fn measure_tools(
         let confidence = publication.confidence.clone().unwrap_or_default();
         measured.complete &= confidence["complete"] != false;
         let mut rows = publication.rows;
-        if let Some((file, document)) = &publication.document {
+        if let Some(document) = &publication.document {
+            let tool = &publication.tool;
             rows.extend(crate::findings::rows::projected_rows(
-                config, file, document,
+                config, tool, document,
             ));
         }
         comparison::collect_ids(&rows.json(), &mut measured.finding_ids);

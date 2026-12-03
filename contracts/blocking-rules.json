@@ -59,7 +59,7 @@
   },
   "families": {
     "human-design-review": {
-      "artifact": "live-design-review",
+      "tool": "live-design-review",
       "counting_unit": "unmet-required-human-review-obligation",
       "prerequisites": ["Explicit configured required topic/source obligations", "Supported current rubric/record schema and deterministic local source binding", "Manifest metadata and wall-clock validity reevaluated on every check and SARIF export"],
       "applicability": "Declared requirements only; accepted and not-applicable require qualified human declarations. Missing/pending/AI/stale/expired decisions are not approvals.",
@@ -70,7 +70,7 @@
       "case_coverage": "Bounded human-record ingestion and real CLI policy/SARIF contracts, not human review certification"
     },
     "api-docs": {
-      "artifact": "api_health.json",
+      "tool": "api-health",
       "prerequisites": ["Current validated artifact with model-v2 production documentation capability v1", "Complete included production source-file inventory and known authored documentation totals"],
       "applicability": "One finding per included non-test, non-hidden source file with missing public item/member docs and/or missing Cargo crate-root docs. Missing-item totals are details, not the policy counting unit.",
       "scope": "Configured authored syntax, not reachable compiled API; explicit hidden ancestry and syntactically test-only items/Cargo test, bench and example targets are excluded. Real Cargo roots, not lib/main filename guesses.",
@@ -80,7 +80,7 @@
       "case_coverage": "Scoped real CLI producer/policy/SARIF cases; not whole-program certification"
     },
     "api-profile": {
-      "artifact": "rust_practices.json",
+      "tool": "practices",
       "prerequisites": ["Current validated practice artifact", "Explicit v1 API rule capability on an actually executed matching Clippy profile", "Known enabled individual lint and exact recorded command/scope/version evidence", "Successful nontruncated invocation on the registry-tested stable compiler/Clippy release for complete absence"],
       "applicability": "Only the finite profile_rules mappings above. Original compiler identities/observations and profile scope/overrides remain attached. No arbitrary compiler/clippy ID obtains negative coverage.",
       "scope": "Recorded selected Cargo targets/features/packages; public-debug requires library-only selection. Local allow/expect decisions remain possible and observable.",
@@ -90,7 +90,7 @@
       "case_coverage": "Scoped real CLI compiled cases and projection agreement; no global design certification"
     },
     "reliability": {
-      "artifact": "reliability_findings.json",
+      "tool": "reliability",
       "prerequisites": ["Current, validated, complete artifact", "Readable configured Rust sources", "Compatible rust_facts helper"],
       "applicability": "Recognized source-syntax rules; both configured-rule counting and the CLI reliability gate select non-advisory production findings. Test/advisory rows remain outside this policy selection.",
       "scope": "Configured source roots; source spans, test/production classification and rule-specific syntax matching, not a compiled safety proof.",
@@ -100,7 +100,7 @@
       "case_coverage": "Partial: unwrap corpus and gate unavailability, not every detection rule"
     },
     "test-quality": {
-      "artifact": "test_quality.json",
+      "tool": "test-quality",
       "prerequisites": ["Current, validated, complete artifact", "Readable sources and test catalog"],
       "applicability": "Syntactically discovered test functions; configured rule limits only.",
       "scope": "Ignored-test annotations and observed assertion/subject-call syntax in the configured test scope.",
@@ -110,7 +110,7 @@
       "case_coverage": "Pending per-rule cases"
     },
     "testing-ownership": {
-      "artifact": "test_quality.json",
+      "tool": "test-quality",
       "prerequisites": ["Current validated complete artifact", "Valid configured testing manifest", "At least one explicitly required behavior", "Resolved owners need attributable current execution"],
       "applicability": "Only manifest behaviors with required = true and an explicit configured rule limit; test-value advice is never enforced.",
       "scope": "Exact package/target/path/qualified-name selectors in the recorded Cargo scope; not all environments declared in prose.",
@@ -120,7 +120,7 @@
       "case_coverage": "Scoped real CLI ownership and reporter journey; not global detector certification"
     },
     "practices": {
-      "artifact": "rust_practices.json",
+      "tool": "practices",
       "prerequisites": ["Current, validated, complete artifact", "A matching check with status passed or failed", "Enabled backend and its declared tool/configuration/dependency inputs"],
       "applicability": "Official cargo checks plus explicitly enabled optional tools and project metadata checks. Skipped or absent checks do not establish a negative.",
       "scope": "The recorded command, verification workspace/target/features configuration, or named project metadata field/file; not all possible configurations.",
@@ -130,7 +130,7 @@
       "case_coverage": "Pending per-rule cases; policy ingestion cases are separate from backend certification"
     },
     "architecture": {
-      "artifact": "architecture_rules.json",
+      "tool": "architecture-rules",
       "prerequisites": ["Current, validated, complete artifact", "Matching enabled architecture rule in effective configuration", "Resolved graph scope"],
       "applicability": "Exact configured architecture rule IDs, not guessed namespaces.",
       "scope": "Configured layer/boundary graph constraints and their declared exclusions.",
@@ -162,16 +162,16 @@
   },
   "automatic_gates": {
     "configured-rules": {"prerequisites": ["The artifact selected by the explicit rule-to-family mapping above (or the declared architecture rule)", "Rule-specific complete coverage; unsupported IDs abstain, never pass from finding absence"], "applicability": "Configured rules with error level", "scope": "Active findings after waivers and path/package exclusions, within each producer's selection scope", "rationale": "Enforce declared counts only when their evaluation is supported and complete", "limitations": ["Unknown, compiler-diagnostic and external rule coverage abstains", "Family contracts are not exhaustive per-rule detector certification"], "cases": {"positive": ["acceptance/evidence_contract_campaign.py#violation"], "negative": ["acceptance/evidence_contract_campaign.py#clean"], "unavailable": ["acceptance/evidence_contract_campaign.py#unsupported-rule"]}},
-    "architecture-rules": {"prerequisites": ["architecture_rules.json when an architecture rule has error level"], "applicability": "Enabled error-level architecture rules", "scope": "Declared graph boundaries", "rationale": "Apply configured boundaries independently of CLI fail-on flags", "limitations": ["Graph completeness is required", "Full configured-rule case certification is pending"], "cases": {"positive": [], "negative": [], "unavailable": []}},
+    "architecture-rules": {"prerequisites": ["architecture-rules evidence when an architecture rule has error level"], "applicability": "Enabled error-level architecture rules", "scope": "Declared graph boundaries", "rationale": "Apply configured boundaries independently of CLI fail-on flags", "limitations": ["Graph completeness is required", "Full configured-rule case certification is pending"], "cases": {"positive": [], "negative": [], "unavailable": []}},
     "external-evidence": {"prerequisites": ["Imported source-linked reports for required external adapters"], "applicability": "Any non-off configured external rule", "scope": "External report ingestion and freshness, not per-rule negative coverage", "rationale": "Reject absent or unusable imported evidence", "limitations": ["A current report is not proof that every external rule ran", "E6 scope/corroboration semantics remain open"], "cases": {"positive": [], "negative": [], "unavailable": ["acceptance/evidence_contract_campaign.py#external.other.rule"]}}
   },
   "gates": {
     "partial": {"prerequisites": ["All default measure-all artifacts"], "applicability": "Explicit --fail-on partial", "scope": "Default producer inventory, excluding opt-in source-expansion", "rationale": "Reject missing or incomplete evidence", "limitations": ["Completeness is scoped, not a compiled whole-program proof"], "cases": {"positive": [], "negative": [], "unavailable": []}},
-    "test-failure": {"prerequisites": ["correctness_review.json", "Observed successful run and no unknown test statuses"], "applicability": "Explicit --fail-on test-failure", "scope": "Recorded test invocation", "rationale": "Reject failures and unexecuted/unknown tests", "limitations": ["Passing tests do not prove correctness"], "cases": {"positive": ["src/policy/tests.rs#malformed_partial_and_stale_test_evidence_cannot_pass"], "negative": ["src/policy/tests.rs#malformed_partial_and_stale_test_evidence_cannot_pass"], "unavailable": ["src/policy/tests.rs#enabled_policies_require_evidence_and_write_failure_reports"]}},
-    "practice-failure": {"prerequisites": ["rust_practices.json"], "applicability": "Explicit --fail-on practice-failure", "scope": "Enabled practice checks and blocking dispositions", "rationale": "Reject failed required tools/checks", "limitations": ["Optional skipped checks are not certified"], "cases": {"positive": [], "negative": [], "unavailable": ["src/policy/tests.rs#enabled_policies_require_evidence_and_write_failure_reports"]}},
-    "reliability-finding": {"prerequisites": ["reliability_findings.json"], "applicability": "Explicit --fail-on reliability-finding", "scope": "Non-advisory production findings with blocking disposition", "rationale": "Apply declared source-risk policy", "limitations": ["Not a proof of runtime failure"], "cases": {"positive": [], "negative": [], "unavailable": ["src/policy/tests.rs#enabled_policies_require_evidence_and_write_failure_reports"]}},
-    "operational-failure": {"prerequisites": ["operational_evidence.json", "Fresh telemetry observation window"], "applicability": "Explicit --fail-on operational-failure", "scope": "Recorded operational budget/window", "rationale": "Reject breached budgets or absent/expired observations", "limitations": ["No inference beyond the measured window"], "cases": {"positive": [], "negative": [], "unavailable": ["src/policy/tests.rs#operational_policy_rechecks_observation_age"]}},
-    "threshold": {"prerequisites": ["map.json", "Numeric comparable scores"], "applicability": "Explicit --fail-on threshold", "scope": "Current module scores and --max-total-score", "rationale": "Enforce the declared heuristic budget", "limitations": ["Score is not a calibrated defect or effort probability"], "cases": {"positive": ["src/policy/tests.rs#scoring_policies_reject_unknown_scores_and_missing_baselines"], "negative": ["src/policy/tests.rs#scoring_policies_reject_unknown_scores_and_missing_baselines"], "unavailable": ["src/policy/tests.rs#scoring_policies_reject_unknown_scores_and_missing_baselines"]}},
-    "regression": {"prerequisites": ["map.json", "Compatible baseline", "Coverage/performance evidence when present in either side"], "applicability": "Explicit --fail-on regression", "scope": "Compatible current/baseline observations and configured delta limits", "rationale": "Do not confuse incomparable or disappeared evidence with improvement", "limitations": ["Runtime coverage/performance are execution inputs, not deterministic static measurements"], "cases": {"positive": [], "negative": ["src/policy/tests.rs#auxiliary_baseline_errors_are_reported_instead_of_skipping_comparisons"], "unavailable": ["src/policy/tests.rs#disappearing_benchmarks_are_incomparable_not_empty_comparisons"]}}
+    "test-failure": {"prerequisites": ["correctness-run evidence", "Observed successful run and no unknown test statuses"], "applicability": "Explicit --fail-on test-failure", "scope": "Recorded test invocation", "rationale": "Reject failures and unexecuted/unknown tests", "limitations": ["Passing tests do not prove correctness"], "cases": {"positive": ["src/policy/tests.rs#malformed_partial_and_stale_test_evidence_cannot_pass"], "negative": ["src/policy/tests.rs#malformed_partial_and_stale_test_evidence_cannot_pass"], "unavailable": ["src/policy/tests.rs#enabled_policies_require_evidence_and_write_failure_reports"]}},
+    "practice-failure": {"prerequisites": ["practices evidence"], "applicability": "Explicit --fail-on practice-failure", "scope": "Enabled practice checks and blocking dispositions", "rationale": "Reject failed required tools/checks", "limitations": ["Optional skipped checks are not certified"], "cases": {"positive": [], "negative": [], "unavailable": ["src/policy/tests.rs#enabled_policies_require_evidence_and_write_failure_reports"]}},
+    "reliability-finding": {"prerequisites": ["reliability evidence"], "applicability": "Explicit --fail-on reliability-finding", "scope": "Non-advisory production findings with blocking disposition", "rationale": "Apply declared source-risk policy", "limitations": ["Not a proof of runtime failure"], "cases": {"positive": [], "negative": [], "unavailable": ["src/policy/tests.rs#enabled_policies_require_evidence_and_write_failure_reports"]}},
+    "operational-failure": {"prerequisites": ["operational-evidence", "Fresh telemetry observation window"], "applicability": "Explicit --fail-on operational-failure", "scope": "Recorded operational budget/window", "rationale": "Reject breached budgets or absent/expired observations", "limitations": ["No inference beyond the measured window"], "cases": {"positive": [], "negative": [], "unavailable": ["src/policy/tests.rs#operational_policy_rechecks_observation_age"]}},
+    "threshold": {"prerequisites": ["map evidence", "Numeric comparable scores"], "applicability": "Explicit --fail-on threshold", "scope": "Current module scores and --max-total-score", "rationale": "Enforce the declared heuristic budget", "limitations": ["Score is not a calibrated defect or effort probability"], "cases": {"positive": ["src/policy/tests.rs#scoring_policies_reject_unknown_scores_and_missing_baselines"], "negative": ["src/policy/tests.rs#scoring_policies_reject_unknown_scores_and_missing_baselines"], "unavailable": ["src/policy/tests.rs#scoring_policies_reject_unknown_scores_and_missing_baselines"]}},
+    "regression": {"prerequisites": ["map evidence", "Compatible baseline", "Coverage/performance evidence when present in either side"], "applicability": "Explicit --fail-on regression", "scope": "Compatible current/baseline observations and configured delta limits", "rationale": "Do not confuse incomparable or disappeared evidence with improvement", "limitations": ["Runtime coverage/performance are execution inputs, not deterministic static measurements"], "cases": {"positive": [], "negative": ["src/policy/tests.rs#auxiliary_baseline_errors_are_reported_instead_of_skipping_comparisons"], "unavailable": ["src/policy/tests.rs#disappearing_benchmarks_are_incomparable_not_empty_comparisons"]}}
   }
 }

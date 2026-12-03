@@ -14,11 +14,12 @@ pub(crate) fn contract_digest() -> String {
 pub(crate) fn contracts() -> Value {
     serde_json::from_str(include_str!("../../contracts/blocking-rules.json")).unwrap_or(Value::Null)
 }
-pub(crate) fn artifact(rule: &str) -> Option<&'static str> {
+/// The tool whose evidence evaluates an API rule.
+pub(crate) fn tool(rule: &str) -> Option<&'static str> {
     if rule == DOCS_RULE {
-        Some("api_health.json")
+        Some("api-health")
     } else if contracts()["profile_rules"].get(rule).is_some() {
-        Some("rust_practices.json")
+        Some("practices")
     } else {
         None
     }

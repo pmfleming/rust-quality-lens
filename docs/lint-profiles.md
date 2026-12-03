@@ -52,7 +52,7 @@ requests individual lints, and denies unknown/renamed/removed lints. Unknown
 profile names are configuration errors. Missing tools, unknown versions or absent
 selected lints cannot become a passing profile.
 
-`rust_practices.json` records registry/profile identity, the planned and executed
+`practices` evidence records registry/profile identity, the planned and executed
 command, configured target/feature/package scope, backend version and lint
 inventory evidence, requested/observed lint levels, and authored local override
 observations. The registry's tested release is not a certification of equivalent

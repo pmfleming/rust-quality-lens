@@ -14,36 +14,24 @@ pub(crate) fn counting_unit(rule: &str) -> Option<String> {
     }
 }
 
-pub(crate) const SOURCE_FILES: [(&str, &str); 3] = [
-    ("balance_risk.json", "/data/findings"),
-    ("api_health.json", "/records"),
-    ("test_quality.json", "/data/findings"),
-];
-
-pub(crate) fn source(config: &LensConfig, file: &str, document: Option<&Value>) -> Vec<Value> {
-    let mut rows = SOURCE_FILES
-        .iter()
-        .find(|(name, _)| *name == file)
-        .and_then(|(_, pointer)| document?.pointer(pointer)?.as_array())
-        .cloned()
-        .unwrap_or_default();
-    if file == "api_health.json" {
-        rows = rows.iter().enumerate().flat_map(|(record_index, row)| {
-            row["findings"].as_array().into_iter().flatten().enumerate().map(move |(finding_index, finding)| {
-                let mut finding = finding.clone();
-                finding["origin"] = json!({"artifact": file, "record_index": record_index, "finding_index": finding_index,
-                    "pointer": format!("/records/{record_index}/findings/{finding_index}")});
-                finding
-            })
-        }).collect();
-    }
+/// The findings in a document producer's output: API health nests them in
+/// its per-file records, the others list them under `data.findings`.
+pub(crate) fn source(config: &LensConfig, tool: &str, document: &Value) -> Vec<Value> {
+    let mut rows = match tool {
+        "api-health" => document["records"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|record| record["findings"].as_array().into_iter().flatten())
+            .cloned()
+            .collect(),
+        _ => document["data"]["findings"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+    };
     normalize_records(config, &mut rows);
     policy_context(config, &mut rows);
-    for (index, row) in rows.iter_mut().enumerate() {
-        if file != "api_health.json" {
-            row["origin"] = json!({"artifact": file, "record_index": index});
-        }
-    }
     rows
 }
 

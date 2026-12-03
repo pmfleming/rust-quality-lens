@@ -798,7 +798,7 @@ fn map_distinguishes_missing_and_complete_artifact_evidence() -> anyhow::Result<
 fn map_reports_missing_artifacts_as_unknown_metrics(analysis: &Path) -> anyhow::Result<()> {
     let input = query_one(
         analysis,
-        "SELECT status FROM map_input WHERE name = 'hotspots.json'",
+        "SELECT status FROM map_input WHERE name = 'hotspots'",
     )?;
     assert_eq!(input["status"], "missing");
     let artifact = query_one(analysis, "SELECT complete FROM artifact WHERE tool = 'map'")?;
@@ -817,7 +817,7 @@ fn map_reports_missing_artifacts_as_unknown_metrics(analysis: &Path) -> anyhow::
 fn map_scores_git_cycles_and_layer_violations(analysis: &Path) -> anyhow::Result<()> {
     let input = query_one(
         analysis,
-        "SELECT status FROM map_input WHERE name = 'hotspots.json'",
+        "SELECT status FROM map_input WHERE name = 'hotspots'",
     )?;
     assert_eq!(input["status"], "available");
     let domain = map_node(analysis, "domain")?;
