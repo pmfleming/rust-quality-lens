@@ -36,7 +36,7 @@ required = true
 [behaviors.owner]
 role = "contract"
 rationale = "Existing bundle runs the public pipeline; private producer-selection booleans need not be asserted independently"
-tests = [{package = "rust-quality-lens", target = "cli", path = "tests/cli.rs", name = "measurement_bundle_preserves_contracts_scores_and_attribution"}]
+tests = [{package = "rust-quality-lens", target = "measurement", path = "tests/measurement.rs", name = "measurement_bundle_preserves_contracts_scores_and_attribution"}]
 
 [[behaviors]]
 id = "partial-type-evidence"
