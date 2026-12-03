@@ -33,9 +33,6 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
 
-      - name: Check bundled helper sources
-        run: bash scripts/check-bundled-helpers.sh
-
       - name: Check
         run: cargo check --workspace --all-targets --locked
 

@@ -13,7 +13,7 @@ output_dir = "target/analysis"
 # not proven defects; opaque visitor calls remain explicitly unknown.
 [[balance_risk.pairs]]
 id = "lexical-scopes"
-path = "rust_helpers/src/bin/rust_facts.rs"
+path = "rust_helpers/src/bin/rust_facts/walk.rs"
 receiver = "self.lexical"
 enter = "enter"
 leave = "leave"

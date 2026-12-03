@@ -1,0 +1,173 @@
+use super::FactVisitor;
+use super::fallback::tree_sitter_fallback;
+use syn::visit::Visit;
+
+fn facts(source: &str) -> super::FileFacts {
+    let Ok(file) = syn::parse_file(source) else {
+        panic!("test source should parse");
+    };
+    let mut visitor = FactVisitor::new("src/lib.rs", source);
+    visitor.visit_file(&file);
+    visitor.into_facts()
+}
+
+#[test]
+fn ordinary_derives_and_formatting_keep_the_type_inventory_complete() {
+    let ordinary = facts(
+        "#[derive(Debug, Clone, serde::Serialize)]\n#[serde(rename_all = \"snake_case\")]\npub struct A { x: u8 }\nfn f() -> String { format!(\"{}\", vec![1].len()) }\n#[cfg(test)]\nmod tests { #[test] fn t() { assert_eq!(1, 1); } }\n// Text is not a definition:\nconst NOTE: &str = \"macro_rules! format { () => {} }\";\n#[cfg(unix)]\nfn platform() { #[cfg(windows)] let _x = 1; }\n",
+    );
+    assert!(
+        ordinary.type_identity_limitations.is_empty(),
+        "{:?}",
+        ordinary.type_identity_limitations
+    );
+    let opaque = facts(
+        "#[derive(Builder)] struct B;\nmake!();\nmacro_rules! format { () => {} }\nfn g() { format!(); }\n#[cfg(unix)] fn h() { struct Local; }\n",
+    );
+    let limits = opaque.type_identity_limitations.join("\n");
+    for expected in ["#[derive]", "make!", "format!", "#[cfg]"] {
+        assert!(limits.contains(expected), "{expected}: {limits}");
+    }
+}
+
+#[test]
+fn macro_sites_keep_context_and_utf16_invocation_positions() {
+    let conditional = facts("cfg_select! { unix => { mod unix; } _ => { mod fallback; } }");
+    assert!(
+        conditional
+            .unsupported_patterns
+            .iter()
+            .any(|pattern| pattern.contains("cfg_select!"))
+    );
+    let parsed = facts(
+        "macro_rules! make { () => {} }\n/* é😀 */ make!();\nstruct Owner; impl Owner { make!(); }\n",
+    );
+    assert_eq!(parsed.macro_invocations.len(), 2);
+    let item = &parsed.macro_invocations[0];
+    assert_eq!(item.kind, "item");
+    assert_eq!(item.macro_path, "make");
+    assert_eq!(item.line, 2);
+    assert_eq!(item.column_utf16, "/* é😀 */ ".encode_utf16().count());
+    assert_eq!(parsed.macro_invocations[1].kind, "impl");
+}
+
+#[test]
+fn local_identifiers_do_not_become_module_dependencies() {
+    let facts = facts(
+        r#"
+mod service;
+use crate::schema::{Row, nested::Other};
+fn local() {
+let service = 1;
+let _ = service;
+crate::service::run();
+}
+"#,
+    );
+    // Imported names are dependencies; the modules on their path are not.
+    assert_eq!(
+        facts.dependencies,
+        [
+            "crate::schema::Row",
+            "crate::schema::nested::Other",
+            "crate::service::run"
+        ]
+    );
+}
+
+#[test]
+fn glob_navigation_points_to_the_module_but_escape_evidence_points_to_the_star() {
+    let source = "use self::__interfaces::*;\nuse crate::protocol::{\n    *, nested::{*}\n};\n";
+    let facts = facts(source);
+    let globs = facts
+        .dependency_references
+        .iter()
+        .filter(|reference| reference.raw_path.ends_with("::*"))
+        .collect::<Vec<_>>();
+    assert_eq!(globs.len(), 3);
+    for (reference, token) in globs.iter().zip(["protocol", "nested", "__interfaces"]) {
+        let Some(line) = source.lines().nth(reference.line - 1) else {
+            panic!("glob reference must point into the fixture");
+        };
+        assert!(
+            line[reference.column..].starts_with(token),
+            "{}",
+            reference.raw_path
+        );
+    }
+    let lines = facts
+        .escape_locations
+        .iter()
+        .filter(|location| location.kind == "glob_import")
+        .map(|location| location.line)
+        .collect::<Vec<_>>();
+    assert_eq!(lines, [1, 3, 3]); // every glob retains its own escape evidence
+}
+
+#[test]
+fn public_reexports_contribute_to_api_surface() {
+    let undocumented = facts("pub use crate::service::run;");
+    assert_eq!(undocumented.public_api_count, 1);
+    assert_eq!(undocumented.documented_public_api_count, 0);
+
+    let documented = facts("/// Runs the service.\npub use crate::service::run;");
+    assert_eq!(documented.documented_public_api_count, 1);
+}
+
+#[test]
+fn tree_sitter_standard_metrics_match_syn_on_valid_rust() {
+    for (name, cognitive, source) in [
+        (
+            "nested",
+            7,
+            r#"
+fn nested(left: bool, right: bool) {
+if left && right {
+    while left {
+        if right { break; }
+    }
+}
+}
+"#,
+        ),
+        (
+            "guarded",
+            3,
+            r#"
+fn guarded(input: Option<i32>, limit: Result<i32, ()>) -> i32 {
+match input {
+    Some(value) if let Ok(max) = limit && value < max => value,
+    _ => 0,
+}
+}
+"#,
+        ),
+    ] {
+        let syn_facts = facts(source);
+        let tree_sitter_facts = tree_sitter_fallback("src/lib.rs", source, "forced fallback");
+        let Some(syn_function) = syn_facts.functions.first() else {
+            panic!("syn function should exist");
+        };
+        let Some(tree_sitter_function) = tree_sitter_facts.functions.first() else {
+            panic!("tree-sitter function should exist");
+        };
+
+        assert_eq!(syn_function.name, name);
+        assert_eq!(syn_function.cyclomatic_complexity, 5, "{name}");
+        assert_eq!(syn_function.cognitive_complexity, cognitive, "{name}");
+        if name == "nested" {
+            assert_eq!(tree_sitter_facts.syntax_error_count, 0);
+            assert_eq!(syn_function.max_nesting_depth, 3);
+            assert!(syn_function.branch_pressure >= 6);
+            assert!(syn_function.path_pressure >= 4);
+        }
+        assert_eq!(
+            tree_sitter_function.cyclomatic_complexity,
+            syn_function.cyclomatic_complexity
+        );
+        assert_eq!(
+            tree_sitter_function.cognitive_complexity,
+            syn_function.cognitive_complexity
+        );
+    }
+}

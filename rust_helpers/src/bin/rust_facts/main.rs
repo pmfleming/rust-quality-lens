@@ -1,0 +1,275 @@
+use rust_quality_lens_helpers::{
+    exit_on_error, halstead, read_paths_file, safety_comments::Rationales,
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, HashSet};
+use std::env;
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use syn::visit::Visit;
+
+mod complexity;
+mod fallback;
+mod items;
+mod syntax;
+#[cfg(test)]
+mod tests;
+mod visitor;
+mod walk;
+use fallback::tree_sitter_fallback;
+use syntax::failed_record;
+
+// One representation for collection and finalized wire facts; traversal-only
+// state is skipped by serialization and released when collection finishes.
+type FileFacts = FactVisitor;
+
+#[derive(Serialize)]
+struct MacroInvocation {
+    kind: String,
+    macro_path: String,
+    module_key: String,
+    line: usize,
+    column_utf16: usize,
+}
+
+#[derive(Serialize)]
+struct TypeFact {
+    type_name: String,
+    qualified_name: String,
+    module_key: String,
+    path: String,
+    line: usize,
+    kind: String,
+    shape: String,
+    field_count: usize,
+    variant_count: usize,
+    variant_field_count: usize,
+    declaration_span: usize,
+}
+
+#[derive(Serialize)]
+struct ImplFact {
+    type_name: String,
+    qualified_type_name: String,
+    module_key: String,
+    path: String,
+    line: usize,
+    method_count: usize,
+}
+
+#[derive(Serialize)]
+struct TestFact {
+    name: String,
+    qualified_name: String,
+    path: String,
+    line: usize,
+    attribute: String,
+    module_key: String,
+    assertion_count: usize,
+    sut_call_count: usize,
+    ignored: bool,
+}
+
+#[derive(Serialize)]
+struct FunctionFact {
+    name: String,
+    qualified_name: String,
+    module_key: String,
+    path: String,
+    start_line: usize,
+    end_line: usize,
+    source_line_count: usize,
+    branch_pressure: usize,
+    path_pressure: usize,
+    max_nesting_depth: usize,
+    cyclomatic_complexity: usize,
+    cognitive_complexity: usize,
+    halstead: Option<halstead::HalsteadMetrics>,
+}
+
+#[derive(Serialize)]
+struct DependencyReferenceFact {
+    raw_path: String,
+    line: usize,
+    column: usize,
+}
+
+#[derive(Serialize)]
+struct ModuleFileFact {
+    module_key: String,
+    path: String,
+    line: usize,
+    test_code: bool,
+    documentation_hidden: bool,
+    documentation_test_scope: bool,
+    documentation_scope_unknown: bool,
+}
+
+#[derive(Serialize)]
+struct LocationFact {
+    kind: String,
+    line: usize,
+}
+
+#[derive(Serialize)]
+struct QualityFinding {
+    rule_id: String,
+    kind: String,
+    line: usize,
+    message: String,
+    test_code: bool,
+}
+
+#[derive(Default, Serialize)]
+struct FactVisitor {
+    path: String,
+    module_key: String,
+    target_kind: String,
+    entrypoint_kind: Option<String>,
+    is_entrypoint: bool,
+    parse_status: String,
+    syntax_backend: String,
+    syntax_error_count: usize,
+    source_metrics_available: bool,
+    dependencies: Vec<String>,
+    dependency_references: Vec<DependencyReferenceFact>,
+    child_modules: Vec<String>,
+    module_files: Vec<ModuleFileFact>,
+    unsupported_patterns: Vec<String>,
+    type_identity_limitations: Vec<String>,
+    /// Local `macro_rules!` names, which shadow trusted macro names.
+    #[serde(skip)]
+    local_macros: HashSet<String>,
+    #[serde(flatten)]
+    lexical: rust_quality_lens_helpers::lexical::Scopes,
+    macro_invocations: Vec<MacroInvocation>,
+    #[serde(skip)]
+    module_stack: Vec<String>,
+    public_api_count: usize,
+    documented_public_api_count: usize,
+    documentation_public_api_count: usize,
+    documentation_documented_public_api_count: usize,
+    documentation_production_public_api_count: usize,
+    documentation_production_documented_public_api_count: usize,
+    documentation_production_limitations: Vec<String>,
+    documentation_test_scope: bool,
+    documentation_scope_unknown: bool,
+    has_crate_docs: bool,
+    documentation_hidden: bool,
+    crate_documentation_unknown: bool,
+    documentation_limitations: Vec<String>,
+    safety_limitations: Vec<String>,
+    has_inline_tests: bool,
+    source_line_count: usize,
+    source_nonblank_line_count: usize,
+    source_comment_line_count: usize,
+    function_count: usize,
+    types: Vec<TypeFact>,
+    impls: Vec<ImplFact>,
+    tests: Vec<TestFact>,
+    functions: Vec<FunctionFact>,
+    halstead: Option<halstead::HalsteadMetrics>,
+    escape_counts: BTreeMap<String, usize>,
+    escape_locations: Vec<LocationFact>,
+    quality_findings: Vec<QualityFinding>,
+    #[serde(skip)]
+    source_lines: Vec<String>,
+    #[serde(skip)]
+    rationales: Option<Rationales>,
+    #[serde(skip)]
+    test_scope_depth: usize,
+    #[serde(skip)]
+    block_depth: usize,
+    #[serde(skip)]
+    documentation_hidden_depth: usize,
+    #[serde(skip)]
+    documentation_test_depth: usize,
+    #[serde(skip)]
+    documentation_unknown_depth: usize,
+    /// Inside a free function that declares no types or impls, where `#[cfg]`
+    /// cannot change the type inventory.
+    #[serde(skip)]
+    type_neutral_depth: usize,
+    #[serde(skip)]
+    is_cargo_crate_root: bool,
+}
+
+fn main() {
+    exit_on_error(run);
+}
+
+fn cargo_crate_roots() -> Result<HashSet<PathBuf>, Box<dyn Error>> {
+    let roots: Vec<PathBuf> = if let Some(path) = env::var_os("RQLENS_CRATE_ROOTS_FILE") {
+        let path = PathBuf::from(path);
+        let content = fs::read(&path).map_err(|error| {
+            format!(
+                "error reading crate roots file '{}': {error}",
+                path.display()
+            )
+        })?;
+        serde_json::from_slice(&content).map_err(|error| {
+            format!(
+                "error parsing crate roots file '{}': {error}",
+                path.display()
+            )
+        })?
+    } else {
+        // Preserve direct helper callers that use the original environment input.
+        env::var_os("RQLENS_CRATE_ROOTS")
+            .map(|roots| env::split_paths(&roots).collect())
+            .unwrap_or_default()
+    };
+    Ok(roots
+        .into_iter()
+        .map(|root| root.canonicalize().unwrap_or(root))
+        .collect())
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let args: Vec<String> = env::args().collect();
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        print_usage();
+        return Ok(());
+    }
+    if args.len() != 2 {
+        print_usage();
+        return Err("expected exactly one paths file argument".into());
+    }
+
+    let paths = read_paths_file(&args[1])?;
+    let crate_roots = cargo_crate_roots()?;
+    let mut results = Vec::new();
+
+    for path in &paths {
+        let content = match fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(error) => {
+                results.push(failed_record(path, format!("read_error: {error}")));
+                continue;
+            }
+        };
+        let file = match syn::parse_file(&content) {
+            Ok(file) => file,
+            Err(error) => {
+                results.push(tree_sitter_fallback(path, &content, &error.to_string()));
+                continue;
+            }
+        };
+        let mut visitor = FactVisitor::new(path, &content);
+        visitor.is_cargo_crate_root = crate_roots.contains(
+            &Path::new(path)
+                .canonicalize()
+                .unwrap_or_else(|_| path.into()),
+        );
+        visitor.visit_file(&file);
+        results.push(visitor.into_facts());
+    }
+
+    println!("{}", serde_json::to_string_pretty(&results)?);
+    Ok(())
+}
+
+fn print_usage() {
+    eprintln!("Usage: rust_facts <paths_file>");
+}

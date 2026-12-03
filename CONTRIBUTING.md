@@ -25,7 +25,6 @@ Run these commands from the workspace root:
 
 ```bash
 cargo fmt --all -- --check
-bash scripts/check-bundled-helpers.sh
 cargo check --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
@@ -40,6 +39,10 @@ cargo run --locked --bin rqlens -- check \
   --fail-on reliability-finding
 bash scripts/check-package.sh
 ```
+
+The helper crate in `rust_helpers/` is compiled into `rqlens` from copies in
+`src/bundled_helpers/`, listed in `src/util.rs`. After changing a helper source,
+copy it there; a unit test fails until every helper source is bundled and current.
 
 Coverage requires `cargo-llvm-cov` and `llvm-tools-preview`. The CI workflow is
 the authoritative required-gate list.

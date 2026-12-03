@@ -10,7 +10,7 @@ artifact envelope, source/config freshness checks and atomic publication.
 ```toml
 [[balance_risk.pairs]]
 id = "lexical-scopes"
-path = "rust_helpers/src/bin/rust_facts.rs"
+path = "rust_helpers/src/bin/rust_facts/walk.rs"
 receiver = "self.lexical"
 enter = "enter"
 leave = "leave"
@@ -104,7 +104,7 @@ These are resource bounds, not a hostile-filesystem or compiler sandbox.
 ## Lens pilot
 
 The project and `reviews/style-step-6.toml` explicitly select `self.lexical` in
-`rust_helpers/src/bin/rust_facts.rs`, with a six-site baseline. A real CLI run found
+`rust_helpers/src/bin/rust_facts/walk.rs`, with a six-site baseline. A real CLI run found
 **6 authored entry sites, 0 increase, 0 potential locations on analyzed paths,
 and unknown coverage**. All six entry-bearing functions encounter opaque visitor
 calls/owner access, so that zero is **not a clean balance result**. The report

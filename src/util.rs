@@ -51,42 +51,74 @@ pub(crate) fn repo_root() -> Result<PathBuf> {
     Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")))
 }
 
+/// The helper crate's sources, compiled in for installs without a checkout.
+/// `bundled_helper_sources_match_the_helper_crate` keeps them current.
+const BUNDLED_HELPERS: [(&str, &str); 15] = [
+    (
+        "src/bin/ast_hasher.rs",
+        include_str!("bundled_helpers/src/bin/ast_hasher.rs.txt"),
+    ),
+    (
+        "src/bin/rust_facts/complexity.rs",
+        include_str!("bundled_helpers/src/bin/rust_facts/complexity.rs.txt"),
+    ),
+    (
+        "src/bin/rust_facts/fallback.rs",
+        include_str!("bundled_helpers/src/bin/rust_facts/fallback.rs.txt"),
+    ),
+    (
+        "src/bin/rust_facts/items.rs",
+        include_str!("bundled_helpers/src/bin/rust_facts/items.rs.txt"),
+    ),
+    (
+        "src/bin/rust_facts/main.rs",
+        include_str!("bundled_helpers/src/bin/rust_facts/main.rs.txt"),
+    ),
+    (
+        "src/bin/rust_facts/syntax.rs",
+        include_str!("bundled_helpers/src/bin/rust_facts/syntax.rs.txt"),
+    ),
+    (
+        "src/bin/rust_facts/tests.rs",
+        include_str!("bundled_helpers/src/bin/rust_facts/tests.rs.txt"),
+    ),
+    (
+        "src/bin/rust_facts/visitor.rs",
+        include_str!("bundled_helpers/src/bin/rust_facts/visitor.rs.txt"),
+    ),
+    (
+        "src/bin/rust_facts/walk.rs",
+        include_str!("bundled_helpers/src/bin/rust_facts/walk.rs.txt"),
+    ),
+    (
+        "src/documentation.rs",
+        include_str!("bundled_helpers/src/documentation.rs.txt"),
+    ),
+    (
+        "src/expansion.rs",
+        include_str!("bundled_helpers/src/expansion.rs.txt"),
+    ),
+    (
+        "src/halstead.rs",
+        include_str!("bundled_helpers/src/halstead.rs.txt"),
+    ),
+    (
+        "src/lexical.rs",
+        include_str!("bundled_helpers/src/lexical.rs.txt"),
+    ),
+    ("src/lib.rs", include_str!("bundled_helpers/src/lib.rs.txt")),
+    (
+        "src/safety_comments.rs",
+        include_str!("bundled_helpers/src/safety_comments.rs.txt"),
+    ),
+];
+
 pub(crate) fn bundled_helper_manifest() -> Result<PathBuf> {
     let checkout_manifest = repo_root()?.join("rust_helpers").join("Cargo.toml");
     if checkout_manifest.is_file() {
         return Ok(checkout_manifest);
     }
-    let sources = [
-        ("src/lib.rs", include_str!("bundled_helpers/lib.rs.txt")),
-        (
-            "src/documentation.rs",
-            include_str!("bundled_helpers/documentation.rs.txt"),
-        ),
-        (
-            "src/expansion.rs",
-            include_str!("bundled_helpers/expansion.rs.txt"),
-        ),
-        (
-            "src/safety_comments.rs",
-            include_str!("bundled_helpers/safety_comments.rs.txt"),
-        ),
-        (
-            "src/lexical.rs",
-            include_str!("bundled_helpers/lexical.rs.txt"),
-        ),
-        (
-            "src/halstead.rs",
-            include_str!("bundled_helpers/halstead.rs.txt"),
-        ),
-        (
-            "src/bin/rust_facts.rs",
-            include_str!("bundled_helpers/rust_facts.rs.txt"),
-        ),
-        (
-            "src/bin/ast_hasher.rs",
-            include_str!("bundled_helpers/ast_hasher.rs.txt"),
-        ),
-    ];
+    let sources = BUNDLED_HELPERS;
     let source_identity = sources
         .iter()
         .map(|(path, source)| format!("{path}\n{source}"))
@@ -97,7 +129,6 @@ pub(crate) fn bundled_helper_manifest() -> Result<PathBuf> {
         stable_hash(&source_identity)
     ));
     let _cache_lock = lock_file(&root)?;
-    fs::create_dir_all(root.join("src/bin"))?;
     write_if_changed(
         &root.join("Cargo.toml"),
         r#"[package]
@@ -376,4 +407,39 @@ fn is_rust_file(path: &Path) -> bool {
     path.is_file()
         && path.extension().is_some_and(|extension| extension == "rs")
         && !normalize_slashes(path).contains("/bundled_helpers/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BUNDLED_HELPERS, repo_root};
+    use walkdir::WalkDir;
+
+    /// Every helper source is bundled, as it is in the checkout.
+    #[test]
+    fn bundled_helper_sources_match_the_helper_crate() -> anyhow::Result<()> {
+        let crate_root = repo_root()?.join("rust_helpers");
+        let mut sources = WalkDir::new(crate_root.join("src"))
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "rs"))
+            .filter_map(|entry| {
+                let relative = entry.path().strip_prefix(&crate_root).ok()?;
+                Some(super::normalize_slashes(relative))
+            })
+            .collect::<Vec<_>>();
+        sources.sort();
+        let bundled = BUNDLED_HELPERS.map(|(path, _)| path.to_string());
+        assert_eq!(
+            sources, bundled,
+            "bundle every helper source, in path order"
+        );
+        for (path, text) in BUNDLED_HELPERS {
+            let current = std::fs::read_to_string(crate_root.join(path))?;
+            assert!(
+                current == text,
+                "src/bundled_helpers/{path}.txt is out of date"
+            );
+        }
+        Ok(())
+    }
 }
