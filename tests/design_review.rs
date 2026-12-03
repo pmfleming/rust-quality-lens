@@ -83,12 +83,7 @@ fn write_manifest(root: &Path, value: &Value) -> Result<()> {
     Ok(())
 }
 fn report(root: &Path, name: &str) -> Result<Value> {
-    if name == "api_health.json" {
-        return evidence::api_health(&root.join("rqlens.toml"));
-    }
-    Ok(serde_json::from_slice(&fs::read(
-        root.join("analysis").join(name),
-    )?)?)
+    evidence::file(&root.join("analysis"), name)
 }
 fn evaluation(policy: &Value) -> Result<&Value> {
     policy["policy_rule_evaluations"]
@@ -367,7 +362,8 @@ fn review_metadata_changes_invalidate_cached_artifacts_and_duplicates_abstain() 
     let mut manifest = synthetic_human(root.path())?;
     write_manifest(root.path(), &manifest)?;
     invoke(root.path(), &["measure", "api-health"], true)?;
-    let original = report(root.path(), "api_health.json")?["input_fingerprint"].clone();
+    let original =
+        evidence::api_health(&root.path().join("rqlens.toml"))?["input_fingerprint"].clone();
     manifest["records"][0]["rationale"] = json!(format!(
         "{} Additional synthetic fixture metadata.",
         manifest["records"][0]["rationale"]
@@ -382,7 +378,7 @@ fn review_metadata_changes_invalidate_cached_artifacts_and_duplicates_abstain() 
         "stale"
     );
     assert_eq!(
-        report(root.path(), "api_health.json")?["input_fingerprint"],
+        evidence::api_health(&root.path().join("rqlens.toml"))?["input_fingerprint"],
         original
     );
     let config = root.path().join("rqlens.toml");

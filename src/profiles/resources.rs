@@ -244,8 +244,7 @@ fn invoke(
     } else {
         &command[0]
     };
-    let mut request = CommandRequest::new(program, &args, &config.project_root);
-    request.timeout = Duration::from_secs(config.verification.timeout_seconds);
+    let mut request = CommandRequest::in_project(config, program, &args);
     request.environment.insert(
         "RQLENS_RESOURCE_REPORT".into(),
         report_path.to_string_lossy().into_owned(),

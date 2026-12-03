@@ -343,9 +343,7 @@ impl<'ast> Visit<'ast> for Inventory {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        self.module.push(item.ident.to_string());
-        visit::visit_item_mod(self, item);
-        self.module.pop();
+        within_module(self, |this| &mut this.module, item);
     }
 
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
@@ -614,8 +612,17 @@ impl<'ast> Visit<'ast> for Owners {
         self.hidden = previous;
     }
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        self.module.push(item.ident.to_string());
-        visit::visit_item_mod(self, item);
-        self.module.pop();
+        within_module(self, |this| &mut this.module, item);
     }
+}
+
+/// Visits a module's items with its name on the visitor's module path.
+fn within_module<'ast, V: Visit<'ast>>(
+    visitor: &mut V,
+    path: fn(&mut V) -> &mut Vec<String>,
+    item: &'ast syn::ItemMod,
+) {
+    path(visitor).push(item.ident.to_string());
+    visit::visit_item_mod(visitor, item);
+    path(visitor).pop();
 }

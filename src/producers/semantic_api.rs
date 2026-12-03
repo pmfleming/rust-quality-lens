@@ -1,6 +1,5 @@
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::time::Duration;
 
 use crate::command_runner::{CommandRequest, CommandStatus, run};
 use crate::config::LensConfig;
@@ -36,8 +35,7 @@ pub(super) fn produce(config: &LensConfig) -> Result<Value> {
         "--simplified".to_string(),
         "--color=never".to_string(),
     ];
-    let mut request = CommandRequest::new("cargo", &arguments, &config.project_root);
-    request.timeout = Duration::from_secs(config.verification.timeout_seconds);
+    let request = CommandRequest::in_project(config, "cargo", &arguments);
     let outcome = run(request);
     let passed = outcome.status == CommandStatus::Passed && outcome.completed();
     let items = if passed {

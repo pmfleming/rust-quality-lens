@@ -7,13 +7,10 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 pub(crate) fn command(config: &LensConfig, program: &str, args: &[String]) -> CommandOutcome {
-    let mut request = CommandRequest::new(program, args, &config.project_root);
-    request.timeout = Duration::from_secs(config.verification.timeout_seconds);
-    run(request)
+    run(CommandRequest::in_project(config, program, args))
 }
 pub(crate) fn successful(outcome: &CommandOutcome) -> bool {
     outcome.status == CommandStatus::Passed && outcome.completed()

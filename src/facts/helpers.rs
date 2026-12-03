@@ -10,7 +10,7 @@ use tempfile::NamedTempFile;
 
 use crate::config::LensConfig;
 use crate::facts::{AstCloneFact, FileFacts};
-use crate::util::{absolutize, normalize_slashes, resolve_project_path};
+use crate::util::{absolutize, canonical_or_original, normalize_slashes, resolve_project_path};
 
 type BinaryCache = HashMap<(PathBuf, String), PathBuf>;
 static HELPER_BINARIES: OnceLock<Mutex<BinaryCache>> = OnceLock::new();
@@ -330,10 +330,6 @@ fn helper_target_dir(manifest: &Path) -> PathBuf {
         .join(crate::util::stable_hash(&normalize_slashes(
             canonical_or_original(manifest),
         )))
-}
-
-fn canonical_or_original(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 struct TargetMetadata {

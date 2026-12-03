@@ -1,5 +1,5 @@
 //! Additional phases of the same primary CLI journey, using disposable fixtures.
-use super::{assert_reporter_agreement, document, invoke, manifest, review, run, setup};
+use super::{assert_reporter_agreement, invoke, manifest, policy_report, review, run, setup};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
@@ -41,7 +41,7 @@ pub(super) fn required_owner_policy(root: &Path) -> Result<()> {
 
 fn evaluation(root: &Path) -> Result<Value> {
     let output = invoke(root, &["check"])?;
-    let policy = document(root, "policy_report.json")?;
+    let policy = policy_report(root)?;
     let evaluation = policy["policy_rule_evaluations"][0].clone();
     assert_eq!(
         output.status.success(),
@@ -65,7 +65,7 @@ fn only_required_sources_allow_a_complete_gate(root: &Path) -> Result<()> {
     )?;
     assert!(practices.is_empty(), "practices were never verified");
     run(root, &["check"])?;
-    assert_eq!(document(root, "policy_report.json")?["passed"], true);
+    assert_eq!(policy_report(root)?["passed"], true);
     // An unrelated partial producer is diagnostic, not this rule's prerequisite.
     run(root, &["measure", "architecture-rules"])?;
     let architecture = super::evidence::query(
@@ -79,10 +79,7 @@ fn only_required_sources_allow_a_complete_gate(root: &Path) -> Result<()> {
             .status
             .success()
     );
-    assert_eq!(
-        document(root, "policy_report.json")?["failed_policies"],
-        json!(["partial"])
-    );
+    assert_eq!(policy_report(root)?["failed_policies"], json!(["partial"]));
     reject_unavailable_required_report(root)?;
     let config = root.join("rqlens.toml");
     let original = fs::read_to_string(&config)?;
@@ -111,7 +108,7 @@ fn reject_unavailable_required_report(root: &Path) -> Result<()> {
     fs::write(&source, changed)?;
     assert_eq!(evaluation(root)?["status"], "incomplete");
     assert_eq!(
-        document(root, "policy_report.json")?["artifact_status"]["test-quality"]["status"],
+        policy_report(root)?["artifact_status"]["test-quality"]["status"],
         "stale"
     );
     fs::write(source, unchanged)?;

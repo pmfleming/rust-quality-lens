@@ -149,6 +149,16 @@ pub(crate) fn resolve_config_path(path: PathBuf, config_dir: &Path) -> PathBuf {
 
 pub(crate) use resolve_config_path as resolve_project_path;
 
+/// `path` canonicalized when it exists, otherwise as given.
+pub(crate) fn canonical_or_original(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// A comparable `/`-separated key for `path`, canonical when it exists.
+pub(crate) fn canonical_key(path: impl AsRef<Path>) -> String {
+    normalize_slashes(canonical_or_original(path.as_ref()))
+}
+
 pub(crate) fn absolutize(path: impl AsRef<Path>) -> PathBuf {
     let path = path.as_ref();
     if path.is_absolute() {

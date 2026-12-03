@@ -6,7 +6,7 @@ use std::env;
 use std::error::Error;
 use std::fs;
 use syn::{
-    Expr, ImplItemFn, ItemFn, ItemMod, Lit, Stmt, Type, UnOp,
+    Expr, ImplItemFn, ItemFn, ItemMod, Lit, Pat, Stmt, Type, UnOp,
     visit::{self, Visit},
 };
 
@@ -120,6 +120,28 @@ impl<'ast> Visit<'ast> for AstNormalizer {
             _ => self.tag("type:other"),
         }
         visit::visit_type(self, ty);
+    }
+
+    // Patterns are structure too: without them every small `match` that maps
+    // variants to literals hashed alike, whatever it matched.
+    fn visit_pat(&mut self, pat: &'ast Pat) {
+        self.tag(match pat {
+            Pat::Ident(_) => "pat:ident",
+            Pat::Lit(_) => "pat:lit",
+            Pat::Or(_) => "pat:or",
+            Pat::Path(_) => "pat:path",
+            Pat::Range(_) => "pat:range",
+            Pat::Reference(_) => "pat:reference",
+            Pat::Rest(_) => "pat:rest",
+            Pat::Slice(_) => "pat:slice",
+            Pat::Struct(_) => "pat:struct",
+            Pat::Tuple(_) => "pat:tuple",
+            Pat::TupleStruct(_) => "pat:tuple-struct",
+            Pat::Type(_) => "pat:type",
+            Pat::Wild(_) => "pat:wild",
+            _ => "pat:other",
+        });
+        visit::visit_pat(self, pat);
     }
 
     fn visit_lit(&mut self, lit: &'ast Lit) {
@@ -320,6 +342,17 @@ fn subtract_one(input: i32) -> i32 {
         assert_eq!(hash("add_one"), hash("add_two"));
         assert_ne!(hash("add_one"), hash("subtract_one"));
         assert!(hash("add_one").is_some());
+        // Tables that map different pattern shapes to literals are not clones.
+        let tables = collect(
+            r#"
+fn named(s: S) -> &'static str { match s { S::A => "a", S::B => "b", S::C => "c", S::D => "d" } }
+fn grouped(s: S) -> &'static str { match s { S::A | S::B => "x", S::C => "c", S::D => "d", S::E => "e" } }
+fn wrapped(s: Op) -> &'static str { match s { Op::A(_) => "a", Op::B(_) => "b", Op::C(_) => "c", _ => "d" } }
+"#,
+        )?;
+        assert_eq!(tables.len(), 3);
+        assert_ne!(tables[0].ast_hash, tables[1].ast_hash);
+        assert_ne!(tables[0].ast_hash, tables[2].ast_hash);
         Ok(())
     }
 }

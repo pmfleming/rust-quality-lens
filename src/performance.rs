@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use walkdir::WalkDir;
 
 use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run};
@@ -83,8 +82,7 @@ fn execute_benchmarks(
     fs::create_dir_all(&runs)?;
     let criterion_root = tempfile::tempdir_in(runs)?.keep();
     let arguments = config.verification.cargo_arguments("bench", false, false);
-    let mut request = CommandRequest::new("cargo", &arguments, &config.project_root);
-    request.timeout = Duration::from_secs(config.verification.timeout_seconds);
+    let mut request = CommandRequest::in_project(config, "cargo", &arguments);
     request.environment.insert(
         "CRITERION_HOME".to_string(),
         criterion_root.to_string_lossy().into_owned(),

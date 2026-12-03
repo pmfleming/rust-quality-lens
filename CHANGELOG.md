@@ -104,6 +104,7 @@ All notable changes to this project will be documented here. The format follows 
   - `#[cfg]` on a free function, or inside one, whose body declares no types or impls no longer makes type-health partial.
   - A file mounted by several test crates (shared test support) is test code whichever mount compiles it, so its documentation scope is no longer unknown.
   - Structural cohesion reads the arguments of formatting, assertion and `anyhow` macros, and treats macros whose input never names `self` as not touching the receiver (`self` is hygienic), instead of marking every method with a macro incomplete.
+  - Syntax-tree clone hashing includes pattern shapes. It ignored patterns, so every small `match` mapping variants to literals hashed alike and was reported as a clone of unrelated tables.
 
 - Duplicate Cargo test names no longer let later results overwrite failed evidence; incomplete capture cannot certify a passed run. Compiler-helper probe and capture errors propagate as failures, including unavailable compiler paths, instead of panicking or comparing two failed canonicalizations as equal.
 

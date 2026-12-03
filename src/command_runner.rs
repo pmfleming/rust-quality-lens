@@ -107,6 +107,17 @@ impl<'a> CommandRequest<'a> {
             max_output_bytes: DEFAULT_OUTPUT_LIMIT,
         }
     }
+
+    /// A command run in the project root within its verification timeout.
+    pub(crate) fn in_project(
+        config: &'a crate::config::LensConfig,
+        program: &'a str,
+        args: &'a [String],
+    ) -> Self {
+        let mut request = Self::new(program, args, &config.project_root);
+        request.timeout = Duration::from_secs(config.verification.timeout_seconds);
+        request
+    }
 }
 
 pub(crate) fn run(request: CommandRequest<'_>) -> CommandOutcome {

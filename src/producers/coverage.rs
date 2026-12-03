@@ -104,8 +104,7 @@ fn execute_coverage(
     config
         .verification
         .append_test_harness_arguments(&mut arguments);
-    let mut request = CommandRequest::new("cargo", &arguments, &config.project_root);
-    request.timeout = Duration::from_secs(config.verification.timeout_seconds);
+    let request = CommandRequest::in_project(config, "cargo", &arguments);
     let outcome = run_command(request);
     if outcome.status == CommandStatus::Passed {
         Ok(())

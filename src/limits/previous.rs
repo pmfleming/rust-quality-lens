@@ -48,8 +48,7 @@ fn previous(config_file: Option<&Path>) -> Result<(&'static str, String, Config)
     let top = git(directory, &["rev-parse", "--show-toplevel"])
         .map_err(|_| "the config is not in a Git repository".to_string())?;
     let top = Path::new(top.trim());
-    let canonical =
-        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = crate::util::canonical_or_original;
     let file = canonical(file);
     let relative = file
         .strip_prefix(canonical(top))

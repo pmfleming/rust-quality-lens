@@ -209,3 +209,11 @@ pub fn findings(config: &Path, tool: &str) -> Result<Vec<Value>> {
 fn decode_detail(detail: &Value) -> Option<Value> {
     serde_json::from_str(detail.as_str()?).ok()
 }
+
+/// A JSON file kept beside the evidence: the last `policy_report.json`, or
+/// the exported `rqlens.sarif`.
+pub fn file(analysis: &Path, name: &str) -> Result<Value> {
+    Ok(serde_json::from_slice(&std::fs::read(
+        analysis.join(name),
+    )?)?)
+}

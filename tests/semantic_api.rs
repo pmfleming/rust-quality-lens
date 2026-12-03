@@ -80,12 +80,7 @@ fn measure(root: &Path, bootstrap: bool, environment: &[(&str, &str)]) -> Result
     }))
 }
 fn read(root: &Path, file: &str) -> Result<Value> {
-    if file == "rust_practices.json" {
-        return evidence::practices(&root.join("rqlens.toml"));
-    }
-    Ok(serde_json::from_slice(&fs::read(
-        root.join("analysis").join(file),
-    )?)?)
+    evidence::file(&root.join("analysis"), file)
 }
 fn item<'a>(report: &'a Value, name: &str) -> Result<&'a Value> {
     report["items"]
@@ -383,7 +378,7 @@ fn standard_profile_environment_change_rejects_reuse_of_executed_lint_evidence()
             .status
             .success()
     );
-    let original = read(root.path(), "rust_practices.json")?;
+    let original = evidence::practices(&root.path().join("rqlens.toml"))?;
     assert!(
         run(root.path(), &["check"], false, inactive)?
             .status
@@ -405,7 +400,7 @@ fn standard_profile_environment_change_rejects_reuse_of_executed_lint_evidence()
     assert_eq!(evaluation["status"], "incomplete");
     assert!(evaluation["observed"].is_null());
     assert_eq!(
-        read(root.path(), "rust_practices.json")?["input_fingerprint"],
+        evidence::practices(&root.path().join("rqlens.toml"))?["input_fingerprint"],
         original["input_fingerprint"]
     );
     let verified = run(root.path(), &["verify"], false, active)?;

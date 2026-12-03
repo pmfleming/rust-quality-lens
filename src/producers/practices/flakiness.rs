@@ -24,7 +24,7 @@ pub(super) fn check(config: &LensConfig) -> Value {
     }
     let mut args = config.verification.cargo_arguments("test", true, false);
     args.extend(["--no-run".into(), "--message-format=json".into()]);
-    let build = execute(config, "cargo", &args);
+    let build = run(CommandRequest::in_project(config, "cargo", &args));
     let mut reasons = Vec::new();
     let discovery = (|| {
         ensure!(
@@ -103,12 +103,6 @@ fn repeat_target(
         .into_iter()
         .map(|(name, counts)| counts.row(&target.id, &name, runs, execution_complete))
         .collect())
-}
-
-fn execute(config: &LensConfig, program: &str, args: &[String]) -> CommandOutcome {
-    let mut request = CommandRequest::new(program, args, &config.project_root);
-    request.timeout = Duration::from_secs(config.verification.timeout_seconds);
-    run(request)
 }
 
 fn execute_target(config: &LensConfig, target: &Target, args: &[String]) -> CommandOutcome {

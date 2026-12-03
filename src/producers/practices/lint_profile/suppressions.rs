@@ -78,12 +78,10 @@ impl Overrides<'_> {
     }
 }
 
+/// The path as authored, without whitespace: `clippy::dbg_macro`.
 fn path_name(path: &syn::Path) -> String {
-    path.segments
-        .iter()
-        .map(|segment| segment.ident.to_string())
-        .collect::<Vec<_>>()
-        .join("::")
+    let text = path.span().source_text().unwrap_or_default();
+    text.split_whitespace().collect()
 }
 fn reason(meta: &Meta) -> Option<String> {
     let Meta::NameValue(value) = meta else {

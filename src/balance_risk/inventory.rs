@@ -107,47 +107,39 @@ impl Functions<'_> {
     }
 }
 
+impl Functions<'_> {
+    /// Visits an item inside the `#[cfg]` scope its attributes add.
+    fn scoped(&mut self, attrs: &[syn::Attribute], visit: impl FnOnce(&mut Self)) {
+        let old = self.conditional;
+        self.conditional |= conditional(attrs);
+        visit(self);
+        self.conditional = old;
+    }
+}
+
 impl<'ast> Visit<'ast> for Functions<'_> {
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         self.body(&item.sig, &item.attrs, &item.block);
-        let old = self.conditional;
-        self.conditional |= conditional(&item.attrs);
-        visit::visit_item_fn(self, item);
-        self.conditional = old;
+        self.scoped(&item.attrs, |this| visit::visit_item_fn(this, item));
     }
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
         self.body(&item.sig, &item.attrs, &item.block);
-        let old = self.conditional;
-        self.conditional |= conditional(&item.attrs);
-        visit::visit_impl_item_fn(self, item);
-        self.conditional = old;
+        self.scoped(&item.attrs, |this| visit::visit_impl_item_fn(this, item));
     }
     fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
         if let Some(block) = &item.default {
             self.body(&item.sig, &item.attrs, block);
         }
-        let old = self.conditional;
-        self.conditional |= conditional(&item.attrs);
-        visit::visit_trait_item_fn(self, item);
-        self.conditional = old;
+        self.scoped(&item.attrs, |this| visit::visit_trait_item_fn(this, item));
     }
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        let old = self.conditional;
-        self.conditional |= conditional(&item.attrs);
-        visit::visit_item_mod(self, item);
-        self.conditional = old;
+        self.scoped(&item.attrs, |this| visit::visit_item_mod(this, item));
     }
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-        let old = self.conditional;
-        self.conditional |= conditional(&item.attrs);
-        visit::visit_item_impl(self, item);
-        self.conditional = old;
+        self.scoped(&item.attrs, |this| visit::visit_item_impl(this, item));
     }
     fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
-        let old = self.conditional;
-        self.conditional |= conditional(&item.attrs);
-        visit::visit_item_trait(self, item);
-        self.conditional = old;
+        self.scoped(&item.attrs, |this| visit::visit_item_trait(this, item));
     }
     fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
         self.unknown.push(format!(

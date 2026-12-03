@@ -425,8 +425,7 @@ fn cargo_check(
     source: &str,
     environment: BTreeMap<String, String>,
 ) -> Value {
-    let mut request = CommandRequest::new("cargo", &arguments, &config.project_root);
-    request.timeout = Duration::from_secs(config.verification.timeout_seconds);
+    let mut request = CommandRequest::in_project(config, "cargo", &arguments);
     request.environment = environment;
     let mut outcome = run(request);
     if outcome.status == CommandStatus::Failed && cargo_tool_is_unavailable(&outcome.stderr) {
@@ -655,8 +654,7 @@ fn msrv_dependency_check(config: &LensConfig, manifest: Option<&toml::Value>) ->
     let arguments = ["metadata", "--format-version", "1", "--offline"]
         .map(str::to_string)
         .to_vec();
-    let mut request = CommandRequest::new("cargo", &arguments, &config.project_root);
-    request.timeout = Duration::from_secs(config.verification.timeout_seconds);
+    let request = CommandRequest::in_project(config, "cargo", &arguments);
     let outcome = run(request);
     if outcome.status != CommandStatus::Passed {
         return json!({

@@ -51,6 +51,17 @@ impl Project {
         Ok(project)
     }
 
+    /// [`Self::library`] measured into `analysis/` with `config` appended to
+    /// its `rqlens.toml`, which then names `src` as the only source root.
+    pub fn analysed(name: &str, source: &str, config: &str) -> Result<Self> {
+        let project = Self::library(name, source)?;
+        project.write(
+            "rqlens.toml",
+            &format!("source_roots = ['src']\noutput_dir = 'analysis'\n{config}"),
+        )?;
+        Ok(project)
+    }
+
     pub fn empty() -> Result<Self> {
         Ok(Self {
             dir: tempfile::tempdir()?,

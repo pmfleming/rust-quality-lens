@@ -7,14 +7,13 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Output};
 
 fn fixture(source: &str, mode: &str, analyzer: &str) -> Result<project::Project> {
-    let root = project::Project::library("expansion-fixture", source)?;
-    std::fs::write(
-        root.config_path(),
-        format!(
-            "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='{mode}'\nrust_analyzer='{analyzer}'\nidentity_timeout_seconds=30\n"
+    project::Project::analysed(
+        "expansion-fixture",
+        source,
+        &format!(
+            "[rust]\nidentity_resolution='{mode}'\nrust_analyzer='{analyzer}'\nidentity_timeout_seconds=30\n"
         ),
-    )?;
-    Ok(root)
+    )
 }
 
 fn invoke(root: &Path, tool: &str) -> Result<Output> {

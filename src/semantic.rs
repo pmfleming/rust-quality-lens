@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{LensConfig, SemanticIdentityMode};
 use crate::facts::{DependencyReferenceFact, FileFacts, ResolvedDependencyFact};
-use crate::util::{lock_file, normalize_slashes, write_json};
+use crate::util::{canonical_key, lock_file, normalize_slashes, write_json};
 
 mod definitions;
 pub(crate) mod expansion;
@@ -485,12 +485,6 @@ fn absolute_path(config: &LensConfig, path: impl AsRef<Path>) -> PathBuf {
     } else {
         config.project_root.join(path)
     }
-}
-
-fn canonical_key(path: impl AsRef<Path>) -> String {
-    normalize_slashes(
-        fs::canonicalize(path.as_ref()).unwrap_or_else(|_| path.as_ref().to_path_buf()),
-    )
 }
 
 fn reference_symbol(raw: &str) -> String {

@@ -30,11 +30,6 @@ fn run(root: &Path, args: &[&str], success: bool) -> Result<()> {
     );
     Ok(())
 }
-fn read(root: &Path, file: &str) -> Result<Value> {
-    Ok(serde_json::from_slice(&fs::read(
-        root.join("analysis").join(file),
-    )?)?)
-}
 fn measure(root: &Path) -> Result<Value> {
     run(root, &["measure", "balance-risk"], true)?;
     let config = root.join("rqlens.toml");
@@ -87,7 +82,7 @@ fn cli_reports_real_locations_growth_sarif_and_rejects_stale_evidence() -> Resul
     assert_eq!(leak["unmatched_entries"][0]["line"], 3);
     assert!(leak["id"].is_string());
     run(root.path(), &["sarif"], true)?;
-    let sarif = read(root.path(), "rqlens.sarif")?;
+    let sarif = evidence::file(&root.path().join("analysis"), "rqlens.sarif")?;
     let results = sarif["runs"][0]["results"].as_array().context("results")?;
     assert_eq!(results.len(), 2);
     assert!(results.iter().all(|row| row["level"] == "warning"));
@@ -117,7 +112,7 @@ fn unknowns_missing_inputs_and_bad_selections_never_look_balanced() -> Result<()
     assert_eq!(row["data"]["pairs"][0]["functions"][0]["status"], "unknown");
     assert_eq!(row["data"]["summary"]["potential_imbalance_locations"], 0);
     run(root.path(), &["sarif"], true)?;
-    let sarif = read(root.path(), "rqlens.sarif")?;
+    let sarif = evidence::file(&root.path().join("analysis"), "rqlens.sarif")?;
     assert_eq!(
         sarif["runs"][0]["results"][0]["ruleId"],
         "rust.balance.unknown"

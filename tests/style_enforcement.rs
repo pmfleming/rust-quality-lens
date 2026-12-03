@@ -14,14 +14,13 @@ use std::process::{Command, Output};
 const CLEAN: &str = "pub fn answer() -> u8 {\n    42\n}\n";
 
 fn fixture(source: &str, rules: &str) -> Result<project::Project> {
-    let root = project::Project::library("style-enforcement-fixture", source)?;
-    fs::write(
-        root.config_path(),
-        format!(
-            "source_roots = ['src']\noutput_dir = 'analysis'\n[rust]\nidentity_resolution = 'disabled'\n[verification]\ntimeout_seconds = 30\n{rules}"
+    project::Project::analysed(
+        "style-enforcement-fixture",
+        source,
+        &format!(
+            "[rust]\nidentity_resolution = 'disabled'\n[verification]\ntimeout_seconds = 30\n{rules}"
         ),
-    )?;
-    Ok(root)
+    )
 }
 
 fn invoke(root: &Path, arguments: &[&str], success: bool) -> Result<Output> {

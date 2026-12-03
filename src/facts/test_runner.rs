@@ -125,8 +125,7 @@ fn target_paths(value: &toml::Value, target: &str, project_root: &Path) -> Vec<S
 
 pub(crate) fn run_tests(config: &LensConfig) -> Result<HashMap<String, TestStatus>> {
     let arguments = config.verification.cargo_test_arguments();
-    let mut request = CommandRequest::new("cargo", &arguments, &config.project_root);
-    request.timeout = Duration::from_secs(config.verification.timeout_seconds);
+    let request = CommandRequest::in_project(config, "cargo", &arguments);
     let outcome = run(request);
     let mut statuses = parse_cargo_test_statuses(&outcome.stdout);
     let status = match outcome.status {

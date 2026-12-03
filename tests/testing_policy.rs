@@ -32,12 +32,6 @@ fn run(root: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn document(root: &Path, file: &str) -> Result<Value> {
-    Ok(serde_json::from_str(&fs::read_to_string(
-        root.join("target/analysis").join(file),
-    )?)?)
-}
-
 /// The stored test-quality evidence in the shape tests inspect:
 /// `{data: {testing_policy, findings}, measurement_confidence, input_fingerprint}`.
 fn review(root: &Path) -> Result<Value> {
@@ -278,13 +272,13 @@ fn consolidation_and_reporters(root: &Path) -> Result<()> {
     assert_eq!(candidate_status(root)?, "value_review_candidate");
     run(root, &["check"])?;
     assert_reporter_agreement(root, "rust.testing.consolidation-review")?;
-    assert_eq!(document(root, "policy_report.json")?["passed"], true);
+    assert_eq!(policy_report(root)?["passed"], true);
     Ok(())
 }
 
 fn assert_reporter_agreement(root: &Path, rule: &str) -> Result<()> {
     run(root, &["sarif"])?;
-    let policy = document(root, "policy_report.json")?;
+    let policy = policy_report(root)?;
     let sarif: Value = serde_json::from_str(&fs::read_to_string(
         root.join("target/analysis/rqlens.sarif"),
     )?)?;
@@ -345,4 +339,9 @@ fn compatibility_retirement(root: &Path) -> Result<()> {
     )?;
     assert_eq!(candidate_status(root)?, "retirement_review");
     Ok(())
+}
+
+/// The last kept `check`/`enforce` report.
+fn policy_report(root: &Path) -> Result<Value> {
+    evidence::file(&root.join("target/analysis"), "policy_report.json")
 }

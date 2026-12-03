@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::config::LensConfig;
 use crate::facts::{FileFacts, RunContext, TypeFact};
 use crate::producers::semantic_api::capture;
-use crate::util::normalize_slashes;
+use crate::util::canonical_key;
 
 /// rustdoc JSON format this parser understands.
 pub(super) const FORMAT_VERSION: u64 = 57;
@@ -76,14 +76,8 @@ fn facts_by_path(context: &RunContext) -> BTreeMap<String, &FileFacts> {
     context
         .source_facts
         .iter()
-        .map(|fact| (canonical(&fact.path), fact))
+        .map(|fact| (canonical_key(&fact.path), fact))
         .collect()
-}
-
-fn canonical(path: impl AsRef<Path>) -> String {
-    normalize_slashes(
-        std::fs::canonicalize(path.as_ref()).unwrap_or_else(|_| path.as_ref().to_path_buf()),
-    )
 }
 
 fn capture_library(
@@ -123,7 +117,7 @@ fn capture_library(
         ]
         .into_iter()
         .find(|candidate| candidate.exists())
-        .map(canonical)
+        .map(canonical_key)
     };
     let library_files = library_files(library, facts);
     inventory.covered_files.extend(library_files);
@@ -298,7 +292,7 @@ pub(super) fn uncovered<'a>(facts: &'a [FileFacts], inventory: &Inventory) -> Ve
         .filter(|fact| {
             !inventory
                 .covered_files
-                .contains(&canonical(PathBuf::from(&fact.path)))
+                .contains(&canonical_key(PathBuf::from(&fact.path)))
         })
         .collect()
 }
@@ -306,5 +300,5 @@ pub(super) fn uncovered<'a>(facts: &'a [FileFacts], inventory: &Inventory) -> Ve
 pub(super) fn is_covered(fact: &FileFacts, inventory: &Inventory) -> bool {
     inventory
         .covered_files
-        .contains(&canonical(PathBuf::from(&fact.path)))
+        .contains(&canonical_key(PathBuf::from(&fact.path)))
 }
