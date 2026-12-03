@@ -22,6 +22,7 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
                 FailPolicy::PracticeFailure,
                 FailPolicy::ReliabilityFinding,
                 FailPolicy::Adoption,
+                FailPolicy::Limits,
             ],
         )
     };
@@ -33,7 +34,8 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
     policy::run_check(&config, &gates, 600.0)
 }
 
-/// Practices (and with `slow` the slow tier), then adoption warnings.
+/// Practices (and with `slow` the slow tier), then adoption and limit
+/// warnings.
 /// Child check failures are evidence, not a verify failure.
 fn verify(config: &LensConfig, slow: bool) -> Result<()> {
     use crate::tool::MeasureTool;
@@ -41,8 +43,18 @@ fn verify(config: &LensConfig, slow: bool) -> Result<()> {
     if slow {
         measure::run(MeasureTool::SlowPractices, config.clone())?;
     }
-    let adoption = crate::adoption::evaluate(config, &crate::evidence::Evidence::load(config)?);
+    // Read evidence in its own scope: publishing adoption opens the store again.
+    let (adoption, limits) = {
+        let evidence = crate::evidence::Evidence::load(config)?;
+        (
+            crate::adoption::evaluate(config, &evidence),
+            crate::limits::evaluate(config, &evidence),
+        )
+    };
     for warning in crate::adoption::warnings(&adoption) {
+        eprintln!("{warning}");
+    }
+    for warning in limits.warnings() {
         eprintln!("{warning}");
     }
     crate::adoption::publish(config, adoption)?;

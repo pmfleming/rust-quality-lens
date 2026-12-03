@@ -28,6 +28,7 @@ This directory contains the design and interpretation notes for rust-quality-len
 - [Validation corpus](validation-corpus.md): calibration limits and the outcome-validation protocol
 - [Evidence pipeline](evidence-pipeline.md): typed contracts, shared snapshots, staged publication, trusted generated-symbol resolution, and regression tests
 - [Run history](run-history.md): the per-machine record of every run, kept to review the lens's performance and its recommendations; never a gate
+- [Metric limits](limits.md): the standard limits every project inherits, strong and soft limits, and softening warnings
 
 The CLI is the source of truth for machine-readable interfaces:
 

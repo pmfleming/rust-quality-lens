@@ -4,7 +4,7 @@ project_root = "."
 source_roots = [
     "src", "rust_helpers/src", "rust_helpers/tests",
     "tests/cli.rs", "tests/style_enforcement.rs", "tests/lint_profiles.rs", "tests/native_documentation.rs", "tests/api_policy.rs", "tests/semantic_api.rs", "tests/design_review.rs", "tests/source_expansion.rs",
-    "tests/trust.rs", "tests/profiles.rs", "tests/run_history.rs", "tests/lexical_ownership.rs", "tests/balance_risk.rs",
+    "tests/trust.rs", "tests/profiles.rs", "tests/run_history.rs", "tests/limits.rs", "tests/lexical_ownership.rs", "tests/balance_risk.rs",
     "tests/testing_policy.rs", "tests/testing_policy", "tests/support", "tests/type_inventory.rs", "tests/adoption.rs",
 ]
 output_dir = "target/analysis"

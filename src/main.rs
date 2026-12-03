@@ -23,6 +23,7 @@ mod external;
 mod facts;
 mod findings;
 mod fingerprint;
+mod limits;
 mod lint_profiles;
 mod measurement;
 mod outcomes;

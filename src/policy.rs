@@ -22,6 +22,9 @@ pub(crate) enum FailPolicy {
     /// Applicable capabilities are in use (or declined with a reason) and slow
     /// checks are recent enough.
     Adoption,
+    /// Measurements stay within the strong metric limits (`[limits]` and the
+    /// rqlens standard).
+    Limits,
 }
 
 pub(crate) fn run_check(
@@ -30,6 +33,9 @@ pub(crate) fn run_check(
     max_total_score: f64,
 ) -> Result<()> {
     let report = evaluate(config, fail_on, max_total_score)?;
+    for warning in report["limit_warnings"].as_array().into_iter().flatten() {
+        eprintln!("{}", warning.as_str().unwrap_or_default());
+    }
     println!("{}", serde_json::to_string_pretty(&report)?);
     if report["passed"] == false {
         bail!("quality policy failed: {}", report["failed_policies"]);
@@ -49,6 +55,7 @@ pub(crate) fn evaluate(
     let design_review = crate::design_review::evaluate(config);
     let groups = Groups::classify(config, &evidence, &external_evidence, &design_review)?;
     let adoption = crate::adoption::evaluate(config, &evidence);
+    let limits = crate::limits::evaluate(config, &evidence);
     let mut input_failures = inputs.failures(config, fail_on, &evidence);
     input_failures.extend(external_input_failures(config, &external_evidence.reasons));
     if fail_on.contains(&FailPolicy::Adoption) {
@@ -75,6 +82,7 @@ pub(crate) fn evaluate(
             reliability_findings: &groups.reliability.errors,
             operational_failures: &operational_failures,
             threshold_violations: &threshold_violations,
+            limits_failed: limits.failed(),
         },
         &input_failures,
         &policy_rule_evaluations,
@@ -106,6 +114,8 @@ pub(crate) fn evaluate(
         "policy_rule_evaluations": policy_rule_evaluations,
         "threshold_violations": threshold_violations,
         "limits": {"max_total_score": max_total_score},
+        "limit_warnings": limits.warnings(),
+        "metric_limits": limits,
     });
     if let (Some(report), Value::Object(findings)) = (report.as_object_mut(), groups.report(config))
     {
@@ -326,6 +336,7 @@ struct PolicyEvidence<'a> {
     reliability_findings: &'a [Finding],
     operational_failures: &'a [Value],
     threshold_violations: &'a [Value],
+    limits_failed: bool,
 }
 
 fn failed_cli_policies(fail_on: &[FailPolicy], evidence: &PolicyEvidence<'_>) -> Vec<String> {
@@ -338,6 +349,7 @@ fn failed_cli_policies(fail_on: &[FailPolicy], evidence: &PolicyEvidence<'_>) ->
             FailPolicy::ReliabilityFinding => !evidence.reliability_findings.is_empty(),
             FailPolicy::OperationalFailure => !evidence.operational_failures.is_empty(),
             FailPolicy::Threshold => !evidence.threshold_violations.is_empty(),
+            FailPolicy::Limits => evidence.limits_failed,
             // Reported through input failures, one per capability.
             FailPolicy::Adoption => false,
         })
@@ -355,6 +367,7 @@ impl FailPolicy {
             Self::OperationalFailure => "operational-failure",
             Self::Threshold => "threshold",
             Self::Adoption => "adoption",
+            Self::Limits => "limits",
         }
     }
 }

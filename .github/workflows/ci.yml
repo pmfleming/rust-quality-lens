@@ -75,12 +75,12 @@ jobs:
         run: cargo run --locked --bin rqlens -- catalog
 
       # Practices (lint profile, audit, deny, geiger, unused dependencies),
-      # every measurement, and the partial, test, practice, reliability and
-      # adoption gates.
+      # every measurement, and the partial, test, practice, reliability,
+      # adoption and metric-limit gates.
       - name: Enforce
         run: cargo run --locked --bin rqlens -- enforce
 
-      - name: Enforce self-metric baseline
+      - name: RQL self checks
         run: bash scripts/check-self-metrics.sh
 
       - name: Export SARIF

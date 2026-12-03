@@ -28,6 +28,7 @@ struct RawConfig {
     balance_risk: Option<crate::balance_risk::Config>,
     adoption: Option<crate::adoption::Config>,
     runs: Option<crate::runs::Config>,
+    limits: Option<crate::limits::Config>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -518,6 +519,12 @@ pub(crate) struct LensConfig {
     /// Run history is not evidence, so it is not part of the config digest.
     #[serde(skip)]
     pub(crate) runs: crate::runs::Config,
+    /// Limits judge evidence; they do not change what a measurement produces.
+    #[serde(skip)]
+    pub(crate) limits: crate::limits::Config,
+    /// The config file read, if any; limits compare with its previous commit.
+    #[serde(skip)]
+    pub(crate) config_file: Option<PathBuf>,
 }
 
 impl LensConfig {
@@ -550,6 +557,8 @@ impl LensConfig {
             balance_risk: Default::default(),
             adoption: Default::default(),
             runs: Default::default(),
+            limits: Default::default(),
+            config_file: None,
         }
     }
 
@@ -632,8 +641,8 @@ impl LensConfig {
     pub(crate) fn load(path: Option<PathBuf>) -> Result<Self> {
         // Loading resolves Cargo metadata, which can take seconds.
         let _loading = crate::runs::phase("config");
-        let (raw, config_dir) = read_config(path)?;
-        Self::from_raw(raw, config_dir)
+        let (raw, config_dir, config_file) = read_config(path)?;
+        Self::from_raw(raw, config_dir, config_file)
     }
 
     /// Calibration deliberately uses defaults, not a project's local policy.
@@ -662,10 +671,10 @@ impl LensConfig {
             }),
             ..Default::default()
         };
-        Self::from_raw(raw, root)
+        Self::from_raw(raw, root, None)
     }
 
-    fn from_raw(raw: RawConfig, config_dir: PathBuf) -> Result<Self> {
+    fn from_raw(raw: RawConfig, config_dir: PathBuf, config_file: Option<PathBuf>) -> Result<Self> {
         let project_root =
             resolve_config_path(raw.project_root.unwrap_or_else(|| ".".into()), &config_dir);
         let project_root = fs::canonicalize(&project_root).unwrap_or(project_root);
@@ -753,6 +762,8 @@ impl LensConfig {
             balance_risk: raw.balance_risk.unwrap_or_default(),
             adoption: raw.adoption.unwrap_or_default(),
             runs: raw.runs.unwrap_or_default(),
+            limits: raw.limits.unwrap_or_default(),
+            config_file,
         };
         config.validate_sections()?;
         crate::runs::project_loaded(&config);
@@ -767,6 +778,7 @@ impl LensConfig {
         self.history.validate()?;
         self.profiles.validate()?;
         self.policy.validate()?;
+        self.limits.validate()?;
         match &self.testing_policy {
             Some(testing) => testing.validate(&self.project_root, &self.fingerprint_inputs),
             None => Ok(()),
@@ -985,7 +997,7 @@ pub(crate) fn discover_config(start: impl AsRef<Path>) -> Option<PathBuf> {
 pub(crate) fn design_review_configuration(
     path: Option<PathBuf>,
 ) -> Result<(PathBuf, Option<crate::design_review::Config>)> {
-    let (raw, directory) = read_config(path)?;
+    let (raw, directory, _) = read_config(path)?;
     let root = resolve_project_path(
         raw.project_root.unwrap_or_else(|| PathBuf::from(".")),
         &directory,
@@ -993,21 +1005,23 @@ pub(crate) fn design_review_configuration(
     Ok((fs::canonicalize(&root).unwrap_or(root), raw.design_review))
 }
 
-fn read_config(path: Option<PathBuf>) -> Result<(RawConfig, PathBuf)> {
+/// The raw config, the directory relative paths resolve against, and the
+/// file read, if any.
+fn read_config(path: Option<PathBuf>) -> Result<(RawConfig, PathBuf, Option<PathBuf>)> {
     let path = resolve_config_input(path)?;
     let directory = path
         .as_deref()
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .unwrap_or(std::env::current_dir()?);
-    let raw = match path {
+    let raw = match &path {
         Some(path) => toml::from_str(
-            &fs::read_to_string(&path)
+            &fs::read_to_string(path)
                 .with_context(|| format!("reading config {}", path.display()))?,
         )?,
         None => RawConfig::default(),
     };
-    Ok((raw, directory))
+    Ok((raw, directory, path))
 }
 
 fn resolve_config_input(path: Option<PathBuf>) -> Result<Option<PathBuf>> {
@@ -1045,6 +1059,7 @@ pub(crate) fn config_schema() -> Result<Value> {
             "balance_risk": crate::balance_risk::config_schema(),
             "adoption": crate::adoption::config_schema(),
             "runs": crate::runs::config_schema(),
+            "limits": crate::limits::config_schema(),
             "profiles": crate::profiles::config::schema(),
             "history": {
                 "type": "object", "additionalProperties": false,

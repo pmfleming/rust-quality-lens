@@ -170,7 +170,8 @@ rqlens enforce
 ```
 
 This runs practice verification and `measure all`, then rejects partial evidence, test failures, blocking
-practice/reliability findings, and configured rule violations. It can be expensive
+practice/reliability findings, configured rule violations, and
+measurements beyond the strong [metric limits](docs/limits.md). It can be expensive
 and requires the same optional measurement inputs as `measure all`.
 `rqlens enforce --practices-only` refreshes practices and enables only the practice
 CLI gate; configured rules still apply and require current evidence from their
@@ -208,6 +209,13 @@ artifacts must have compatible schemas and complete evidence. When current
 coverage or benchmark evidence exists, its baseline counterpart is required;
 unmatched benchmark IDs are reported as incomparable and fail regression policy.
 Historical fingerprints need not match the current source.
+
+Every project inherits the rqlens standard metric limits: per-function
+hotspot score, complexity and Halstead effort, per-file source lines,
+duplication, syntax-tree clones and module locality. Override them in
+`[limits]`; a limit looser than the standard, or than in the config's previous
+commit, warns. Strong limits fail `enforce` and `check --fail-on limits`; soft
+limits only warn. See [Metric limits](docs/limits.md).
 
 Stable per-rule limits prevent finding-count regressions:
 

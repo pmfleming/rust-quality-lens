@@ -172,6 +172,7 @@ fn required_tools(policy: &FailPolicy) -> Vec<String> {
         FailPolicy::OperationalFailure => vec!["operational-evidence".into()],
         FailPolicy::Threshold => vec!["map".into()],
         FailPolicy::Adoption => Vec::new(),
+        FailPolicy::Limits => vec!["hotspots".into(), "clones".into(), "locality".into()],
     }
 }
 
