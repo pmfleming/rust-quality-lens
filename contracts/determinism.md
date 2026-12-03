@@ -6,7 +6,7 @@ Map modules are emitted in Cargo-qualified identity order. For each module, depe
 
 Semantic `cache_hit` and `duration_ms` describe execution, not a different semantic result. They remain in the native cache/diagnostic state and are written to stderr as `semantic identity execution: ...`; they are no longer included in the artifact's semantic summary. Consumers previously reading these optional JSON properties should use the execution log. Resolution counts, availability, backend, completeness, reasons and analyzer version remain on the wire and must compare normally. This does not hide cold/warm disagreements in resolution.
 
-`tests/trust.rs` repeats independent CLI processes against a fan-out fixture, preserves edge array order, and proves real source mutations still change evidence. `src/semantic.rs` checks that cold/warm execution telemetry does not alter semantic evidence and that changed unresolved counts do. The live macro/cache integration test remains required.
+`tests/trust.rs` repeats independent CLI processes against a fan-out fixture, preserves edge array order, and proves real source mutations still change evidence. `src/semantic/tests.rs` checks that cold/warm execution telemetry does not alter semantic evidence and that changed unresolved counts do. The live macro/cache integration test remains required.
 
 Run the real-project campaign after building:
 

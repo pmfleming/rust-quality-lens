@@ -103,3 +103,29 @@ pub fn stable_hash(text: &str) -> String {
     }
     format!("{hash:016x}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{module_key_for_path, normalize_path, qualify, read_paths_file};
+
+    #[test]
+    fn paths_become_stable_module_identities() -> Result<(), String> {
+        assert_eq!(qualify(&[], "f"), "f");
+        assert_eq!(qualify(&["a".into(), "b".into()], "f"), "a::b::f");
+        assert_eq!(normalize_path(r"src\a\b.rs"), "src/a/b.rs");
+        for (path, key) in [
+            ("src/a/b.rs", "a::b"),
+            ("src/a/mod.rs", "a"),
+            (r"src\a\c.rs", "a::c"),
+        ] {
+            assert_eq!(module_key_for_path(path), key, "{path}");
+        }
+        let file = std::env::temp_dir().join(format!("rqlens-paths-{}", std::process::id()));
+        std::fs::write(&file, " src/a.rs \n\nsrc/b.rs\n").map_err(|error| error.to_string())?;
+        let paths = read_paths_file(&file.to_string_lossy());
+        std::fs::remove_file(&file).map_err(|error| error.to_string())?;
+        assert_eq!(paths?, ["src/a.rs", "src/b.rs"]);
+        assert!(read_paths_file(&file.to_string_lossy()).is_err());
+        Ok(())
+    }
+}

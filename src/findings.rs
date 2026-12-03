@@ -49,98 +49,83 @@ pub(crate) fn policy_context(config: &LensConfig, rows: &mut [Value]) {
 }
 
 pub(crate) fn normalize(config: &LensConfig, value: &mut Value) {
-    visit(config, value, &mut BTreeMap::new());
+    visit(value, &mut Anchors::new(config));
 }
 
 pub(crate) fn normalize_records(config: &LensConfig, records: &mut [Value]) {
-    let mut occurrences = BTreeMap::new();
+    let mut anchors = Anchors::new(config);
     for record in records {
-        visit(config, record, &mut occurrences);
+        visit(record, &mut anchors);
     }
 }
 
-fn visit(config: &LensConfig, value: &mut Value, occurrences: &mut BTreeMap<String, u64>) {
+/// Identifies every object with a `rule_id`, at any depth.
+fn visit(value: &mut Value, anchors: &mut Anchors<'_>) {
     match value {
-        Value::Array(items) => {
-            for item in items {
-                visit(config, item, occurrences);
-            }
-        }
+        Value::Array(items) => items.iter_mut().for_each(|item| visit(item, anchors)),
         Value::Object(item) => {
-            if let Some(rule) = item
-                .get("rule_id")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-            {
-                let path = item.get("path").and_then(Value::as_str).unwrap_or("");
+            if let Some(rule) = item.get("rule_id").and_then(Value::as_str) {
+                let text = |key: &str| item.get(key).and_then(Value::as_str);
+                let fallback = text("message").or_else(|| text("title")).unwrap_or(rule);
                 let line = item.get("line").and_then(Value::as_u64);
-                let anchor = line
-                    .and_then(|line| usize::try_from(line).ok())
-                    .and_then(|line| {
-                        fs::read_to_string(config.project_root.join(path))
-                            .ok()
-                            .and_then(|text| {
-                                text.lines().nth(line.saturating_sub(1)).map(str::to_string)
-                            })
-                    })
-                    .unwrap_or_else(|| {
-                        item.get("message")
-                            .or_else(|| item.get("title"))
-                            .and_then(Value::as_str)
-                            .unwrap_or(&rule)
-                            .to_string()
-                    });
-                let anchor = anchor.split_whitespace().collect::<Vec<_>>().join(" ");
-                let subject = format!("rust-quality-lens\0{rule}\0{path}\0{anchor}");
-                let occurrence = occurrences.entry(subject.clone()).or_default();
-                *occurrence += 1;
-                item.insert(
-                    "id".into(),
-                    json!(format!(
-                        "rqlens:{}:{}",
-                        crate::util::stable_hash(&subject),
-                        occurrence
-                    )),
-                );
-                item.insert("identity_version".into(), json!("source-anchor-v1"));
+                let line = line.and_then(|line| usize::try_from(line).ok());
+                let id = anchors.id(rule, text("path").unwrap_or(""), line, fallback);
+                item.insert("id".into(), json!(id));
+                item.insert("identity_version".into(), json!(IDENTITY_VERSION));
             }
-            for child in item.values_mut() {
-                visit(config, child, occurrences);
-            }
+            item.values_mut().for_each(|child| visit(child, anchors));
         }
         _ => {}
     }
 }
 
-/// Assigns stable source-anchor identities to typed findings: the rule, path
-/// and the text of the reported line (or the message), plus an occurrence
-/// counter, so identities survive line shifts.
+/// Assigns stable source-anchor identities to typed findings.
 pub(crate) fn identify(config: &LensConfig, findings: &mut [crate::schema::Finding]) {
-    let mut occurrences = BTreeMap::<String, u64>::new();
-    let mut files = BTreeMap::<String, Option<String>>::new();
+    let mut anchors = Anchors::new(config);
     for finding in findings {
         let path = finding.path.clone().unwrap_or_default();
-        let line_text = finding
-            .line
-            .and_then(|line| usize::try_from(line).ok())
-            .and_then(|line| {
-                files
-                    .entry(path.clone())
-                    .or_insert_with(|| fs::read_to_string(config.project_root.join(&path)).ok())
-                    .as_deref()
-                    .and_then(|text| text.lines().nth(line.saturating_sub(1)).map(str::to_string))
-            });
-        let anchor = line_text.unwrap_or_else(|| finding.message.clone());
+        let line = finding.line.and_then(|line| usize::try_from(line).ok());
+        finding.id = anchors.id(&finding.rule_id, &path, line, &finding.message);
+        finding.identity_version = IDENTITY_VERSION.into();
+    }
+}
+
+const IDENTITY_VERSION: &str = "source-anchor-v1";
+
+/// Source-anchor identities: the rule, the path and the text of the reported
+/// line (or a fallback such as the message), so identities survive line
+/// shifts, plus an occurrence counter that keeps repeats distinct.
+struct Anchors<'a> {
+    root: &'a std::path::Path,
+    files: BTreeMap<String, Option<String>>,
+    occurrences: BTreeMap<String, u64>,
+}
+
+impl<'a> Anchors<'a> {
+    fn new(config: &'a LensConfig) -> Self {
+        Self {
+            root: &config.project_root,
+            files: BTreeMap::new(),
+            occurrences: BTreeMap::new(),
+        }
+    }
+
+    fn id(&mut self, rule: &str, path: &str, line: Option<usize>, fallback: &str) -> String {
+        let root = self.root;
+        let line_text = line.and_then(|line| {
+            let text = self
+                .files
+                .entry(path.to_string())
+                .or_insert_with(|| fs::read_to_string(root.join(path)).ok());
+            let text = text.as_deref()?;
+            text.lines().nth(line.saturating_sub(1)).map(str::to_string)
+        });
+        let anchor = line_text.as_deref().unwrap_or(fallback);
         let anchor = anchor.split_whitespace().collect::<Vec<_>>().join(" ");
-        let subject = format!("rust-quality-lens\0{}\0{path}\0{anchor}", finding.rule_id);
-        let occurrence = occurrences.entry(subject.clone()).or_default();
+        let subject = format!("rust-quality-lens\0{rule}\0{path}\0{anchor}");
+        let occurrence = self.occurrences.entry(subject.clone()).or_default();
         *occurrence += 1;
-        finding.id = format!(
-            "rqlens:{}:{}",
-            crate::util::stable_hash(&subject),
-            occurrence
-        );
-        finding.identity_version = "source-anchor-v1".into();
+        format!("rqlens:{}:{occurrence}", crate::util::stable_hash(&subject))
     }
 }
 
