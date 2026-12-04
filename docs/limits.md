@@ -13,7 +13,8 @@ tighten them over time. Loosening a limit is allowed, but it is never silent.
 | `max_function_cognitive_complexity` | 11 | strong | each function |
 | `max_function_halstead_effort` | 100,000 | strong | each function |
 | `soft_max_function_halstead_effort` | 50,000 | soft | each function |
-| `max_file_source_lines` | 600 | strong | nonblank lines of each measured Rust file |
+| `max_file_source_lines` | 1,000 | strong | nonblank lines of each measured Rust file |
+| `soft_max_file_source_lines` | 600 | soft | nonblank lines of each measured Rust file |
 | `max_duplication_percent` | 16.14 | strong | share of nonblank lines in token clones |
 | `max_ast_clone_groups` | 0 | strong | syntax-tree clone groups in the project |
 | `min_mean_module_locality_score` | 97 | strong | mean dependency locality of all modules |
@@ -28,6 +29,13 @@ projects.
   `rqlens verify` and a plain `check` report them as warnings.
 - **Soft** limits only ever warn.
 
+File size and locality pull against each other: splitting a file into
+submodules gives its users more modules to depend on. Between 600 and 1,000
+lines, locality decides: split only where it keeps dependencies local, and
+accept the file-size warning otherwise. At 1,000 lines file size wins and
+fails the gate. Going beyond it needs a strong reason, recorded by raising
+`max_file_source_lines` in `[limits]`, which warns on every run.
+
 A gated strong limit also needs current `hotspots`, `clones` and `locality`
 evidence; missing or stale evidence fails the gate rather than passing it.
 `rqlens.toml` is a measured input, so after editing `[limits]` measure again
@@ -37,7 +45,7 @@ before checking.
 
 ```toml
 [limits]
-max_file_source_lines = 400        # tighter than the standard
+max_file_source_lines = 800        # tighter than the standard
 min_mean_module_locality_score = 98
 ```
 
@@ -59,7 +67,7 @@ A limit is *softened* when its value is looser than:
 example:
 
 ```text
-limits: max_file_source_lines softened to 800, looser than the standard 600 and 500 at HEAD~1
+limits: max_file_source_lines softened to 1200, looser than the standard 1000 and 900 at HEAD~1
 ```
 
 Softening never fails a command by itself. The comparison is skipped, with

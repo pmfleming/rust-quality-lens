@@ -169,8 +169,16 @@ pub(crate) const STANDARD: &[Limit] = &[
         Metric::FileLines,
         Bound::Max,
         Strength::Strong,
+        1000.0,
+        "Nonblank source lines of each measured Rust file. Exceeding it needs a strong reason, recorded by raising the limit, which warns.",
+    ),
+    limit(
+        "soft_max_file_source_lines",
+        Metric::FileLines,
+        Bound::Max,
+        Strength::Soft,
         600.0,
-        "Nonblank source lines of each measured Rust file.",
+        "Nonblank source lines of each measured Rust file; warns only. Below the strong limit, locality decides whether to split.",
     ),
     limit(
         "max_duplication_percent",

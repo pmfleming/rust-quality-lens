@@ -40,7 +40,11 @@ fn the_standard_holds_the_agreed_limits() {
     );
     assert_eq!(
         standard("max_file_source_lines"),
-        Some((600.0, Strong, Max))
+        Some((1000.0, Strong, Max))
+    );
+    assert_eq!(
+        standard("soft_max_file_source_lines"),
+        Some((600.0, Soft, Max))
     );
     assert_eq!(
         standard("max_duplication_percent"),
@@ -55,7 +59,7 @@ fn the_standard_holds_the_agreed_limits() {
         standard("soft_min_module_locality_score"),
         Some((97.0, Soft, Min))
     );
-    assert_eq!(STANDARD.len(), 10);
+    assert_eq!(STANDARD.len(), 11);
 }
 
 #[test]
@@ -100,7 +104,7 @@ fn softening_is_judged_against_the_standard_and_the_previous_commit() {
     assert!(softened(&tight, Some(&Config::default())).is_empty());
     // Looser than the standard, for a maximum and for a minimum.
     let loose = config(&[
-        ("max_file_source_lines", 800.0),
+        ("max_file_source_lines", 1200.0),
         ("min_mean_module_locality_score", 90.0),
     ]);
     assert_eq!(
@@ -129,13 +133,13 @@ fn softening_is_judged_against_the_standard_and_the_previous_commit() {
 fn subjects_beyond_a_limit_are_listed_worst_first() -> Result<()> {
     let files = find("max_file_source_lines").ok_or(anyhow::anyhow!("limit"))?;
     let observed = Observed::Each(vec![
-        ("src/a.rs".into(), 700.0),
+        ("src/a.rs".into(), 1100.0),
         ("src/b.rs".into(), 100.0),
-        ("src/c.rs".into(), 900.0),
+        ("src/c.rs".into(), 1300.0),
     ]);
     let evaluation = judge(files, &Config::default(), Ok((observed, None)));
     assert_eq!(evaluation.status, Status::Exceeded);
-    assert_eq!(evaluation.observed, Some(900.0));
+    assert_eq!(evaluation.observed, Some(1300.0));
     let subjects = evaluation
         .violations
         .iter()
