@@ -358,7 +358,21 @@ in the history to 4.2 s, with no caching.
 Each stage is one commit or a few, with the full checks in `CONTRIBUTING.md`.
 
 1. **Measured, no change in results:** E1, E2, E3, and from E4 the single
-   helper pass, compact output and parallel chunks.
+   helper pass, compact output and parallel chunks. Done; timings are second
+   runs on a scratchpad copy (675 files), evidence identical throughout:
+   - E1 `7821b0e`: `measure hotspots` 47.1 to 17.2 s, `measure clones` 53.2
+     to 22.7 s.
+   - E2 `d554986`: hotspots 17.2 to 3.6 s, clones 22.7 to 5.4 s; the test
+     suite is unchanged (201 to 202 s).
+   - E3 `bd8abb9` (`--release`): `rust_facts` 7.2 s unoptimised (installs)
+     to 1.5 s; hotspots 3.6 to 3.3 s in a checkout.
+   - E4 single pass `83192b4`, `c087087`: with tests outside `source_roots`,
+     one `rust_facts` run instead of two; clones 6.6 to 5.0 s,
+     `test-quality` 4.5 to 2.8 s.
+   - E4 compact output `c7511a5`: `rust_facts` output 19.9 to 9.4 MB;
+     `lexical_scopes` is sent only with `RQLENS_LEXICAL_SCOPES=1`.
+   - E4 parallel chunks `a2ad0c1`: hotspots 3.3 to 1.9 s, clones 5.0 to
+     3.35 s.
 2. **Visibility and early failure:** E12, E5 steps 1 and 2.
 3. **Less repeated start-up:** E6, E7, and the freshness stamp from E4.
 4. **One ordinary test run:** R1 step 1.
