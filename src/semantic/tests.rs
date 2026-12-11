@@ -1,58 +1,9 @@
-use super::{definition_location, file_uri, percent_decode, percent_encode, resolve, uri_path};
+use super::{definition_location, file_uri, percent_decode, percent_encode, uri_path};
 use crate::config::LensConfig;
 use crate::facts::{DependencyReferenceFact, FileFacts};
 use anyhow::Context;
 use serde_json::json;
 use std::fs;
-use std::process::Command;
-
-#[test]
-fn cache_keys_cover_contents_member_manifests_and_configuration() -> anyhow::Result<()> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir_all(root.path().join("src"))?;
-    fs::create_dir_all(root.path().join("member"))?;
-    let source = root.path().join("src/lib.rs");
-    fs::write(&source, "pub fn before() {}")?;
-    let manifest = root.path().join("member/Cargo.toml");
-    fs::write(&manifest, "before")?;
-    let config_path = root.path().join("rqlens.toml");
-    fs::write(&config_path, "source_roots = [\"src\"]\n")?;
-    let mut config = LensConfig::load(Some(config_path))?;
-    let key = |config: &LensConfig| {
-        super::fingerprint(config, sources(config).as_deref(), &[], Some("analyzer-v1"))
-    };
-    let snapshot = sources(&config);
-    assert!(super::sources_unchanged(&config, snapshot.as_deref()));
-    for path in [&source, &manifest] {
-        let before = key(&config);
-        let text = fs::read_to_string(path)?.replace("before", "after_");
-        crate::util::write_preserving_mtime(path, text)?;
-        assert!(
-            !super::sources_unchanged(&config, snapshot.as_deref()),
-            "no entry for changed sources"
-        );
-        assert_ne!(before, key(&config));
-    }
-    let before = key(&config);
-    config.identity_build_macros = true;
-    assert_ne!(before, key(&config));
-    let protocol = root.path().join("protocol.xml");
-    fs::write(&protocol, "<protocol name='before' />")?;
-    config
-        .fingerprint_inputs
-        .push(protocol.to_string_lossy().into_owned());
-    let before = key(&config);
-    crate::util::write_preserving_mtime(&protocol, "<protocol name='after_' />")?;
-    assert_ne!(before, key(&config));
-    let before = key(&config);
-    config.verification.all_features = true;
-    assert_ne!(before, key(&config));
-    config
-        .source_roots
-        .push(root.path().join("missing").to_string_lossy().into_owned());
-    assert!(key(&config).is_none());
-    Ok(())
-}
 
 #[test]
 fn macro_execution_requires_explicit_trust_and_does_not_repeat_feature_flags() -> anyhow::Result<()>
@@ -115,12 +66,7 @@ fn required_config(root: &std::path::Path, name: &str) -> anyhow::Result<LensCon
 
 #[test]
 fn detached_project_resolves_and_caches_local_definitions() -> anyhow::Result<()> {
-    if crate::command_runner::checked_output(
-        Command::new("rust-analyzer").arg("--version"),
-        std::time::Duration::from_secs(3),
-    )
-    .is_err()
-    {
+    if !super::analyzer_available() {
         return Ok(());
     }
     let root = tempfile::tempdir()?;
@@ -173,7 +119,8 @@ fn detached_project_resolves_and_caches_local_definitions() -> anyhow::Result<()
         });
     let mut facts = vec![library, domain, binary];
 
-    let first = resolve(&config, sources(&config).as_deref(), &mut facts)?;
+    let store = super::cache::Store::at(root.path().join("cache"));
+    let first = super::resolve_current(&config, &store, &mut facts)?;
     assert_eq!(first.local_definition_count, 2);
     assert!(first.complete);
     assert_eq!(
@@ -188,7 +135,7 @@ fn detached_project_resolves_and_caches_local_definitions() -> anyhow::Result<()
             .as_deref(),
         Some("semantic-fixture::public_api::lib")
     );
-    let second = resolve(&config, sources(&config).as_deref(), &mut facts)?;
+    let second = super::resolve_current(&config, &store, &mut facts)?;
     assert!(second.cache_hit);
     assert_eq!(second.duration_ms, 0);
     Ok(())
@@ -212,12 +159,4 @@ fn query_detail_counts_requests_timeouts_and_skipped_references() {
         counts.requests(),
         "7 requests, 1 timed out, 2 skipped at the deadline"
     );
-}
-
-/// The source digest an input snapshot of `config` would record: `None`
-/// unless every source input was read.
-pub(super) fn sources(config: &LensConfig) -> Option<String> {
-    let source = config.source_fingerprint();
-    let digest = source["digest"].as_str().map(str::to_string);
-    digest.filter(|_| source["complete"] == true)
 }

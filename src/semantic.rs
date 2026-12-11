@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 
 use crate::config::{LensConfig, SemanticIdentityMode};
 use crate::facts::{DependencyReferenceFact, FileFacts, ResolvedDependencyFact};
-use crate::util::{canonical_key, lock_file, normalize_slashes};
+use crate::measurement::InputSnapshot;
+use crate::util::{canonical_key, normalize_slashes};
 
+mod cache;
 mod candidates;
 mod definitions;
 pub(crate) mod expansion;
@@ -23,8 +25,6 @@ use lsp::{
 #[cfg(test)]
 use lsp::{definition_location, percent_decode, percent_encode};
 use project::detached_rust_project;
-
-const CACHE_VERSION: u64 = 19;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct IdentityResolutionSummary {
@@ -112,22 +112,25 @@ impl IdentityResolutionSummary {
     }
 }
 
-struct IdentityCache {
-    summary: IdentityResolutionSummary,
-    resolved_by_path: BTreeMap<String, Vec<ResolvedDependencyFact>>,
-}
-
-const CACHE_TOOL: &str = "semantic-identity";
-
-/// Resolves the dependency references of `facts`. `sources` is the source
-/// digest of the input snapshot they were extracted from, when complete.
+/// Resolves the dependency references of `facts`, extracted from the inputs
+/// of `snapshot`, reusing the cached resolution of the same inputs.
 pub(crate) fn resolve(
     config: &LensConfig,
-    sources: Option<&str>,
+    snapshot: &InputSnapshot,
     facts: &mut [FileFacts],
 ) -> Result<IdentityResolutionSummary> {
+    resolve_with(config, snapshot, facts, &cache::Store::user())
+}
+
+/// [`resolve`] with the cache entries in `store`.
+fn resolve_with(
+    config: &LensConfig,
+    snapshot: &InputSnapshot,
+    facts: &mut [FileFacts],
+    store: &cache::Store,
+) -> Result<IdentityResolutionSummary> {
     let mut resolving = crate::runs::phase("semantic-identity");
-    let summary = resolve_inner(config, sources, facts)?;
+    let summary = resolve_inner(config, snapshot, facts, store)?;
     resolving.detail(if summary.cache_hit {
         "cache hit"
     } else {
@@ -143,8 +146,9 @@ pub(crate) fn resolve(
 
 fn resolve_inner(
     config: &LensConfig,
-    sources: Option<&str>,
+    snapshot: &InputSnapshot,
     facts: &mut [FileFacts],
+    store: &cache::Store,
 ) -> Result<IdentityResolutionSummary> {
     let candidates = semantic_candidates(facts);
     let reference_count = candidates.iter().map(Vec::len).sum();
@@ -154,16 +158,66 @@ fn resolve_inner(
             reference_count,
         ));
     }
-    let _cache_lock = lock_file(&cache_path(config))?;
     let analyzer_version = analyzer_version(config);
-    let fingerprint = fingerprint(config, sources, facts, analyzer_version.as_deref());
-    if let Some(summary) = fingerprint
-        .as_deref()
-        .and_then(|key| restore_cache(config, facts, key))
+    let key = cache_key(
+        config,
+        snapshot,
+        facts,
+        &candidates,
+        analyzer_version.as_deref(),
+    );
+    // Without the lock a second process may resolve the same inputs too;
+    // entries are replaced whole, so that costs only time.
+    let _lock = key.as_ref().and_then(|key| store.lock(key).ok());
+    if let Some(mut summary) = key
+        .as_ref()
+        .and_then(|key| store.restore(key, facts, &candidates))
     {
+        summary.mode = config.identity_resolution;
         return enforce_required(config, summary);
     }
+    let summary = analyze(config, facts, candidates, analyzer_version)?;
+    // Never store a resolution of sources that changed while they were analysed.
+    if let Some(key) = &key
+        && summary.available
+        && cache::cacheable(&summary)
+        && sources_unchanged(config, snapshot.sources())
+        && let Err(error) = store.store(key, facts, &summary)
+    {
+        eprintln!("semantic identity cache entry not written: {error:#}");
+    }
+    enforce_required(config, summary)
+}
 
+/// The cache key of resolving `candidates` of `facts` on the inputs of
+/// `snapshot` with the analyzer settings resolution would send.
+fn cache_key(
+    config: &LensConfig,
+    snapshot: &InputSnapshot,
+    facts: &[FileFacts],
+    candidates: &[Vec<DependencyReferenceFact>],
+    analyzer_version: Option<&str>,
+) -> Option<cache::Key> {
+    let inputs = cache::Inputs {
+        sources: snapshot.sources(),
+        files: snapshot.files(),
+        toolchain: serde_json::to_value(&snapshot.toolchain).ok()?,
+        analyzer_version,
+        settings: analyzer_configuration(config, None),
+        projects: lsp::cargo_projects(config, facts),
+        local_roots: definitions::local_roots(config),
+    };
+    cache::key(config, inputs, facts, candidates)
+}
+
+/// Starts rust-analyzer and resolves every candidate before one deadline.
+fn analyze(
+    config: &LensConfig,
+    facts: &mut [FileFacts],
+    candidates: Vec<Vec<DependencyReferenceFact>>,
+    analyzer_version: Option<String>,
+) -> Result<IdentityResolutionSummary> {
+    let reference_count = candidates.iter().map(Vec::len).sum();
     let started = Instant::now();
     let deadline = started + Duration::from_secs(config.identity_timeout_seconds);
     let linked_project = detached_rust_project(config, facts)?;
@@ -178,7 +232,12 @@ fn resolve_inner(
     let mut client = match started_client {
         Ok(client) => client,
         Err(error) => {
-            return unavailable_summary(config, reference_count, analyzer_version, error);
+            return Ok(unavailable_summary(
+                config,
+                reference_count,
+                analyzer_version,
+                error,
+            ));
         }
     };
     let mut querying = crate::runs::phase("semantic-queries");
@@ -194,17 +253,12 @@ fn resolve_inner(
     client.shutdown();
     querying.detail(counts.requests());
     drop(querying);
-
-    let summary = counts.summary(
+    Ok(counts.summary(
         config.identity_resolution,
         reference_count,
         started.elapsed(),
         analyzer_version,
-    );
-    if let Some(fingerprint) = fingerprint {
-        write_cache(config, sources, facts, &fingerprint, &summary)?;
-    }
-    enforce_required(config, summary)
+    ))
 }
 
 #[derive(Default)]
@@ -285,35 +339,17 @@ impl ResolutionCounts {
     }
 }
 
-fn restore_cache(
-    config: &LensConfig,
-    facts: &mut [FileFacts],
-    fingerprint: &str,
-) -> Option<IdentityResolutionSummary> {
-    let mut cached = read_cache(config, fingerprint)?;
-    for fact in facts {
-        fact.graph.resolved_dependencies = cached
-            .resolved_by_path
-            .remove(&normalize_slashes(&fact.path))
-            .unwrap_or_default();
-    }
-    cached.summary.mode = config.identity_resolution;
-    cached.summary.cache_hit = true;
-    cached.summary.duration_ms = 0;
-    Some(cached.summary)
-}
-
 fn unavailable_summary(
     config: &LensConfig,
     reference_count: usize,
     analyzer_version: Option<String>,
     error: anyhow::Error,
-) -> Result<IdentityResolutionSummary> {
+) -> IdentityResolutionSummary {
     let mut summary =
         IdentityResolutionSummary::disabled(config.identity_resolution, reference_count);
     summary.reason = Some(error.to_string());
     summary.analyzer_version = analyzer_version;
-    enforce_required(config, summary)
+    summary
 }
 
 /// Resolves every candidate through `client`, requests pipelined, and
@@ -396,31 +432,6 @@ fn analyzer_version(config: &LensConfig) -> Option<String> {
     .map(|version| version.trim().to_string())
 }
 
-fn fingerprint(
-    config: &LensConfig,
-    sources: Option<&str>,
-    facts: &[FileFacts],
-    analyzer_version: Option<&str>,
-) -> Option<String> {
-    // The source digest includes member manifests and configuration,
-    // and detects edits even when file lengths and timestamps are preserved.
-    // Never cache unreadable inputs.
-    let source = sources?;
-    let identities = facts.iter().map(|fact| {
-        json!({"path": fact.path, "module_id": fact.module_id, "module_key": fact.module_key})
-    }).collect::<Vec<_>>();
-    Some(crate::util::stable_hash(
-        &json!({
-            "cache_version": CACHE_VERSION,
-            "analyzer_version": analyzer_version,
-            "config": config,
-            "source": source,
-            "identities": identities,
-        })
-        .to_string(),
-    ))
-}
-
 /// Whether the sources still have the digest the cache key comes from, so
 /// that no entry is stored for sources that changed while they were analysed.
 fn sources_unchanged(config: &LensConfig, sources: Option<&str>) -> bool {
@@ -430,88 +441,6 @@ fn sources_unchanged(config: &LensConfig, sources: Option<&str>) -> bool {
     current["complete"] == true && current["digest"].as_str() == sources
 }
 
-fn cache_path(config: &LensConfig) -> PathBuf {
-    config.output_dir.join(CACHE_TOOL)
-}
-
-fn read_cache(config: &LensConfig, fingerprint: &str) -> Option<IdentityCache> {
-    let store = crate::store::Store::open(&config.output_dir).ok()?;
-    let entry = store
-        .rows::<crate::schema::IdentityCache>(CACHE_TOOL)
-        .ok()?
-        .pop()
-        .filter(|entry| entry.cache_version == CACHE_VERSION && entry.fingerprint == fingerprint)?;
-    let mut resolved_by_path = BTreeMap::<String, Vec<ResolvedDependencyFact>>::new();
-    for row in store
-        .rows::<crate::schema::ResolvedReference>(CACHE_TOOL)
-        .ok()?
-    {
-        resolved_by_path
-            .entry(row.path)
-            .or_default()
-            .push(ResolvedDependencyFact {
-                raw_path: row.raw_path,
-                line: row.line as usize,
-                column: row.column as usize,
-                status: row.status,
-                backend: row.backend,
-                target_path: row.target_path,
-                target_module_id: row.target_module_id,
-                target_module_key: row.target_module_key,
-                symbol_identity: row.symbol_identity,
-            });
-    }
-    Some(IdentityCache {
-        summary: serde_json::from_str(&entry.summary).ok()?,
-        resolved_by_path,
-    })
-}
-
-/// Stores a miss's result under `fingerprint`, unless the sources changed
-/// while they were analysed.
-fn write_cache(
-    config: &LensConfig,
-    sources: Option<&str>,
-    facts: &[FileFacts],
-    fingerprint: &str,
-    summary: &IdentityResolutionSummary,
-) -> Result<()> {
-    if !sources_unchanged(config, sources) {
-        return Ok(());
-    }
-    let references = facts
-        .iter()
-        .flat_map(|fact| {
-            let path = normalize_slashes(&fact.path);
-            fact.graph
-                .resolved_dependencies
-                .iter()
-                .map(move |resolved| crate::schema::ResolvedReference {
-                    path: path.clone(),
-                    raw_path: resolved.raw_path.clone(),
-                    line: resolved.line as u64,
-                    column: resolved.column as u64,
-                    status: resolved.status.clone(),
-                    backend: resolved.backend.clone(),
-                    target_path: resolved.target_path.clone(),
-                    target_module_id: resolved.target_module_id.clone(),
-                    target_module_key: resolved.target_module_key.clone(),
-                    symbol_identity: resolved.symbol_identity.clone(),
-                })
-        })
-        .collect::<Vec<_>>();
-    let entry = crate::schema::IdentityCache {
-        cache_version: CACHE_VERSION,
-        fingerprint: fingerprint.to_string(),
-        summary: serde_json::to_string(summary)?,
-    };
-    crate::store::Store::open(&config.output_dir)?.transaction(|transaction| {
-        transaction.clear(CACHE_TOOL)?;
-        transaction.insert(CACHE_TOOL, std::slice::from_ref(&entry))?;
-        transaction.insert(CACHE_TOOL, &references)
-    })
-}
-
 fn absolute_path(config: &LensConfig, path: impl AsRef<Path>) -> PathBuf {
     let path = path.as_ref();
     if path.is_absolute() {
@@ -519,6 +448,39 @@ fn absolute_path(config: &LensConfig, path: impl AsRef<Path>) -> PathBuf {
     } else {
         config.project_root.join(path)
     }
+}
+
+/// Resolves `facts` as a run on the current inputs of `config` would, with
+/// the cache entries in `store`.
+#[cfg(test)]
+fn resolve_current(
+    config: &LensConfig,
+    store: &cache::Store,
+    facts: &mut [FileFacts],
+) -> Result<IdentityResolutionSummary> {
+    let snapshot = InputSnapshot::capture(config);
+    resolve_with(config, &snapshot, facts, store)
+}
+
+/// The cache key of `facts` on the current inputs of `config`, for an
+/// analyzer reporting `analyzer_version`.
+#[cfg(test)]
+fn current_key(
+    config: &LensConfig,
+    facts: &[FileFacts],
+    analyzer_version: Option<&str>,
+) -> Option<cache::Key> {
+    let snapshot = InputSnapshot::capture(config);
+    let candidates = semantic_candidates(facts);
+    cache_key(config, &snapshot, facts, &candidates, analyzer_version)
+}
+
+/// Whether `rust-analyzer` runs here: tests that need it pass without it.
+#[cfg(test)]
+fn analyzer_available() -> bool {
+    let mut version = Command::new("rust-analyzer");
+    version.arg("--version");
+    crate::command_runner::checked_output(&mut version, Duration::from_secs(3)).is_ok()
 }
 
 #[cfg(test)]

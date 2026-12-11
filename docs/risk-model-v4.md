@@ -30,8 +30,9 @@ or unavailable within the timeout retain the version 3 Cargo/syntax edge with
 `syntax_fallback` provenance. `auto` mode therefore remains usable under partial
 resolution; `required` mode rejects any unresolved candidate.
 
-Results are cached in `semantic_identity_cache.json` by source metadata,
-resolver settings, cache format, and rust-analyzer version. When full offline
+Results are cached under the user cache directory by what rust-analyzer reads:
+sources, manifests, toolchain, resolver settings, cache format and
+rust-analyzer version (see `docs/evidence-pipeline.md`). When full offline
 Cargo metadata is unavailable, RQLens generates a local `rust-project.json`
 containing target roots, declared feature cfgs, platform cfgs, and workspace
 dependencies. Set `[rust].identity_offline = false` to allow normal online Cargo

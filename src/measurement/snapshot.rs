@@ -51,6 +51,12 @@ impl InputSnapshot {
         self.sources.as_deref()
     }
 
+    /// Each source and helper input file's own digest, as read for this
+    /// snapshot; `None` for a file that could not be read.
+    pub(crate) fn files(&self) -> &InputFiles {
+        &self.files
+    }
+
     /// Runs `child`, an expensive child process whose result is published
     /// only if the inputs stay unchanged, between two checks: a change made
     /// before stops the run before `child` starts, and a change made while

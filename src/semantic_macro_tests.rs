@@ -1,19 +1,19 @@
 //! Live compiler-assisted regression: the same two navigation origins returned
 //! by wayland-scanner, without a registry/network dependency in the fixture.
-use super::resolve;
-use super::tests::sources;
 use crate::{
     config::LensConfig,
     facts::{DependencyReferenceFact, FileFacts},
 };
 use std::fs;
 
-/// Resolves `facts` as a run on the current sources of `config` would.
+/// Resolves `facts` as a run on the current inputs of `config` would, with
+/// cache entries in its output directory.
 fn resolve_current(
     config: &LensConfig,
     facts: &mut [FileFacts],
 ) -> anyhow::Result<super::IdentityResolutionSummary> {
-    resolve(config, sources(config).as_deref(), facts)
+    let store = super::cache::Store::at(config.output_dir.join("semantic-cache"));
+    super::resolve_current(config, &store, facts)
 }
 
 fn macro_fixture() -> anyhow::Result<(tempfile::TempDir, Vec<FileFacts>)> {

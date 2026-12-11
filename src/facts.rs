@@ -153,7 +153,7 @@ pub(crate) struct DependencyReferenceFact {
     pub(crate) column: usize,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub(crate) struct ResolvedDependencyFact {
     pub(crate) raw_path: String,
     pub(crate) line: usize,
@@ -484,7 +484,7 @@ fn resolve_identities(
     source_facts: &mut [FileFacts],
 ) -> Result<IdentityResolutionSummary> {
     if tools.iter().any(MeasureTool::requires_semantic_identity) {
-        return semantic::resolve(config, snapshot.sources(), source_facts);
+        return semantic::resolve(config, snapshot, source_facts);
     }
     let reference_count = source_facts
         .iter()

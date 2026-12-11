@@ -29,6 +29,13 @@ pub(crate) fn snapshot(project_root: &Path) -> ToolchainSnapshot {
     }
 }
 
+/// The active compiler's sysroot (`rustc --print sysroot`), probed once per
+/// process and directory.
+pub(crate) fn sysroot(project_root: &Path) -> Option<String> {
+    let lines = command_lines(project_root, "rustc", &["--print", "sysroot"]);
+    lines.into_iter().next()
+}
+
 pub(crate) fn as_json(snapshot: &ToolchainSnapshot) -> Value {
     serde_json::to_value(snapshot).unwrap_or_else(|_| json!({}))
 }

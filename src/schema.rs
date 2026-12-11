@@ -5,7 +5,6 @@ mod clones;
 mod cohesion;
 mod coverage;
 mod hotspots;
-mod identity;
 mod map;
 mod practices;
 mod profiles;
@@ -28,7 +27,6 @@ pub(crate) use cohesion::{
 };
 pub(crate) use coverage::{CoverageLine, CoverageMetric, FunctionRisk};
 pub(crate) use hotspots::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
-pub(crate) use identity::{IdentityCache, ResolvedReference};
 pub(crate) use map::{MapEdge, MapInput, MapNode};
 pub(crate) use practices::{
     ApiCoverageFile, ApiDocumentation, ApiRuleCoverage, LintOverride, LintSelected, LintSelection,
@@ -301,8 +299,6 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<ReviewChange>(),
     TableSpec::of::<ReviewEntrypoint>(),
     TableSpec::of::<ReviewFindingId>(),
-    TableSpec::of::<IdentityCache>(),
-    TableSpec::of::<ResolvedReference>(),
     TableSpec::of::<AdoptionCapability>(),
 ];
 

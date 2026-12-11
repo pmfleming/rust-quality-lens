@@ -154,13 +154,18 @@ tree-sitter-rust = "=0.23.2"
     Ok(root.join("Cargo.toml"))
 }
 
-pub(crate) fn helper_cache_root() -> PathBuf {
+/// rqlens's directory in the user cache directory: `$XDG_CACHE_HOME/rqlens`,
+/// else `~/.cache/rqlens`.
+pub(crate) fn user_cache_root() -> PathBuf {
     env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
         .unwrap_or_else(env::temp_dir)
         .join("rqlens")
-        .join("helpers")
+}
+
+pub(crate) fn helper_cache_root() -> PathBuf {
+    user_cache_root().join("helpers")
 }
 
 fn write_if_changed(path: &Path, contents: &str) -> Result<()> {

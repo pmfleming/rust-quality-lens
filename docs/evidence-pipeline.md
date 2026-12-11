@@ -128,11 +128,63 @@ final output. Calibration uses the same batch mechanism.
 
 `rust.identity_build_macros` defaults to `false`. A trusted-project opt-in enables
 both rust-analyzer build scripts and proc macros; it is not safe for arbitrary
-untrusted source. Semantic cache version 15 includes this option and the
-unindexed-definition classification described below, and normal
-content fingerprints cover declared `fingerprint_inputs` such as protocol XML.
+untrusted source. The semantic cache key includes this option and, while it is
+on, the content of declared `fingerprint_inputs` such as protocol XML.
 Feature selection is supplied once (`cargo.features = "all"`), not duplicated in
 Cargo extra arguments where it would prevent build-script loading.
+
+## Semantic identity cache
+
+A resolution is stored under a key of what rust-analyzer's answers, and
+rqlens's reading of them, depend on, and nothing else:
+
+- the cache format (version 20) and rqlens version;
+- the analyzer's version and canonical executable, the toolchain snapshot
+  (`rustc` and `cargo` versions, host, LLVM), the sysroot, and every
+  environment variable whose name starts with `CARGO` or `RUST`;
+- the Cargo home, and Cargo configuration files above the project and in the
+  Cargo home;
+- the settings sent to the analyzer (build scripts and procedural macros,
+  `features = "all"`, all targets, offline arguments) and the linked Cargo
+  projects;
+- the Cargo target directory and the local package roots, which decide
+  between `unindexed_project_definition`, `unmapped_generated_definition` and
+  external;
+- the content digest, as the input snapshot read it, of every Rust source,
+  `Cargo.toml`, `Cargo.lock`, `rust-toolchain(.toml)` and `.cargo/config(.toml)`
+  under the project, its source roots and every local package of the loaded
+  workspaces, and of the declared `fingerprint_inputs` while
+  `identity_build_macros` is on;
+- each measured file's path, module and target identity, and its candidate
+  references with their positions, in order.
+
+Lens policy, limits, architecture rules, history, profiles, adoption,
+verification settings, the output directory and non-Rust documents are not
+part of it. Paths inside the project are written relative to it, so another
+output directory or another checkout of the same content at another path has
+the same key. When the sources were not all read, or the analyzer version or
+sysroot is unknown, nothing is cached.
+
+Entries are files in `$XDG_CACHE_HOME/rqlens/semantic-identity` (else
+`~/.cache/rqlens/semantic-identity`), named by the project's package names
+and the key. Each holds the summary and every candidate's result; definition
+paths inside the project are stored relative and rebased on restore, while
+paths outside it stay absolute. Those under the Cargo home, the sysroot and
+its library sources, `RUST_SRC_PATH`, an immutable package store, the target
+directory or a local package outside the project are covered by the key; any
+other binds the entry to its checkout. An entry is written to a temporary
+file and renamed, and restored only when its format, a second digest of the
+key and the digest of its contents all match; anything else is a miss. A
+process holds a lock on the key while it resolves, so a second process with
+the same inputs waits and then hits. A restore marks the entry used; each
+project keeps its 8 most recently used entries, so alternating between a
+baseline and a branch hits both.
+
+A resolution is not stored when any reference timed out or failed with an
+error, when rust-analyzer was unavailable, or when the sources changed while
+they were analysed. Writing is best effort: a failure is reported on stderr
+and the measurement continues. The hit or miss is execution telemetry
+(`contracts/determinism.md`), never evidence.
 
 Definition requests are pipelined: up to 64 wait for their responses at once,
 responses are matched by id, requests the server sends in between are answered,

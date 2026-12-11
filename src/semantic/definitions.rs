@@ -24,18 +24,6 @@ pub(super) struct DefinitionIndex {
 
 impl DefinitionIndex {
     pub(super) fn new(config: &LensConfig, facts: &[FileFacts]) -> Self {
-        let mut local_roots = BTreeSet::from([PathBuf::from(canonical_key(&config.project_root))]);
-        if let Some(metadata) = &config.cargo_metadata {
-            local_roots.extend(
-                metadata["packages"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|package| package["source"].is_null())
-                    .filter_map(|package| Path::new(package["manifest_path"].as_str()?).parent())
-                    .map(|root| PathBuf::from(canonical_key(root))),
-            );
-        }
         Self {
             modules: facts
                 .iter()
@@ -46,7 +34,7 @@ impl DefinitionIndex {
                     )
                 })
                 .collect(),
-            local_roots,
+            local_roots: local_roots(config),
             target_root: Some(PathBuf::from(canonical_key(config.target_directory()))),
             ..Self::default()
         }
@@ -152,6 +140,24 @@ pub(super) fn resolved_definitions(
         target_module_key,
         symbol_identity,
     }
+}
+
+/// The canonical project root and the roots of the configuration's local
+/// Cargo packages: definitions under them belong to the project.
+pub(super) fn local_roots(config: &LensConfig) -> BTreeSet<PathBuf> {
+    let mut roots = BTreeSet::from([PathBuf::from(canonical_key(&config.project_root))]);
+    if let Some(metadata) = &config.cargo_metadata {
+        roots.extend(
+            metadata["packages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|package| package["source"].is_null())
+                .filter_map(|package| Path::new(package["manifest_path"].as_str()?).parent())
+                .map(|root| PathBuf::from(canonical_key(root))),
+        );
+    }
+    roots
 }
 
 /// The last segment of a reference's path, the symbol it names.

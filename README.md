@@ -501,10 +501,15 @@ internal dependency references. `[rust].identity_resolution` accepts:
 - `disabled`: use Cargo and syntax identities only; references needing semantic
   resolution keep the evidence partial. An empty reference scope needs no backend.
 
-Results are cached by analyzer version and source fingerprint. Map, locality,
-leverage, clone, and review rows preserve Cargo-qualified package, target, and
-module identities. Entrypoints remain visible but receive a small orchestration
-allowance so tool wiring is not scored like domain code.
+Results are cached in `~/.cache/rqlens/semantic-identity`, keyed on what
+rust-analyzer reads (its version, the toolchain, the analyzer settings, Rust
+sources, manifests, lockfile and Cargo configuration), not on lens settings or
+the output directory, so another output directory or checkout of the same
+content reuses them; see
+[the evidence pipeline](docs/evidence-pipeline.md#semantic-identity-cache).
+Map, locality, leverage, clone, and review rows preserve Cargo-qualified
+package, target, and module identities. Entrypoints remain visible but receive a
+small orchestration allowance so tool wiring is not scored like domain code.
 
 The current architecture model is documented in
 [Risk Model v4](docs/risk-model-v4.md). Extractor and scoring changes are
