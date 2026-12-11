@@ -41,6 +41,24 @@ impl InputSnapshot {
         }
     }
 
+    /// Runs `child`, an expensive child process whose result is published
+    /// only if the inputs stay unchanged, between two checks: a change made
+    /// before stops the run before `child` starts, and a change made while
+    /// it ran stops the run as soon as it ends. `checkpoints` name the two
+    /// checks. The check before publishing still follows.
+    pub(crate) fn around<T>(
+        &self,
+        config: &LensConfig,
+        checkpoints: [&'static str; 2],
+        child: impl FnOnce() -> T,
+    ) -> Result<T> {
+        let [before, after] = checkpoints;
+        self.ensure_unchanged(config, before)?;
+        let value = child();
+        self.ensure_unchanged(config, after)?;
+        Ok(value)
+    }
+
     /// Fails unless the inputs still match the snapshot, naming the files
     /// that were added, removed or modified. `checkpoint` says where the run
     /// is, such as `before publishing`.
@@ -208,35 +226,6 @@ mod tests {
         let snapshot = InputSnapshot::capture(&missing);
         assert_eq!(snapshot.fingerprint["complete"], false);
         snapshot.ensure_unchanged(&missing, "test")?;
-        Ok(())
-    }
-
-    #[test]
-    fn files_added_removed_and_edited_during_a_measurement_are_named() -> Result<()> {
-        let (root, config) = crate::test_support::source_project(Some("pub fn a() {}"))?;
-        let src = root.path().join("src");
-        fs::write(src.join("old.rs"), "pub fn old() {}")?;
-        let snapshot = InputSnapshot::capture(&config);
-        fs::write(src.join("new.rs"), "pub fn new() {}")?;
-        fs::remove_file(src.join("old.rs"))?;
-        fs::write(src.join("lib.rs"), "pub fn b() {}")?;
-        let error = snapshot.ensure_unchanged(&config, "before coverage");
-        let error = format!(
-            "{:#}",
-            error.err().unwrap_or_else(|| anyhow::anyhow!("no error"))
-        );
-        assert!(
-            error.starts_with("quality inputs changed during measurement;"),
-            "{error}"
-        );
-        assert!(error.contains("detected before coverage;"), "{error}");
-        assert!(
-            error.ends_with(
-                "changed files (1 added, 1 removed, 1 modified): \
-                 added src/new.rs, removed src/old.rs, modified src/lib.rs"
-            ),
-            "{error}"
-        );
         Ok(())
     }
 

@@ -415,8 +415,9 @@ artifacts.
 
 Each measurement run shares one pre-extraction fingerprint, toolchain snapshot,
 source inventory, Cargo metadata result, and lazily constructed module graph.
-Outputs are staged and input fingerprints are checked again before publication;
-if inputs changed, the run fails without replacing previous artifacts. See
+Outputs are staged and input fingerprints are checked again before publication,
+and immediately before and after each test or coverage run; if inputs changed,
+the run fails without replacing previous artifacts and names the changed files. See
 [Evidence Pipeline](docs/evidence-pipeline.md) for the contracts and limits.
 
 RQLens normally extracts Rust facts with `syn`. If a readable file does not

@@ -155,4 +155,60 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn files_added_removed_and_edited_during_a_measurement_are_named() -> Result<()> {
+        let (root, config) = source_project(Some("pub fn a() {}"))?;
+        let src = root.path().join("src");
+        fs::write(src.join("old.rs"), "pub fn old() {}")?;
+        let snapshot = super::super::InputSnapshot::capture(&config);
+        fs::write(src.join("new.rs"), "pub fn new() {}")?;
+        fs::remove_file(src.join("old.rs"))?;
+        fs::write(src.join("lib.rs"), "pub fn b() {}")?;
+        let error = snapshot.ensure_unchanged(&config, "before coverage");
+        let error = format!(
+            "{:#}",
+            error.err().unwrap_or_else(|| anyhow::anyhow!("no error"))
+        );
+        assert!(
+            error.starts_with("quality inputs changed during measurement;"),
+            "{error}"
+        );
+        assert!(error.contains("detected before coverage;"), "{error}");
+        assert!(
+            error.ends_with(
+                "changed files (1 added, 1 removed, 1 modified): \
+                 added src/new.rs, removed src/old.rs, modified src/lib.rs"
+            ),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_child_runs_only_between_two_passing_checks() -> Result<()> {
+        let (root, config) = source_project(Some("pub fn a() {}"))?;
+        let lib = root.path().join("src/lib.rs");
+        let snapshot = super::super::InputSnapshot::capture(&config);
+        let checkpoints = ["before child", "after child"];
+        assert_eq!(snapshot.around(&config, checkpoints, || 7)?, 7);
+
+        let during = snapshot.around(&config, checkpoints, || fs::write(&lib, "pub fn b() {}"));
+        let error = format!(
+            "{:#}",
+            during.err().unwrap_or_else(|| anyhow::anyhow!("no error"))
+        );
+        assert!(error.contains("detected after child;"), "{error}");
+        assert!(error.contains("modified src/lib.rs"), "{error}");
+
+        let mut started = false;
+        let before = snapshot.around(&config, checkpoints, || started = true);
+        let error = format!(
+            "{:#}",
+            before.err().unwrap_or_else(|| anyhow::anyhow!("no error"))
+        );
+        assert!(error.contains("detected before child;"), "{error}");
+        assert!(!started, "the child never starts on changed inputs");
+        Ok(())
+    }
 }

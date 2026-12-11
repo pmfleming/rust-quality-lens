@@ -57,6 +57,16 @@ paths in `run_input_change`. A change to Git state, the toolchain or the
 configuration alone names no files. The fingerprint digests and what they
 cover are unchanged.
 
+A long run also checks its inputs immediately before and after each
+expensive child process whose result it would publish: `cargo llvm-cov` for
+`coverage`, `cargo test` for `correctness-run`, and the `cargo test` of
+`practices`. A change made earlier stops the run before the child starts, and
+a file the child itself writes into the tree stops it as soon as the child
+ends, with the same diagnostics. These checks only fail sooner: they publish
+nothing, and the mandatory check before publication is unchanged. A change
+that is later reverted now stops the run where the final check alone would
+have passed.
+
 ## Staged publication
 
 `ArtifactBatch` seeds a temporary output directory with existing standard

@@ -28,7 +28,13 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
     }
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("coverage.json");
-    Ok(execute_coverage(config, &path)
+    let executed =
+        context
+            .snapshot
+            .around(config, ["before coverage", "after coverage"], || {
+                execute_coverage(config, &path)
+            })?;
+    Ok(executed
         .and_then(|()| project_coverage(config, &context.source_facts, &path))
         .unwrap_or_else(|reason| unavailable(&reason, "unsupported_pattern")))
 }

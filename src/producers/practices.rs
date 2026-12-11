@@ -205,6 +205,12 @@ fn official_checks(config: &LensConfig, context: &crate::facts::RunContext) -> R
             "https://doc.rust-lang.org/clippy/",
             BTreeMap::new(),
         ),
+    ];
+    let checkpoints = [
+        "before the practices test run",
+        "after the practices test run",
+    ];
+    checks.push(context.snapshot.around(config, checkpoints, || {
         cargo_check(
             config,
             "rust.official.tests",
@@ -212,7 +218,9 @@ fn official_checks(config: &LensConfig, context: &crate::facts::RunContext) -> R
             config.verification.cargo_test_arguments(),
             "https://doc.rust-lang.org/cargo/commands/cargo-test.html",
             BTreeMap::new(),
-        ),
+        )
+    })?);
+    checks.extend([
         cargo_check(
             config,
             "rust.official.doctests",
@@ -229,7 +237,7 @@ fn official_checks(config: &LensConfig, context: &crate::facts::RunContext) -> R
             "https://doc.rust-lang.org/rustdoc/",
             BTreeMap::from([("RUSTDOCFLAGS".to_string(), "-D warnings".to_string())]),
         ),
-    ];
+    ]);
     if let Some(check) = lint_profile::check(config, &context.source_files)? {
         checks.push(check);
     }
