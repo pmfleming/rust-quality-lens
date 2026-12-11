@@ -2,7 +2,9 @@
 //! struct and must be `Option`, so existing databases extend in place.
 use serde::{Deserialize, Serialize};
 
-use super::store::{Derived, Parent, Record, RecordSpec, Schema};
+use anyhow::Result;
+
+use super::store::{Derived, Parent, Record, RecordSpec, RunStore, Schema};
 
 /// One measured project, keyed so it survives moving or re-cloning the
 /// checkout: the repository's root commit plus the project's directory inside
@@ -391,6 +393,51 @@ impl Record for RunCommand {
     const NAME: &'static str = "run_command";
     const KEY: &'static [&'static str] = &["run_id", "ordinal"];
     const PARENTS: &'static [Parent] = &[RUN];
+}
+
+/// A finished phase or child process, numbered and keyed when written.
+pub(super) enum Step {
+    Phase(RunPhase),
+    Command(RunCommand),
+}
+
+impl Step {
+    /// When it started, after the run did, and how long it took.
+    pub(super) fn span(&self) -> (Option<i64>, i64) {
+        match self {
+            Self::Phase(phase) => (phase.started_ms, phase.duration_ms),
+            Self::Command(command) => (command.started_ms, command.duration_ms),
+        }
+    }
+
+    pub(super) fn write(
+        self,
+        store: &RunStore,
+        run_id: String,
+        ordinal: i64,
+        tool: Option<String>,
+    ) -> Result<()> {
+        match self {
+            Self::Phase(phase) => store.upsert(
+                &[RunPhase {
+                    run_id,
+                    ordinal,
+                    tool,
+                    ..phase
+                }],
+                &[],
+            ),
+            Self::Command(command) => store.upsert(
+                &[RunCommand {
+                    run_id,
+                    ordinal,
+                    tool,
+                    ..command
+                }],
+                &[],
+            ),
+        }
+    }
 }
 
 /// A quality input file that changed while the run measured, which stopped

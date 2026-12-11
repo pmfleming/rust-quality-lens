@@ -20,9 +20,6 @@ pub(crate) const FINDING_TOOLS: [&str; 7] = [
     "practices-slow",
 ];
 
-/// Run history sums every read of evidence into one phase per run.
-const READ_PHASE: &str = "evidence-read";
-
 pub(crate) struct Evidence {
     store: Store,
     artifacts: BTreeMap<String, Artifact>,
@@ -31,13 +28,11 @@ pub(crate) struct Evidence {
 
 impl Evidence {
     pub(crate) fn load(config: &LensConfig) -> Result<Self> {
-        let reading = crate::runs::summed_phase(READ_PHASE);
         let store = Store::open(&config.output_dir)?;
         let artifacts = store
-            .all_rows_with_tool::<Artifact>()?
+            .read(Store::all_rows_with_tool::<Artifact>)?
             .into_iter()
             .collect();
-        drop(reading);
         Ok(Self {
             store,
             artifacts,
@@ -59,14 +54,12 @@ impl Evidence {
     }
 
     pub(crate) fn rows<T: Table>(&self, tool: &str) -> Result<Vec<T>> {
-        let _reading = crate::runs::summed_phase(READ_PHASE);
-        self.store.rows(tool)
+        self.store.read(|store| store.rows(tool))
     }
 
     /// Every tool's rows of `T`, tagged with the tool that wrote them.
     pub(crate) fn tagged_rows<T: Table>(&self) -> Result<Vec<(String, T)>> {
-        let _reading = crate::runs::summed_phase(READ_PHASE);
-        self.store.all_rows_with_tool()
+        self.store.read(Store::all_rows_with_tool)
     }
 
     pub(crate) fn findings(&self, tool: &str) -> Result<Vec<Finding>> {

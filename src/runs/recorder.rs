@@ -9,8 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::capture::{ProjectRef, capture};
-use super::schema::{Run, RunCommand, RunInputChange, RunPhase, RunPolicy};
-use super::timing::Step;
+use super::schema::{Run, RunCommand, RunInputChange, RunPhase, RunPolicy, Step};
 use super::writer::{Message, Status, work};
 use crate::command_runner::CommandOutcome;
 use crate::config::LensConfig;

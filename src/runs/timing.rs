@@ -4,53 +4,8 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::schema::{RunCommand, RunPhase};
+use super::schema::{RunPhase, Step};
 use super::store::RunStore;
-
-/// A finished phase or child process, numbered and keyed when written.
-pub(super) enum Step {
-    Phase(RunPhase),
-    Command(RunCommand),
-}
-
-impl Step {
-    /// When it started, after the run did, and how long it took.
-    fn span(&self) -> (Option<i64>, i64) {
-        match self {
-            Self::Phase(phase) => (phase.started_ms, phase.duration_ms),
-            Self::Command(command) => (command.started_ms, command.duration_ms),
-        }
-    }
-
-    fn write(
-        self,
-        store: &RunStore,
-        run_id: String,
-        ordinal: i64,
-        tool: Option<String>,
-    ) -> Result<()> {
-        match self {
-            Self::Phase(phase) => store.upsert(
-                &[RunPhase {
-                    run_id,
-                    ordinal,
-                    tool,
-                    ..phase
-                }],
-                &[],
-            ),
-            Self::Command(command) => store.upsert(
-                &[RunCommand {
-                    run_id,
-                    ordinal,
-                    tool,
-                    ..command
-                }],
-                &[],
-            ),
-        }
-    }
-}
 
 /// One run's steps so far, the spans they covered and its summed phases;
 /// kept by the recorder thread.

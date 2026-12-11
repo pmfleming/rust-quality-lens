@@ -14,10 +14,10 @@ use super::lifecycle::{Scope, Seen, Sighting, follow};
 use super::project::{Identity, identify};
 use super::schema::{
     Outcome, OutcomeFile, Project, Run, RunCapability, RunGap, RunInputChange, RunMetric,
-    RunModule, RunPolicy, RunTool, SCHEMA,
+    RunModule, RunPolicy, RunTool, SCHEMA, Step,
 };
 use super::store::RunStore;
-use super::timing::{Step, Timing};
+use super::timing::Timing;
 use crate::schema::{AdoptionCapability, ModuleHotspot, RepositoryOutcome};
 
 /// How a run ended.
@@ -151,21 +151,12 @@ impl State {
                 tool,
                 duration_ms,
                 ended_ms,
-            } => {
-                let started_ms = ended_ms.map(|ended| ended - duration_ms);
-                self.timing.cover(started_ms, duration_ms);
-                self.timed(&tool, duration_ms);
-                Ok(())
-            }
+            } => self.timed(&tool, duration_ms, ended_ms),
             Message::Summed {
                 name,
                 started_ms,
                 duration_ms,
-            } => {
-                let tool = self.current_tool.clone();
-                self.timing.add(name, tool, started_ms, duration_ms);
-                Ok(())
-            }
+            } => self.summed(name, started_ms, duration_ms),
             Message::Settled {
                 transaction,
                 published,
@@ -195,7 +186,10 @@ impl State {
         self.run.as_ref().map(|run| run.run_id.clone())
     }
 
-    fn timed(&mut self, tool: &str, duration_ms: i64) {
+    /// `measure` finished `tool`, `ended_ms` after the run started.
+    fn timed(&mut self, tool: &str, duration_ms: i64, ended_ms: Option<i64>) -> Result<()> {
+        let started_ms = ended_ms.map(|ended| ended - duration_ms);
+        self.timing.cover(started_ms, duration_ms);
         self.current_tool = None;
         if let Some(staged) = self
             .pending
@@ -205,6 +199,19 @@ impl State {
         {
             staged.duration_ms = Some(duration_ms);
         }
+        Ok(())
+    }
+
+    /// One of many short steps of the phase `name`, summed when the run ends.
+    fn summed(
+        &mut self,
+        name: &'static str,
+        started_ms: Option<i64>,
+        duration_ms: i64,
+    ) -> Result<()> {
+        let tool = self.current_tool.clone();
+        self.timing.add(name, tool, started_ms, duration_ms);
+        Ok(())
     }
 
     /// Writes one phase or command, numbered in the order they ended.

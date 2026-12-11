@@ -235,6 +235,13 @@ impl Store {
         select(&self.connection, Some(tool))
     }
 
+    /// Runs `read` as one read of current evidence; run history sums them
+    /// into its `evidence-read` phase.
+    pub(crate) fn read<T>(&self, read: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        let _reading = crate::runs::summed_phase("evidence-read");
+        read(self)
+    }
+
     /// Runs a read-only SQL query; each row becomes a JSON object keyed by
     /// column name, for `rqlens query` and tests.
     pub(crate) fn query_json(&self, sql: &str) -> Result<Vec<serde_json::Value>> {
