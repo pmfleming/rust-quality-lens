@@ -28,9 +28,9 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
     };
     if !args.practices_only {
         // `all` deliberately excludes expensive practice verification.
-        measure::run(MeasureTool::Practices, config.clone())?;
+        measure::run(&[MeasureTool::Practices], config.clone())?;
     }
-    measure::run(tool, config.clone())?;
+    measure::run(&[tool], config.clone())?;
     policy::run_check(&config, &gates, 600.0)
 }
 
@@ -39,9 +39,9 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
 /// Child check failures are evidence, not a verify failure.
 fn verify(config: &LensConfig, slow: bool) -> Result<()> {
     use crate::tool::MeasureTool;
-    measure::run(MeasureTool::Practices, config.clone())?;
+    measure::run(&[MeasureTool::Practices], config.clone())?;
     if slow {
-        measure::run(MeasureTool::SlowPractices, config.clone())?;
+        measure::run(&[MeasureTool::SlowPractices], config.clone())?;
     }
     // Read evidence in its own scope: publishing adoption opens the store again.
     let (adoption, limits) = {
@@ -66,7 +66,7 @@ fn verify(config: &LensConfig, slow: bool) -> Result<()> {
 
 pub(super) fn run(command: Commands) -> Result<()> {
     match command {
-        Commands::Measure(args) => measure::run(args.tool, LensConfig::load(args.config)?),
+        Commands::Measure(args) => measure::run(&args.tools, LensConfig::load(args.config)?),
         Commands::Verify(args) => verify(&LensConfig::load(args.config)?, args.slow),
         Commands::Enforce(args) => enforce(args),
         Commands::Adoption(args) => crate::adoption::run(&LensConfig::load(args.config)?),

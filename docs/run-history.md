@@ -110,7 +110,7 @@ also shows. `--project <dir>` narrows every view to one project.
 | `review_nondeterminism` | Did a deterministic tool publish different rows for the same inputs, configuration and build? |
 | `review_gap_kinds`, `review_gaps` | Which gaps keep making publications partial, per tool and kind, and each one? |
 | `review_tool_time`, `review_phase_time`, `review_command_time` | Where does the time go, per rqlens version? |
-| `review_unaccounted` | How much of each command's time does no phase, tool or child command explain? Grouped by command and its first argument, such as `measure hotspots` |
+| `review_unaccounted` | How much of each command's time does no phase, tool or child command explain? Grouped by command and its first argument, such as `runs report`; for `measure`, by every tool as typed, such as `measure hotspots` or `measure locality map` |
 | `review_input_changes` | Which input files changed during measurements, and how often? A path that keeps changing, or appears during a test or coverage run, is likely written by the measured project itself |
 | `review_repeated_work` | Which deterministic tools were rerun on unchanged inputs? |
 | `review_rules` | Per rule: how many findings are open (all, and those policy counts), fixed, removed, explained by lens or configuration changes, or reopened, and how long fixes took |

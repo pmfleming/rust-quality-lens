@@ -7,12 +7,10 @@ use crate::producers;
 use crate::store::{Store, Transaction};
 use crate::tool::MeasureTool;
 
-pub(super) fn run(tool: MeasureTool, config: LensConfig) -> Result<()> {
-    let tools = if matches!(tool, MeasureTool::All) {
-        MeasureTool::all_tools()
-    } else {
-        vec![tool]
-    };
+/// Measures the tools `requested` selects ([`MeasureTool::selection`]) from
+/// one input snapshot and publishes them in one transaction.
+pub(super) fn run(requested: &[MeasureTool], config: LensConfig) -> Result<()> {
+    let tools = MeasureTool::selection(requested);
     let context = RunContext::new(&config, &tools)?;
     let store = Store::open(&config.output_dir)?;
     store.transaction(|transaction| {

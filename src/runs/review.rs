@@ -83,15 +83,18 @@ pub(super) const VIEWS: &[Derived] = &[
          ELSE c.arguments END",
     ),
     // Per command and its first argument when that is not an option, such
-    // as `measure hotspots`.
+    // as `check` or `runs report`; for `measure` every tool it was given, as
+    // typed, such as `measure hotspots` or `measure locality map`.
     view(
         "review_unaccounted",
         "CREATE VIEW review_unaccounted AS \
          WITH timed AS (SELECT r.project_id, r.command, r.rqlens_version, r.duration_ms, r.unaccounted_ms, \
          CASE WHEN r.arguments LIKE r.command || ' %' THEN substr(r.arguments, length(r.command) + 2) \
-         ELSE '' END AS rest \
+         ELSE '' END AS rest, r.command = 'measure' AS several \
          FROM run r WHERE r.unaccounted_ms IS NOT NULL AND r.duration_ms > 0), \
          named AS (SELECT x.*, CASE WHEN x.rest LIKE '-%' THEN '' \
+         WHEN x.several AND instr(x.rest, ' -') > 0 THEN substr(x.rest, 1, instr(x.rest, ' -') - 1) \
+         WHEN x.several THEN x.rest \
          WHEN instr(x.rest, ' ') > 0 THEN substr(x.rest, 1, instr(x.rest, ' ') - 1) \
          ELSE x.rest END AS subject FROM timed x) \
          SELECT n.project_id, p.name AS project, n.command, n.subject, n.rqlens_version, COUNT(*) AS runs, \

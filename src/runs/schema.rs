@@ -552,6 +552,9 @@ pub(crate) const VOCABULARY: &[(&str, &str, &[&str])] = &[
         "status",
         &["running", "succeeded", "failed", "panicked", "abandoned"],
     ),
+    // The first argument as given, which can be anything; only the
+    // subcommands the views compare with are listed.
+    ("run", "command", &["measure"]),
     // `CommandStatus`.
     (
         "run_command",

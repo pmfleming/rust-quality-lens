@@ -199,6 +199,41 @@ fn each_publication_records_project_state_and_policy_outcomes() -> Result<()> {
 }
 
 #[test]
+fn several_tools_are_measured_from_one_snapshot_in_one_run() -> Result<()> {
+    let project = Project::library("several-fixture", "pub fn value() -> u8 { 1 }\n")?;
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("runs.db");
+    record(
+        &project,
+        &db,
+        &["measure", "leverage", "hotspots", "leverage"],
+    )?;
+    let tools = history(
+        &db,
+        "SELECT t.tool, t.published FROM run_tool t ORDER BY t.ordinal",
+    )?;
+    assert_eq!(
+        tools,
+        vec![
+            serde_json::json!({"tool": "hotspots", "published": 1}),
+            serde_json::json!({"tool": "leverage", "published": 1}),
+        ],
+        "in the order of all, once each"
+    );
+    let snapshots = history(
+        &db,
+        "SELECT COUNT(*) AS n FROM run_phase WHERE name = 'fingerprint'",
+    )?;
+    assert_eq!(snapshots[0]["n"], 1);
+    let subjects = history(&db, "SELECT subject FROM review_unaccounted")?;
+    assert_eq!(
+        subjects,
+        vec![serde_json::json!({"subject": "leverage hotspots leverage"})]
+    );
+    Ok(())
+}
+
+#[test]
 fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     let project = Project::library(
         "lifecycle-fixture",

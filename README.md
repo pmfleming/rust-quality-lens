@@ -136,14 +136,20 @@ rqlens measure all --config rqlens.toml
 ```
 
 `measure all` includes coverage and an executed correctness run, so it can be
-expensive. Run a focused producer when full evidence is unnecessary:
+expensive. Run focused producers when full evidence is unnecessary, or
+`static`, every producer of `all` except coverage and `correctness-run`, which
+execute the project's tests:
 
 ```bash
 rqlens measure hotspots
-rqlens measure clones
-rqlens measure reliability
-rqlens measure map
+rqlens measure locality leverage map
+rqlens measure static
 ```
+
+Several producers in one command share one input snapshot, one source fact
+pass and one evidence transaction, so they cost less than one command each.
+They run in the order `all` uses, whatever order they are given in, and each
+runs once.
 
 For trusted projects with environment-dependent ignored fixtures, opt in explicitly:
 

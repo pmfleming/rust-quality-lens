@@ -134,8 +134,11 @@ pub(crate) struct EnforceArgs {
 
 #[derive(Args)]
 pub(crate) struct MeasureArgs {
-    #[arg(default_value = "all")]
-    pub(crate) tool: MeasureTool,
+    /// One or more tools, measured from one input snapshot and published
+    /// together, in the order `all` uses whatever order they are given in.
+    /// `all` and `static` stand for the tools they include.
+    #[arg(default_value = "all", num_args = 1..)]
+    pub(crate) tools: Vec<MeasureTool>,
     #[arg(long)]
     pub(crate) config: Option<PathBuf>,
 }

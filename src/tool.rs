@@ -3,7 +3,12 @@ use clap::ValueEnum;
 /// Standard measurement producers exposed by the CLI and artifact contracts.
 #[derive(Clone, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum MeasureTool {
+    /// The standard set: every tool except correctness, balance-risk,
+    /// source-expansion, practices and practices-slow.
     All,
+    /// Every tool of `all` except those that execute the project's tests
+    /// (coverage and correctness-run).
+    Static,
     Hotspots,
     Clones,
     #[value(name = "escape-hatches")]
@@ -64,6 +69,37 @@ impl MeasureTool {
         ]
     }
 
+    /// The tools `requested` names, each once, in the order `all` measures
+    /// them whatever order they were given in; `all` and `static` stand for
+    /// the tools they include. Tools outside `all` follow it, except the
+    /// static correctness inventory, which precedes the test run as map
+    /// reads either.
+    pub(crate) fn selection(requested: &[Self]) -> Vec<Self> {
+        let mut order = Self::all_tools();
+        let run = order.iter().position(|tool| *tool == Self::CorrectnessRun);
+        order.insert(run.unwrap_or(order.len()), Self::Correctness);
+        order.extend([
+            Self::Practices,
+            Self::SlowPractices,
+            Self::BalanceRisk,
+            Self::SourceExpansion,
+        ]);
+        order.retain(|tool| requested.iter().any(|name| name.includes(tool)));
+        order
+    }
+
+    /// Whether naming `self` selects `tool`.
+    fn includes(&self, tool: &Self) -> bool {
+        match self {
+            Self::All => Self::all_tools().contains(tool),
+            Self::Static => {
+                Self::all_tools().contains(tool)
+                    && !matches!(tool, Self::Coverage | Self::CorrectnessRun)
+            }
+            _ => self == tool,
+        }
+    }
+
     pub(crate) fn schema_tools() -> Vec<Self> {
         let mut tools = Self::all_tools();
         tools.push(Self::Practices);
@@ -94,6 +130,7 @@ impl MeasureTool {
         !matches!(
             self,
             Self::All
+                | Self::Static
                 | Self::Practices
                 | Self::SlowPractices
                 | Self::SemanticApi
@@ -123,5 +160,33 @@ impl MeasureTool {
         // Use the CLI vocabulary rather than maintaining a second name table.
         self.to_possible_value()
             .map_or_else(|| format!("{self:?}"), |value| value.get_name().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MeasureTool::{self, *};
+
+    #[test]
+    fn selections_follow_the_order_of_all_once_each() {
+        assert_eq!(MeasureTool::selection(&[All]), MeasureTool::all_tools());
+        assert_eq!(MeasureTool::selection(&[Hotspots]), [Hotspots]);
+        assert_eq!(
+            MeasureTool::selection(&[Map, Locality, Leverage, Locality]),
+            [Locality, Leverage, Map]
+        );
+        assert_eq!(
+            MeasureTool::selection(&[Practices, Map, Correctness, Hotspots]),
+            [Hotspots, Correctness, Map, Practices]
+        );
+        let statics = MeasureTool::selection(&[Static]);
+        let mut expected = MeasureTool::all_tools();
+        expected.retain(|tool| !matches!(tool, Coverage | CorrectnessRun));
+        assert_eq!(statics, expected);
+        assert!(statics.contains(&FunctionRisk) && statics.contains(&Map));
+        assert_eq!(
+            MeasureTool::selection(&[CorrectnessRun, Static, Coverage, All]),
+            MeasureTool::all_tools()
+        );
     }
 }
