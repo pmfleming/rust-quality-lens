@@ -1,6 +1,7 @@
-//! A measurement whose inputs change fails, naming the changed files, and a
+//! A measurement whose inputs change fails, naming the changed files, a
 //! change made before an expensive test or coverage run stops the run before
-//! that child process starts.
+//! that child process starts, and `enforce` starts the test command once for
+//! both tools that use it, between checks of the inputs.
 #![cfg(unix)]
 #[path = "support/project.rs"]
 pub mod project;
@@ -57,6 +58,11 @@ struct Faked {
 }
 
 fn measure(project: &Project, history: &Path, tool: &str, trigger: &str) -> Result<Faked> {
+    faked(project, history, &["measure", tool], trigger)
+}
+
+/// `rqlens <args>` with Cargo and Git replaced, as [`measure`].
+fn faked(project: &Project, history: &Path, args: &[&str], trigger: &str) -> Result<Faked> {
     let bin = tempfile::tempdir()?;
     for (name, script) in [("cargo", FAKE_CARGO), ("git", FAKE_GIT)] {
         let fake = bin.path().join(name);
@@ -72,7 +78,7 @@ fn measure(project: &Project, history: &Path, tool: &str, trigger: &str) -> Resu
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
     ))?;
     let output = project
-        .command(&["measure", tool])
+        .command(args)
         .env("PATH", path)
         .env("REAL_CARGO", real("cargo")?)
         .env("REAL_GIT", real("git")?)
@@ -182,5 +188,63 @@ fn a_change_before_the_test_runs_stops_them_before_cargo_test_starts() -> Result
             faked.calls
         );
     }
+    Ok(())
+}
+
+#[test]
+fn enforce_starts_the_test_command_once_for_practices_and_the_correctness_run() -> Result<()> {
+    let project = Project::library("enforce-once", "pub fn value() -> u8 { 1 }\n")?;
+    let history = tempfile::tempdir()?;
+    let db = history.path().join("runs.db");
+    let faked = faked(&project, &db, &["enforce"], NO_TRIGGER)?;
+    let tests = faked
+        .calls
+        .iter()
+        .filter(|call| call.starts_with("test ") && !call.contains("--doc"))
+        .collect::<Vec<_>>();
+    assert_eq!(tests.len(), 1, "{:?}", faked.calls);
+    let query = |sql: &str| -> Result<Vec<serde_json::Value>> {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_rqlens"))
+            .env("RQLENS_RUNS_DB", &db)
+            .args(["runs", "query", sql])
+            .output()?;
+        anyhow::ensure!(output.status.success());
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let published = query(
+        "SELECT tool FROM run_tool WHERE published = 1 \
+         AND tool IN ('practices', 'correctness-run') ORDER BY tool",
+    )?;
+    assert_eq!(
+        published,
+        [
+            serde_json::json!({"tool": "correctness-run"}),
+            serde_json::json!({"tool": "practices"})
+        ],
+        "{}",
+        String::from_utf8_lossy(&faked.output.stderr)
+    );
+    let reused = query("SELECT tool, detail FROM run_phase WHERE name = 'observation-reused'")?;
+    assert_eq!(reused.len(), 1, "{reused:?}");
+    assert_eq!(reused[0]["tool"], "correctness-run");
+    assert_eq!(reused[0]["detail"], format!("cargo {}", tests[0]));
+    // Both uses are bracketed by checks of the inputs.
+    let checks = query(
+        "SELECT detail FROM run_phase WHERE name = 'fingerprint-recheck' \
+         AND detail LIKE '%test run' ORDER BY started_ms",
+    )?;
+    let checks = checks
+        .iter()
+        .filter_map(|row| row["detail"].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        checks,
+        [
+            "before the practices test run",
+            "after the practices test run",
+            "before the test run",
+            "after the test run"
+        ]
+    );
     Ok(())
 }

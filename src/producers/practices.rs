@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run};
+use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run, run_shared};
 use crate::config::LensConfig;
 mod project;
 use project::{project_evidence, skipped_check};
@@ -210,16 +210,20 @@ fn official_checks(config: &LensConfig, context: &crate::facts::RunContext) -> R
         "before the practices test run",
         "after the practices test run",
     ];
-    checks.push(context.snapshot.around(config, checkpoints, || {
-        cargo_check(
-            config,
-            "rust.official.tests",
-            "Cargo tests pass for all configured targets",
-            config.verification.cargo_test_arguments(),
-            "https://doc.rust-lang.org/cargo/commands/cargo-test.html",
-            BTreeMap::new(),
-        )
-    })?);
+    // The correctness run executes the same command; one process shares it.
+    let arguments = config.verification.cargo_test_arguments();
+    let request = CommandRequest::in_project(config, "cargo", &arguments);
+    checks.push(outcome_check(
+        "rust.official.tests",
+        "Cargo tests pass for all configured targets",
+        "https://doc.rust-lang.org/cargo/commands/cargo-test.html",
+        run_shared(
+            request,
+            context.snapshot.complete_digest(),
+            checkpoints,
+            |checkpoint| context.snapshot.ensure_unchanged(config, checkpoint),
+        )?,
+    ));
     checks.extend([
         cargo_check(
             config,
@@ -254,7 +258,11 @@ fn cargo_check(
 ) -> Value {
     let mut request = CommandRequest::in_project(config, "cargo", &arguments);
     request.environment = environment;
-    let mut outcome = run(request);
+    outcome_check(rule_id, title, source, run(request))
+}
+
+/// The check that `outcome`, of a Cargo command, establishes.
+fn outcome_check(rule_id: &str, title: &str, source: &str, mut outcome: CommandOutcome) -> Value {
     if outcome.status == CommandStatus::Failed && cargo_tool_is_unavailable(&outcome.stderr) {
         outcome.status = CommandStatus::Unavailable;
         outcome.reason =

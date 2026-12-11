@@ -23,10 +23,7 @@ pub(super) fn produce(
 ) -> Result<Produced> {
     let mut confidence = context.correctness_confidence();
     let statuses = if run {
-        let checkpoints = ["before the test run", "after the test run"];
-        context
-            .snapshot
-            .around(config, checkpoints, || run_tests(config))??
+        run_tests(config, &context.snapshot)?
     } else {
         HashMap::new()
     };

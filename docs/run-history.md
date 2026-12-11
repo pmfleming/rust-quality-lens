@@ -89,6 +89,7 @@ phase, tool or child command covered.
 | `helper-stamp` | helper: `current` or `build` | whether a bundled helper's stamp shows it built from its current inputs, so Cargo need not be asked |
 | `helper-build` | helper | `cargo build` of a fact helper whose stamp is missing or stale, or of a configured `rust.helper_manifest` |
 | `source-facts` | files | the source fact pass: helper processes, decoding, annotation |
+| `observation-reused` | the command | a tool used the observation of an identical command an earlier tool in the same process ran on the same inputs, such as the `cargo test` practices ran, instead of starting it again |
 | `helper-decode` | helper | decoding one helper process's JSON output |
 | `facts-annotate` | files | Cargo target metadata and documentation scopes of one file set |
 | `semantic-identity` | cache hit or miss | identity resolution, including the two below |

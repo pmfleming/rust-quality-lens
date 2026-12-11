@@ -69,6 +69,14 @@ impl InputSnapshot {
         Ok(value)
     }
 
+    /// The digest of the fingerprint when it is complete: what identifies
+    /// these inputs to a command observation that other runs in this process
+    /// may share (`command_runner::run_shared`).
+    pub(crate) fn complete_digest(&self) -> Option<&str> {
+        let complete = self.fingerprint["complete"] == true;
+        self.fingerprint["digest"].as_str().filter(|_| complete)
+    }
+
     /// Fails unless the inputs still match the snapshot, naming the files
     /// that were added, removed or modified. `checkpoint` says where the run
     /// is, such as `before publishing`.

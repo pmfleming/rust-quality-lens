@@ -81,7 +81,20 @@ nothing, and the mandatory check before publication is unchanged. A change
 that is later reverted now stops the run where the final check alone would
 have passed.
 
-Each checkpoint, the initial capture and every re-check, computes the
+The `cargo test` of `practices` and that of `correctness-run` are the same
+command. One process runs it once: a tool whose request is identical
+(arguments, environment, working directory, timeout and output bounds) and
+whose snapshot has the same complete fingerprint as the run that executed it
+uses that observation, its output, status and duration, whether it passed,
+failed, timed out or was truncated. Each tool still checks its inputs before
+and after its use, and the observation is offered only once the check after
+the execution passed, so the inputs are proved unchanged from the execution
+until every use. `enforce`, which measures practices and then `all`, and
+`measure correctness-run practices` start the test command once. Each tool
+reports the observation in its own way; run history records the command once
+and an `observation-reused` phase for the tool that reused it.
+
+Each checkpoint, the initial capture) and every re-check, computes the
 fingerprint once and re-reads every input file's content; size and
 modification time are never trusted. Consumers inside a run take the
 fingerprint from the snapshot instead of computing it again: API rule

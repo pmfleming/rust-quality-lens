@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::command_runner::{CommandRequest, CommandStatus, run};
+use crate::command_runner::{CommandRequest, CommandStatus, run_shared};
 use crate::config::LensConfig;
 use crate::facts::FileFacts;
+use crate::measurement::InputSnapshot;
 use crate::util::{dedupe, resolve_project_path};
 
 #[derive(Clone)]
@@ -149,10 +150,18 @@ fn target_paths(value: &toml::Value, target: &str, project_root: &Path) -> Vec<S
         .collect()
 }
 
-pub(crate) fn run_tests(config: &LensConfig) -> Result<HashMap<String, TestStatus>> {
+/// Per-test statuses from `cargo test`, between checks that the inputs still
+/// match `snapshot`. The practices test check runs the same command, and one
+/// process runs it once ([`run_shared`]).
+pub(crate) fn run_tests(
+    config: &LensConfig,
+    snapshot: &InputSnapshot,
+) -> Result<HashMap<String, TestStatus>> {
     let arguments = config.verification.cargo_test_arguments();
     let request = CommandRequest::in_project(config, "cargo", &arguments);
-    let outcome = run(request);
+    let checkpoints = ["before the test run", "after the test run"];
+    let check = |checkpoint| snapshot.ensure_unchanged(config, checkpoint);
+    let outcome = run_shared(request, snapshot.complete_digest(), checkpoints, check)?;
     let mut statuses = parse_cargo_test_statuses(&outcome.stdout);
     let status = match outcome.status {
         CommandStatus::Passed if !outcome.completed() => "incomplete".to_string(),
@@ -348,12 +357,18 @@ path = "tests/integration.rs"
             root.path().join("src/lib.rs"),
             "#[test] #[ignore] fn gated() { assert!(false); }\n",
         )?;
+        // The test run would write the lockfile, an input, into the tree.
+        let locked = std::process::Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(root.path())
+            .status()?;
+        anyhow::ensure!(locked.success(), "cargo generate-lockfile");
         let mut config = LensConfig::test_config("ignored", root.path());
-        let default = run_tests(&config)?;
+        let default = run_tests(&config, &super::InputSnapshot::capture(&config))?;
         assert_eq!(default["gated"].status, "skipped");
         assert_eq!(default["__run__"].status, "passed");
         config.verification.include_ignored = true;
-        let included = run_tests(&config)?;
+        let included = run_tests(&config, &super::InputSnapshot::capture(&config))?;
         assert_eq!(included["gated"].status, "failed");
         assert_eq!(included["__run__"].status, "failed");
         Ok(())

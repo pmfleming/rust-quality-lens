@@ -179,6 +179,9 @@ This runs practice verification and `measure all`, then rejects partial evidence
 practice/reliability findings, configured rule violations, and
 measurements beyond the strong [metric limits](docs/limits.md). It can be expensive
 and requires the same optional measurement inputs as `measure all`.
+Practices and `correctness-run` execute the same `cargo test` command; `enforce`
+runs it once and both use that observation, with the inputs checked before
+and after each use. Coverage still runs the tests instrumented.
 `rqlens enforce --practices-only` refreshes practices and enables only the practice
 CLI gate; configured rules still apply and require current evidence from their
 own producers. It is not a full-project quality pass.

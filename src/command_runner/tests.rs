@@ -1,5 +1,8 @@
 use super::{CommandRequest, CommandStatus, run};
-use std::path::Path;
+use crate::config::LensConfig;
+use crate::measurement::InputSnapshot;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -93,5 +96,102 @@ fn an_identical_request_is_answered_without_running_again() -> anyhow::Result<()
         "ran\nran\n",
         "another timeout runs again"
     );
+    Ok(())
+}
+
+/// A project and a failing command that counts how often it started.
+#[cfg(unix)]
+struct Counted {
+    root: tempfile::TempDir,
+    _log: tempfile::TempDir,
+    runs: PathBuf,
+    config: LensConfig,
+    script: [String; 2],
+}
+
+#[cfg(unix)]
+impl Counted {
+    const CHECKS: [&'static str; 2] = ["before", "after"];
+
+    fn new() -> anyhow::Result<Self> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("src"))?;
+        fs::write(root.path().join("src/lib.rs"), "pub fn before() {}")?;
+        fs::write(
+            root.path().join("rqlens.toml"),
+            "source_roots = [\"src\"]\n",
+        )?;
+        let config = LensConfig::load(Some(root.path().join("rqlens.toml")))?;
+        let log = tempfile::tempdir()?;
+        let runs = log.path().join("runs");
+        let script = format!("echo ran >> '{}'; exit 3", runs.display());
+        Ok(Self {
+            root,
+            _log: log,
+            runs,
+            config,
+            script: ["-c".to_string(), script],
+        })
+    }
+
+    fn request(&self) -> super::CommandRequest<'_> {
+        super::CommandRequest::new("sh", &self.script, self.root.path())
+    }
+
+    fn run(&self, snapshot: &InputSnapshot) -> anyhow::Result<super::CommandOutcome> {
+        let check = |checkpoint| snapshot.ensure_unchanged(&self.config, checkpoint);
+        super::run_shared(
+            self.request(),
+            snapshot.complete_digest(),
+            Self::CHECKS,
+            check,
+        )
+    }
+
+    fn started(&self) -> anyhow::Result<usize> {
+        Ok(fs::read_to_string(&self.runs)?.lines().count())
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn identical_requests_on_unchanged_inputs_share_one_observation() -> anyhow::Result<()> {
+    let counted = Counted::new()?;
+    let snapshot = InputSnapshot::capture(&counted.config);
+    assert_eq!(snapshot.fingerprint["complete"], true);
+    let first = counted.run(&snapshot)?;
+    let later = InputSnapshot::capture(&counted.config);
+    let second = counted.run(&later)?;
+    assert_eq!(
+        counted.started()?,
+        1,
+        "a later run on the same inputs shares it"
+    );
+    assert_eq!(first.status, super::CommandStatus::Failed);
+    assert_eq!(
+        (second.status, second.exit_code, second.duration_ms),
+        (first.status, first.exit_code, first.duration_ms),
+        "the failure is shared as it is"
+    );
+    let mut longer = counted.request();
+    longer.timeout *= 2;
+    let check = |checkpoint| later.ensure_unchanged(&counted.config, checkpoint);
+    super::run_shared(longer, later.complete_digest(), Counted::CHECKS, check)?;
+    assert_eq!(counted.started()?, 2, "another timeout runs again");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn changed_inputs_stop_a_shared_command_and_need_a_new_observation() -> anyhow::Result<()> {
+    let counted = Counted::new()?;
+    let snapshot = InputSnapshot::capture(&counted.config);
+    counted.run(&snapshot)?;
+    let source = counted.root.path().join("src/lib.rs");
+    crate::util::write_preserving_mtime(&source, "pub fn after_() {}")?;
+    assert!(counted.run(&snapshot).is_err());
+    assert_eq!(counted.started()?, 1, "stopped before it starts");
+    counted.run(&InputSnapshot::capture(&counted.config))?;
+    assert_eq!(counted.started()?, 2, "new inputs need a new observation");
     Ok(())
 }

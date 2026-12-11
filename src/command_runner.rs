@@ -182,6 +182,81 @@ pub(crate) fn run_once(request: CommandRequest<'_>) -> CommandOutcome {
     outcome
 }
 
+/// A request together with what its command observes besides it: `inputs`,
+/// the digest of the complete input fingerprint it runs on, and what
+/// [`execute`] adds to the environment of every child.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct ObservationKey {
+    request: RequestKey,
+    inputs: String,
+    store: Option<PathBuf>,
+    run: Option<&'static str>,
+}
+
+impl ObservationKey {
+    fn new(request: &CommandRequest<'_>, inputs: &str) -> Self {
+        Self {
+            request: RequestKey::of(request),
+            inputs: inputs.to_string(),
+            store: crate::store::writing(),
+            run: crate::runs::current_run_id(),
+        }
+    }
+}
+
+fn observations() -> &'static Mutex<BTreeMap<ObservationKey, CommandOutcome>> {
+    static SHARED: OnceLock<Mutex<BTreeMap<ObservationKey, CommandOutcome>>> = OnceLock::new();
+    SHARED.get_or_init(Mutex::default)
+}
+
+/// The observation of a command already run in this process under `key`
+/// and offered with [`share_observation`], if any.
+fn shared_observation(key: &ObservationKey) -> Option<CommandOutcome> {
+    observations().lock().ok()?.get(key).cloned()
+}
+
+/// Offers `outcome` to later requests with the same `key`, once the inputs
+/// are proved unchanged from before the command started until it ended. A
+/// failed, timed-out or truncated outcome is offered as it is.
+fn share_observation(key: ObservationKey, outcome: &CommandOutcome) {
+    if let Ok(mut shared) = observations().lock() {
+        shared.insert(key, outcome.clone());
+    }
+}
+
+/// Runs `request` between `check(before)` and `check(after)`, the checks
+/// that the inputs `inputs` identifies are unchanged, where `checkpoints`
+/// names the two. When an identical request (program, arguments, added
+/// environment, working directory, timeout and output bounds) already ran in
+/// this process on the same complete inputs, and the check after it passed,
+/// its observation is returned as it is, failed or not, instead of starting
+/// the command again; both checks still run, so the inputs are proved
+/// unchanged from that execution until this use. Without `inputs` (they are
+/// not completely known) nothing is shared.
+pub(crate) fn run_shared(
+    request: CommandRequest<'_>,
+    inputs: Option<&str>,
+    checkpoints: [&'static str; 2],
+    check: impl Fn(&'static str) -> anyhow::Result<()>,
+) -> anyhow::Result<CommandOutcome> {
+    let [before, after] = checkpoints;
+    check(before)?;
+    let key = inputs.map(|inputs| ObservationKey::new(&request, inputs));
+    if let Some(outcome) = key.as_ref().and_then(shared_observation) {
+        let mut reusing = crate::runs::phase("observation-reused");
+        reusing.detail(outcome.command.join(" "));
+        drop(reusing);
+        check(after)?;
+        return Ok(outcome);
+    }
+    let outcome = run(request);
+    check(after)?;
+    if let Some(key) = key {
+        share_observation(key, &outcome);
+    }
+    Ok(outcome)
+}
+
 // For finite commands that cannot use partial output. Preserve native paths and
 // environment values through Command rather than converting them to UTF-8.
 pub(crate) fn checked_output(
