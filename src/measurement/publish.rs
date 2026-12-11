@@ -80,7 +80,8 @@ pub(crate) fn publish_in(
     }
     publication.rows.insert(transaction, tool)?;
     if let Some(document) = &publication.document {
-        crate::findings::rows::projected_rows(config, tool, document).insert(transaction, tool)?;
+        crate::findings::rows::projected_rows(config, &snapshot.fingerprint, tool, document)
+            .insert(transaction, tool)?;
     }
     publishing.detail(format!("{} rows", transaction.digest(tool).0));
     drop(publishing);

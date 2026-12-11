@@ -407,7 +407,7 @@ impl RunContext {
         } else {
             Vec::new()
         };
-        let identity_resolution = resolve_identities(config, tools, &mut source_facts)?;
+        let identity_resolution = resolve_identities(config, &snapshot, tools, &mut source_facts)?;
         let source_facts: Arc<[FileFacts]> = source_facts.into();
         let correctness = if needs_correctness_facts {
             let sources = needs_source_facts.then_some((&source_files, &source_facts));
@@ -479,11 +479,12 @@ impl Correctness {
 
 fn resolve_identities(
     config: &LensConfig,
+    snapshot: &crate::measurement::InputSnapshot,
     tools: &[MeasureTool],
     source_facts: &mut [FileFacts],
 ) -> Result<IdentityResolutionSummary> {
     if tools.iter().any(MeasureTool::requires_semantic_identity) {
-        return semantic::resolve(config, source_facts);
+        return semantic::resolve(config, snapshot.sources(), source_facts);
     }
     let reference_count = source_facts
         .iter()

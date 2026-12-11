@@ -164,7 +164,10 @@ fn measure_tools(
         if let Some(document) = &publication.document {
             let tool = &publication.tool;
             rows.extend(crate::findings::rows::projected_rows(
-                config, tool, document,
+                config,
+                &context.snapshot.fingerprint,
+                tool,
+                document,
             ));
         }
         comparison::collect_ids(&rows.json(), &mut measured.finding_ids);

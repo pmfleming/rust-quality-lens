@@ -64,29 +64,25 @@ fn cargo_target_paths(config: &LensConfig) -> Vec<String> {
     metadata_target_paths(config).unwrap_or_else(|| manifest_target_paths(config))
 }
 
+/// The workspace packages' executable, test, bench and example targets, from
+/// the configuration's Cargo metadata, or from `cargo metadata --no-deps` when
+/// loading could not read it.
 fn metadata_target_paths(config: &LensConfig) -> Option<Vec<String>> {
-    let mut command = Command::new("cargo");
-    command
-        .args(["metadata", "--format-version", "1", "--no-deps"])
-        .current_dir(&config.project_root);
-    if config.identity_offline {
-        command.arg("--offline");
-    }
-    let output = crate::command_runner::checked_output(
-        &mut command,
-        Duration::from_secs(config.verification.timeout_seconds),
-    )
-    .ok()?;
-    let metadata: serde_json::Value = serde_json::from_str(&output.stdout).ok()?;
+    let read;
+    let packages = match config.workspace_packages() {
+        Some(packages) => packages,
+        None => {
+            read = no_deps_metadata(config)?;
+            read["packages"].as_array().into_iter().flatten().collect()
+        }
+    };
     let project_root = config
         .project_root
         .canonicalize()
         .unwrap_or_else(|_| config.project_root.clone());
     Some(
-        metadata["packages"]
-            .as_array()
+        packages
             .into_iter()
-            .flatten()
             .filter(|package| {
                 package["manifest_path"]
                     .as_str()
@@ -106,6 +102,22 @@ fn metadata_target_paths(config: &LensConfig) -> Option<Vec<String>> {
             .filter_map(|target| target["src_path"].as_str().map(str::to_string))
             .collect(),
     )
+}
+
+fn no_deps_metadata(config: &LensConfig) -> Option<serde_json::Value> {
+    let mut command = Command::new("cargo");
+    command
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(&config.project_root);
+    if config.identity_offline {
+        command.arg("--offline");
+    }
+    let output = crate::command_runner::checked_output(
+        &mut command,
+        Duration::from_secs(config.verification.timeout_seconds),
+    )
+    .ok()?;
+    serde_json::from_str(&output.stdout).ok()
 }
 
 fn manifest_target_paths(config: &LensConfig) -> Vec<String> {
@@ -376,5 +388,38 @@ path = "tests/integration.rs"
             "compile_failed"
         );
         assert_eq!(run_status(false, "test failed", ""), "failed");
+    }
+
+    #[test]
+    fn test_targets_from_configuration_metadata_match_a_no_deps_call() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let write = |path: &str, text: &str| -> anyhow::Result<()> {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap_or(root.path()))?;
+            Ok(std::fs::write(path, text)?)
+        };
+        // Members listed against the order of their package ids.
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"zeta\", \"alpha\"]\n",
+        )?;
+        for name in ["zeta", "alpha"] {
+            let manifest =
+                format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
+            write(&format!("{name}/Cargo.toml"), &manifest)?;
+            write(&format!("{name}/src/main.rs"), "fn main() {}")?;
+            write(&format!("{name}/tests/it.rs"), "")?;
+        }
+        write("rqlens.toml", "")?;
+        let config = LensConfig::load(Some(root.path().join("rqlens.toml")))?;
+        assert!(config.workspace_packages().is_some(), "metadata was read");
+        let mut called = config.clone();
+        called.cargo_metadata = None;
+        let from_configuration = super::metadata_target_paths(&config);
+        assert_eq!(from_configuration, super::metadata_target_paths(&called));
+        let paths = from_configuration.unwrap_or_default();
+        assert_eq!(paths.len(), 4, "{paths:?}");
+        assert!(paths[0].contains("zeta"), "member order: {paths:?}");
+        Ok(())
     }
 }

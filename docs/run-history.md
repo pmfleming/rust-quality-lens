@@ -85,7 +85,7 @@ phase, tool or child command covered.
 |---|---|---|
 | `config` | | loading the configuration, including Cargo metadata |
 | `fingerprint` | | the input snapshot a measurement starts from |
-| `fingerprint-recheck` | who asked | every later fingerprint computation: `before publishing` (the mandatory check), `before coverage` and `after coverage`, `before the test run` and `after the test run` (correctness-run), `before the practices test run` and `after the practices test run`, `evidence` (reading current evidence), `api rule`, `testing policy subject`, `semantic cache key, sources only` |
+| `fingerprint-recheck` | who asked | every later fingerprint computation: `before publishing` (the mandatory check), `before coverage` and `after coverage`, `before the test run` and `after the test run` (correctness-run), `before the practices test run` and `after the practices test run`, `evidence` (reading current evidence in `check`, `enforce` and `sarif`; `verify` and `adoption` judge it against their snapshot instead), `testing policy subject`, `semantic cache write, sources only` (a semantic identity miss, before storing its result) |
 | `helper-build` | helper | making sure a fact helper is built |
 | `source-facts` | files | the source fact pass: helper processes, decoding, annotation |
 | `helper-decode` | helper | decoding one helper process's JSON output |

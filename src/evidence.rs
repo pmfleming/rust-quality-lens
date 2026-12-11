@@ -27,7 +27,14 @@ pub(crate) struct Evidence {
 }
 
 impl Evidence {
+    /// Evidence judged against the inputs as they are now.
     pub(crate) fn load(config: &LensConfig) -> Result<Self> {
+        Self::at(config, &config.input_fingerprint("evidence"))
+    }
+
+    /// Evidence judged against the inputs `fingerprint` describes, such as a
+    /// snapshot that a later check proves still current.
+    pub(crate) fn at(config: &LensConfig, fingerprint: &serde_json::Value) -> Result<Self> {
         let store = Store::open(&config.output_dir)?;
         let artifacts = store
             .read(Store::all_rows_with_tool::<Artifact>)?
@@ -36,7 +43,7 @@ impl Evidence {
         Ok(Self {
             store,
             artifacts,
-            current_digest: config.input_fingerprint("evidence")["digest"]
+            current_digest: fingerprint["digest"]
                 .as_str()
                 .unwrap_or_default()
                 .to_string(),

@@ -39,13 +39,17 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
 /// Child check failures are evidence, not a verify failure.
 fn verify(config: &LensConfig, slow: bool) -> Result<()> {
     use crate::tool::MeasureTool;
-    measure::run(&[MeasureTool::Practices], config.clone())?;
+    let mut measured = measure::run(&[MeasureTool::Practices], config.clone())?;
     if slow {
-        measure::run(&[MeasureTool::SlowPractices], config.clone())?;
+        measured = measure::run(&[MeasureTool::SlowPractices], config.clone())?;
     }
-    // Read evidence in its own scope: publishing adoption opens the store again.
+    let snapshot = measured.snapshot;
+    // Evidence is judged against the last measurement's snapshot; publishing
+    // adoption checks the inputs still match it, so nothing read in between
+    // can be stale. Read evidence in its own scope: publishing adoption opens
+    // the store again.
     let (adoption, limits) = {
-        let evidence = crate::evidence::Evidence::load(config)?;
+        let evidence = crate::evidence::Evidence::at(config, &snapshot.fingerprint)?;
         (
             crate::adoption::evaluate(config, &evidence),
             crate::limits::evaluate(config, &evidence),
@@ -57,7 +61,7 @@ fn verify(config: &LensConfig, slow: bool) -> Result<()> {
     for warning in limits.warnings() {
         eprintln!("{warning}");
     }
-    crate::adoption::publish(config, adoption)?;
+    crate::adoption::publish(config, &snapshot, adoption)?;
     eprintln!(
         "Evidence only: child check failures do not fail verify. Use rqlens enforce to produce and enforce evidence."
     );
@@ -66,7 +70,9 @@ fn verify(config: &LensConfig, slow: bool) -> Result<()> {
 
 pub(super) fn run(command: Commands) -> Result<()> {
     match command {
-        Commands::Measure(args) => measure::run(&args.tools, LensConfig::load(args.config)?),
+        Commands::Measure(args) => {
+            measure::run(&args.tools, LensConfig::load(args.config)?).map(drop)
+        }
         Commands::Verify(args) => verify(&LensConfig::load(args.config)?, args.slow),
         Commands::Enforce(args) => enforce(args),
         Commands::Adoption(args) => crate::adoption::run(&LensConfig::load(args.config)?),

@@ -173,11 +173,18 @@ impl PracticeCheck {
 
 /// Typed rows for a document produced by a not-yet-typed producer: its
 /// findings, and for practices and API health the full evidence.
-pub(crate) fn projected_rows(config: &LensConfig, tool: &str, document: &Value) -> Rows {
+/// `fingerprint` is the current input fingerprint, against which API rules
+/// judge whether `document` is fresh.
+pub(crate) fn projected_rows(
+    config: &LensConfig,
+    fingerprint: &Value,
+    tool: &str,
+    document: &Value,
+) -> Rows {
     let mut rows = Rows::default();
     match tool {
-        "practices" | "practices-slow" => practice_rows(config, document, &mut rows),
-        "api-health" => api_rows(config, document, &mut rows),
+        "practices" | "practices-slow" => practice_rows(config, fingerprint, document, &mut rows),
+        "api-health" => api_rows(config, fingerprint, document, &mut rows),
         "semantic-api" => crate::producers::semantic_api::rows::add(&document["data"], &mut rows),
         "source-expansion" => crate::semantic::expansion::rows::add(&document["data"], &mut rows),
         "balance-risk" => {
@@ -193,7 +200,7 @@ pub(crate) fn projected_rows(config: &LensConfig, tool: &str, document: &Value) 
     rows
 }
 
-fn practice_rows(config: &LensConfig, document: &Value, rows: &mut Rows) {
+fn practice_rows(config: &LensConfig, fingerprint: &Value, document: &Value, rows: &mut Rows) {
     let projection = super::practices::project(config, Some(document));
     let checks = document["data"]["checks"]
         .as_array()
@@ -209,11 +216,11 @@ fn practice_rows(config: &LensConfig, document: &Value, rows: &mut Rows) {
         )
         .add(checks.iter().flat_map(practice_metrics).collect::<Vec<_>>())
         .add(vec![practice_summary(&document["data"])])
-        .add(rule_coverage(config, "practices", document));
+        .add(rule_coverage(config, fingerprint, "practices", document));
     lint_rows(&checks, rows);
 }
 
-fn api_rows(config: &LensConfig, document: &Value, rows: &mut Rows) {
+fn api_rows(config: &LensConfig, fingerprint: &Value, document: &Value, rows: &mut Rows) {
     let records = document["records"].as_array().into_iter().flatten();
     let files = document["api_policy_coverage"]["files"]
         .as_array()
@@ -221,7 +228,7 @@ fn api_rows(config: &LensConfig, document: &Value, rows: &mut Rows) {
         .flatten();
     rows.add(source_findings(config, "api-health", document))
         .add(records.map(api_documentation).collect::<Vec<_>>())
-        .add(rule_coverage(config, "api-health", document))
+        .add(rule_coverage(config, fingerprint, "api-health", document))
         .add(files.map(api_coverage_file).collect::<Vec<_>>());
 }
 
@@ -233,7 +240,12 @@ fn source_findings(config: &LensConfig, tool: &str, document: &Value) -> Vec<Fin
 }
 
 /// Evaluation coverage of the API rules whose evidence `tool` produces.
-fn rule_coverage(config: &LensConfig, tool: &str, document: &Value) -> Vec<ApiRuleCoverage> {
+fn rule_coverage(
+    config: &LensConfig,
+    fingerprint: &Value,
+    tool: &str,
+    document: &Value,
+) -> Vec<ApiRuleCoverage> {
     let registry = super::api::contracts();
     std::iter::once(super::api::DOCS_RULE)
         .chain(
@@ -244,7 +256,7 @@ fn rule_coverage(config: &LensConfig, tool: &str, document: &Value) -> Vec<ApiRu
         )
         .filter(|rule| super::api::tool(rule) == Some(tool))
         .map(|rule| {
-            let reason = super::api::unavailability(config, rule, document);
+            let reason = super::api::unavailability(config, fingerprint, rule, document);
             ApiRuleCoverage {
                 rule_id: rule.into(),
                 counting_unit: super::api::counting_unit(rule),

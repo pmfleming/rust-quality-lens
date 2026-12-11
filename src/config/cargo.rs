@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use super::VerificationConfig;
 use crate::util::{absolutize, resolve_project_path};
@@ -143,6 +144,9 @@ pub(super) fn discover_rust_source_roots(
     }
 }
 
+/// How long loading the configuration waits for `cargo metadata`.
+pub(super) const METADATA_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub(crate) fn cargo_metadata(
     project_root: &Path,
     offline: bool,
@@ -163,7 +167,7 @@ pub(crate) fn cargo_metadata(
         command.arg("--locked");
     }
     command.args(verification.cargo_feature_arguments());
-    crate::command_runner::checked_output(&mut command, std::time::Duration::from_secs(30))
+    crate::command_runner::checked_output(&mut command, METADATA_TIMEOUT)
         .ok()
         .and_then(|output| serde_json::from_str(&output.stdout).ok())
 }

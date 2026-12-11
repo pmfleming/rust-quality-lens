@@ -107,23 +107,10 @@ pub(super) fn msrv_dependency_check(config: &LensConfig, manifest: Option<&toml:
             "https://doc.rust-lang.org/cargo/reference/rust-version.html",
         );
     };
-    let arguments = ["metadata", "--format-version", "1", "--offline"]
-        .map(str::to_string)
-        .to_vec();
-    let request = CommandRequest::in_project(config, "cargo", &arguments);
-    let outcome = run(request);
-    if outcome.status != CommandStatus::Passed {
-        return json!({
-            "rule_id": "rust.project.msrv-compatible",
-            "title": "Selected dependencies support the declared Rust version",
-            "category": "verified-gate",
-            "severity": "warning",
-            "status": "unavailable",
-            "source": "https://doc.rust-lang.org/cargo/reference/rust-version.html",
-            "evidence": outcome,
-        });
-    }
-    let metadata = serde_json::from_str::<Value>(&outcome.stdout).unwrap_or_else(|_| json!({}));
+    let metadata = match offline_metadata(config) {
+        Ok(metadata) => metadata,
+        Err(unavailable) => return *unavailable,
+    };
     let maximum = metadata["packages"]
         .as_array()
         .into_iter()
@@ -152,6 +139,32 @@ pub(super) fn msrv_dependency_check(config: &LensConfig, manifest: Option<&toml:
             "maximum_dependency": maximum.map(|(_, package)| package),
         },
     })
+}
+
+/// `cargo metadata --offline` with default features: the configuration's
+/// when it was read the same way, otherwise run here. A failure is the
+/// check's unavailable outcome.
+fn offline_metadata(config: &LensConfig) -> Result<Value, Box<Value>> {
+    let timeout = std::time::Duration::from_secs(config.verification.timeout_seconds);
+    if let Some(metadata) = config.metadata_as_if_run(true, &[], timeout) {
+        return Ok(metadata.clone());
+    }
+    let arguments = ["metadata", "--format-version", "1", "--offline"]
+        .map(str::to_string)
+        .to_vec();
+    let outcome = run(CommandRequest::in_project(config, "cargo", &arguments));
+    if outcome.status != CommandStatus::Passed {
+        return Err(Box::new(json!({
+            "rule_id": "rust.project.msrv-compatible",
+            "title": "Selected dependencies support the declared Rust version",
+            "category": "verified-gate",
+            "severity": "warning",
+            "status": "unavailable",
+            "source": "https://doc.rust-lang.org/cargo/reference/rust-version.html",
+            "evidence": outcome,
+        })));
+    }
+    Ok(serde_json::from_str::<Value>(&outcome.stdout).unwrap_or_else(|_| json!({})))
 }
 
 pub(super) fn format_rust_version(version: (u64, u64, u64)) -> String {

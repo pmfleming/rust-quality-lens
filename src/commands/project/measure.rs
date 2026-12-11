@@ -8,8 +8,9 @@ use crate::store::{Store, Transaction};
 use crate::tool::MeasureTool;
 
 /// Measures the tools `requested` selects ([`MeasureTool::selection`]) from
-/// one input snapshot and publishes them in one transaction.
-pub(super) fn run(requested: &[MeasureTool], config: LensConfig) -> Result<()> {
+/// one input snapshot and publishes them in one transaction. Returns the run's
+/// context, whose snapshot the check before publishing found current.
+pub(super) fn run(requested: &[MeasureTool], config: LensConfig) -> Result<RunContext> {
     let tools = MeasureTool::selection(requested);
     let context = RunContext::new(&config, &tools)?;
     let store = Store::open(&config.output_dir)?;
@@ -40,7 +41,7 @@ pub(super) fn run(requested: &[MeasureTool], config: LensConfig) -> Result<()> {
         );
     }
     println!("Evidence written to {}", store.path().display());
-    Ok(())
+    Ok(context)
 }
 
 /// Produces and publishes each tool in order inside `transaction`, so later

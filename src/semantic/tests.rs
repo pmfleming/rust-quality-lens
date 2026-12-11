@@ -68,42 +68,39 @@ fn cache_keys_cover_contents_member_manifests_and_configuration() -> anyhow::Res
     let config_path = root.path().join("rqlens.toml");
     fs::write(&config_path, "source_roots = [\"src\"]\n")?;
     let mut config = LensConfig::load(Some(config_path))?;
+    let key = |config: &LensConfig| {
+        super::fingerprint(config, sources(config).as_deref(), &[], Some("analyzer-v1"))
+    };
+    let snapshot = sources(&config);
+    assert!(super::sources_unchanged(&config, snapshot.as_deref()));
     for path in [&source, &manifest] {
-        let before = super::fingerprint(&config, &[], Some("analyzer-v1"));
+        let before = key(&config);
         let text = fs::read_to_string(path)?.replace("before", "after_");
         crate::util::write_preserving_mtime(path, text)?;
-        assert_ne!(
-            before,
-            super::fingerprint(&config, &[], Some("analyzer-v1"))
+        assert!(
+            !super::sources_unchanged(&config, snapshot.as_deref()),
+            "no entry for changed sources"
         );
+        assert_ne!(before, key(&config));
     }
-    let before = super::fingerprint(&config, &[], Some("analyzer-v1"));
+    let before = key(&config);
     config.identity_build_macros = true;
-    assert_ne!(
-        before,
-        super::fingerprint(&config, &[], Some("analyzer-v1"))
-    );
+    assert_ne!(before, key(&config));
     let protocol = root.path().join("protocol.xml");
     fs::write(&protocol, "<protocol name='before' />")?;
     config
         .fingerprint_inputs
         .push(protocol.to_string_lossy().into_owned());
-    let before = super::fingerprint(&config, &[], Some("analyzer-v1"));
+    let before = key(&config);
     crate::util::write_preserving_mtime(&protocol, "<protocol name='after_' />")?;
-    assert_ne!(
-        before,
-        super::fingerprint(&config, &[], Some("analyzer-v1"))
-    );
-    let before = super::fingerprint(&config, &[], Some("analyzer-v1"));
+    assert_ne!(before, key(&config));
+    let before = key(&config);
     config.verification.all_features = true;
-    assert_ne!(
-        before,
-        super::fingerprint(&config, &[], Some("analyzer-v1"))
-    );
+    assert_ne!(before, key(&config));
     config
         .source_roots
         .push(root.path().join("missing").to_string_lossy().into_owned());
-    assert!(super::fingerprint(&config, &[], Some("analyzer-v1")).is_none());
+    assert!(key(&config).is_none());
     Ok(())
 }
 
@@ -227,7 +224,7 @@ fn detached_project_resolves_and_caches_local_definitions() -> anyhow::Result<()
         });
     let mut facts = vec![library, domain, binary];
 
-    let first = resolve(&config, &mut facts)?;
+    let first = resolve(&config, sources(&config).as_deref(), &mut facts)?;
     assert_eq!(first.local_definition_count, 2);
     assert!(first.complete);
     assert_eq!(
@@ -242,7 +239,7 @@ fn detached_project_resolves_and_caches_local_definitions() -> anyhow::Result<()
             .as_deref(),
         Some("semantic-fixture::public_api::lib")
     );
-    let second = resolve(&config, &mut facts)?;
+    let second = resolve(&config, sources(&config).as_deref(), &mut facts)?;
     assert!(second.cache_hit);
     assert_eq!(second.duration_ms, 0);
     Ok(())
@@ -266,4 +263,12 @@ fn query_detail_counts_requests_timeouts_and_skipped_references() {
         counts.requests(),
         "7 requests, 1 timed out, 2 skipped at the deadline"
     );
+}
+
+/// The source digest an input snapshot of `config` would record: `None`
+/// unless every source input was read.
+pub(super) fn sources(config: &LensConfig) -> Option<String> {
+    let source = config.source_fingerprint();
+    let digest = source["digest"].as_str().map(str::to_string);
+    digest.filter(|_| source["complete"] == true)
 }

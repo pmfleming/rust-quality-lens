@@ -13,6 +13,8 @@ const LISTED_CHANGES: usize = 20;
 pub(crate) struct InputSnapshot {
     pub(crate) fingerprint: Value,
     pub(crate) toolchain: ToolchainSnapshot,
+    /// The digest of the source inputs alone, when every one was read.
+    sources: Option<String>,
     /// Each source and helper input file's own digest, to name what changed.
     files: InputFiles,
 }
@@ -22,11 +24,12 @@ impl InputSnapshot {
         let _fingerprinting = crate::runs::phase("fingerprint");
         let toolchain = crate::toolchain::snapshot(&config.project_root);
         let mut files = InputFiles::new();
-        let fingerprint =
+        let observed =
             crate::fingerprint::project_with_toolchain(config, &toolchain, Some(&mut files));
         Self {
-            fingerprint,
+            fingerprint: observed.fingerprint,
             toolchain,
+            sources: observed.sources,
             files,
         }
     }
@@ -37,8 +40,15 @@ impl InputSnapshot {
         Self {
             fingerprint,
             toolchain,
+            sources: None,
             files: InputFiles::new(),
         }
+    }
+
+    /// The digest of the source inputs alone, as `LensConfig::source_fingerprint`
+    /// computes it, when every one was read.
+    pub(crate) fn sources(&self) -> Option<&str> {
+        self.sources.as_deref()
     }
 
     /// Runs `child`, an expensive child process whose result is published
@@ -72,7 +82,8 @@ impl InputSnapshot {
         let toolchain = crate::toolchain::snapshot(&config.project_root);
         let mut files = InputFiles::new();
         let current =
-            crate::fingerprint::project_with_toolchain(config, &toolchain, Some(&mut files));
+            crate::fingerprint::project_with_toolchain(config, &toolchain, Some(&mut files))
+                .fingerprint;
         drop(computing);
         // Stable incomplete inputs are still useful partial evidence. A change
         // in either contents or observability must never be certified instead.

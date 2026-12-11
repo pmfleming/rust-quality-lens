@@ -394,16 +394,19 @@ pub(crate) fn failures(rows: &[AdoptionCapability]) -> Vec<Value> {
         .collect()
 }
 
-/// Stores the evaluation under `adoption`. Returns the evidence store path.
+/// Stores the evaluation, made from evidence judged against `snapshot`, under
+/// `adoption`; publishing checks the inputs still match `snapshot`. Returns
+/// the evidence store path.
 pub(crate) fn publish(
     config: &LensConfig,
+    snapshot: &crate::measurement::InputSnapshot,
     rows: Vec<AdoptionCapability>,
 ) -> Result<std::path::PathBuf> {
     let mut table = crate::measurement::Rows::default();
     table.add(rows);
     crate::measurement::publish(
         config,
-        &crate::measurement::InputSnapshot::capture(config),
+        snapshot,
         &[crate::measurement::Publication::rows(
             "adoption".into(),
             json!({"complete": true, "partial": false, "confidence_scope": "capability_adoption"}),
@@ -430,7 +433,8 @@ pub(crate) fn warnings(rows: &[AdoptionCapability]) -> Vec<String> {
 
 /// `rqlens adoption`: evaluate, store and print the capability table.
 pub(crate) fn run(config: &LensConfig) -> Result<()> {
-    let rows = evaluate(config, &Evidence::load(config)?);
+    let snapshot = crate::measurement::InputSnapshot::capture(config);
+    let rows = evaluate(config, &Evidence::at(config, &snapshot.fingerprint)?);
     let applicable = rows.iter().filter(|row| row.applicable).count();
     let in_use = rows
         .iter()
@@ -447,7 +451,7 @@ pub(crate) fn run(config: &LensConfig) -> Result<()> {
         );
     }
     println!("{in_use} of {applicable} applicable capabilities in use");
-    let path = publish(config, rows)?;
+    let path = publish(config, &snapshot, rows)?;
     println!("Evidence written to {}", path.display());
     Ok(())
 }

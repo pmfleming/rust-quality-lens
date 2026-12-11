@@ -74,3 +74,24 @@ fn timeout_terminates_descendants_holding_output_handles() {
     assert_eq!(run(request).status, CommandStatus::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(3));
 }
+
+#[cfg(unix)]
+#[test]
+fn an_identical_request_is_answered_without_running_again() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let script = ["-c".to_string(), "echo ran >> runs; cat runs".to_string()];
+    let first = super::run_once(CommandRequest::new("sh", &script, root.path()));
+    let second = super::run_once(CommandRequest::new("sh", &script, root.path()));
+    assert_eq!(
+        (first.stdout.as_str(), second.stdout.as_str()),
+        ("ran\n", "ran\n")
+    );
+    let mut longer = CommandRequest::new("sh", &script, root.path());
+    longer.timeout *= 2;
+    assert_eq!(
+        super::run_once(longer).stdout,
+        "ran\nran\n",
+        "another timeout runs again"
+    );
+    Ok(())
+}

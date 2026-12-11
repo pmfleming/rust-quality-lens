@@ -14,10 +14,12 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 mod capture;
+mod exit;
 /// Keep failed execution/decoding evidence explicit instead of substituting zero.
 pub(crate) fn observed_result<T>(
     result: anyhow::Result<T>,
@@ -55,7 +57,7 @@ impl CommandStatus {
     }
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct CommandOutcome {
     pub(crate) status: CommandStatus,
     pub(crate) command: Vec<String>,
@@ -132,6 +134,52 @@ pub(crate) fn run(request: CommandRequest<'_>) -> CommandOutcome {
         request.max_output_bytes,
         request.tail_lines,
     )
+}
+
+/// Everything about a request that decides what its command observes and
+/// how it is bounded: program, arguments, working directory, added
+/// environment, timeout and output bounds.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct RequestKey {
+    program: String,
+    args: Vec<String>,
+    current_dir: PathBuf,
+    environment: BTreeMap<String, String>,
+    timeout: Duration,
+    tail_lines: usize,
+    max_output_bytes: u64,
+}
+
+impl RequestKey {
+    fn of(request: &CommandRequest<'_>) -> Self {
+        Self {
+            program: request.program.to_string(),
+            args: request.args.to_vec(),
+            current_dir: request.current_dir.to_path_buf(),
+            environment: request.environment.clone(),
+            timeout: request.timeout,
+            tail_lines: request.tail_lines,
+            max_output_bytes: request.max_output_bytes,
+        }
+    }
+}
+
+/// Runs `request` once per process: a later identical request gets the
+/// first outcome, without starting the command again. Only for probes whose
+/// answer rqlens takes to be fixed while it runs, such as the toolchain's
+/// version.
+pub(crate) fn run_once(request: CommandRequest<'_>) -> CommandOutcome {
+    static SEEN: OnceLock<Mutex<BTreeMap<RequestKey, CommandOutcome>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Mutex::default);
+    let key = RequestKey::of(&request);
+    if let Some(outcome) = seen.lock().ok().and_then(|seen| seen.get(&key).cloned()) {
+        return outcome;
+    }
+    let outcome = run(request);
+    if let Ok(mut seen) = seen.lock() {
+        seen.insert(key, outcome.clone());
+    }
+    outcome
 }
 
 // For finite commands that cannot use partial output. Preserve native paths and
@@ -242,6 +290,7 @@ fn wait_for_stop(
     timeout: Duration,
     limit: u64,
 ) -> Stop {
+    let mut exit = exit::ExitWatch::new(child);
     loop {
         match has_exited(child) {
             Ok(true) => return Stop::Exited,
@@ -256,7 +305,7 @@ fn wait_for_stop(
             Ok(true) => return Stop::Failed(output_limit_reason(limit)),
             Err(error) => return Stop::Failed(format!("inspecting command output: {error}")),
         }
-        thread::sleep(Duration::from_millis(10));
+        exit.pause();
     }
 }
 

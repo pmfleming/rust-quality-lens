@@ -1,13 +1,20 @@
 use serde_json::{Value, json};
 use std::time::Duration;
 
-use crate::command_runner::{CommandRequest, CommandStatus, run};
+use crate::command_runner::{CommandRequest, CommandStatus, run, run_once};
 use crate::config::LensConfig;
 use crate::util::stable_hash;
 
 pub(crate) fn project(config: &LensConfig) -> Value {
     let toolchain = crate::toolchain::snapshot(&config.project_root);
-    project_with_toolchain(config, &toolchain, None)
+    project_with_toolchain(config, &toolchain, None).fingerprint
+}
+
+/// A project fingerprint and what else was learnt computing it.
+pub(crate) struct Observed {
+    pub(crate) fingerprint: Value,
+    /// The digest of the source inputs alone, when every one was read.
+    pub(crate) sources: Option<String>,
 }
 
 /// The project fingerprint for `toolchain`. With `files`, also records each
@@ -16,7 +23,7 @@ pub(crate) fn project_with_toolchain(
     config: &LensConfig,
     toolchain: &crate::toolchain::ToolchainSnapshot,
     mut files: Option<&mut crate::util::InputFiles>,
-) -> Value {
+) -> Observed {
     let source = config.source_inputs(files.as_deref_mut());
     let helper = config.helper_fingerprint(files);
     let mut errors = [&source, &helper]
@@ -46,7 +53,7 @@ pub(crate) fn project_with_toolchain(
         "design_review": config.design_review.as_ref().map(|review| crate::design_review::freshness(&config.project_root,review)),
         "semantic_rustdoc_version": rustdoc_version(config),
     });
-    json!({
+    let fingerprint = json!({
         "algorithm": "fnv1a64-quality-inputs-v7",
         "digest": stable_hash(&inputs.to_string()),
         "file_count": source["file_count"],
@@ -57,7 +64,14 @@ pub(crate) fn project_with_toolchain(
         "config_digest": stable_hash(&inputs["config"].to_string()),
         "git": git,
         "toolchain": toolchain,
-    })
+    });
+    let sources = (source["complete"] == true)
+        .then(|| source["digest"].as_str().map(str::to_string))
+        .flatten();
+    Observed {
+        fingerprint,
+        sources,
+    }
 }
 
 fn rustdoc_version(config: &LensConfig) -> Option<String> {
@@ -68,7 +82,7 @@ fn rustdoc_version(config: &LensConfig) -> Option<String> {
     let arguments = vec!["--version".into(), "--verbose".into()];
     let mut request = CommandRequest::new(&program, &arguments, &config.project_root);
     request.timeout = Duration::from_secs(3);
-    let outcome = run(request);
+    let outcome = run_once(request);
     (outcome.status == CommandStatus::Passed && outcome.completed())
         .then(|| outcome.stdout.trim().to_string())
 }
@@ -95,8 +109,20 @@ pub(crate) fn freshness(document: &Value, current: &Value) -> Freshness {
     Freshness::Current
 }
 
+/// Git state in three processes: whether this is a repository, whether it
+/// is shallow and where its shallow file is (one `rev-parse`), `HEAD`, and
+/// the replacement refs.
 fn git_state(config: &LensConfig, errors: &mut Vec<Value>) -> Value {
-    let probe = git(config, &["rev-parse", "--is-inside-work-tree"]);
+    let probe = git(
+        config,
+        &[
+            "rev-parse",
+            "--is-inside-work-tree",
+            "--is-shallow-repository",
+            "--git-path",
+            "shallow",
+        ],
+    );
     if probe.status != CommandStatus::Passed {
         // A source archive need not contain Git metadata. Other failures must
         // not certify a complete fingerprint (e.g. missing git or timeouts).
@@ -109,10 +135,16 @@ fn git_state(config: &LensConfig, errors: &mut Vec<Value>) -> Value {
         )));
         return json!({"status": "unavailable"});
     }
+    let mut state = git_refs(config, errors);
+    shallow_state(config, &probe.stdout, &mut state, errors);
+    Value::Object(state)
+}
+
+/// `HEAD` and the replacement refs.
+fn git_refs(config: &LensConfig, errors: &mut Vec<Value>) -> serde_json::Map<String, Value> {
     let mut state = serde_json::Map::new();
     for (key, args) in [
         ("head", vec!["rev-parse", "--verify", "HEAD"]),
-        ("shallow", vec!["rev-parse", "--is-shallow-repository"]),
         (
             "replacements",
             vec![
@@ -132,17 +164,31 @@ fn git_state(config: &LensConfig, errors: &mut Vec<Value>) -> Value {
             )));
         }
     }
-    if state.get("shallow").and_then(Value::as_str) == Some("true") {
-        let output = git(config, &["rev-parse", "--git-path", "shallow"]);
-        let path = config.project_root.join(output.stdout.trim());
-        match std::fs::read_to_string(path) {
-            Ok(text) if output.status == CommandStatus::Passed => {
+    state
+}
+
+/// Whether the repository is shallow and, if so, a digest of its boundary,
+/// from the probe's answers after the first.
+fn shallow_state(
+    config: &LensConfig,
+    answers: &str,
+    state: &mut serde_json::Map<String, Value>,
+    errors: &mut Vec<Value>,
+) {
+    let mut answers = answers.lines().skip(1).map(str::trim);
+    let (Some(shallow), Some(shallow_file)) = (answers.next(), answers.next()) else {
+        errors.push(json!("cannot inspect Git shallow: no answer"));
+        return;
+    };
+    state.insert("shallow".to_string(), json!(shallow));
+    if shallow == "true" {
+        match std::fs::read_to_string(config.project_root.join(shallow_file)) {
+            Ok(text) => {
                 state.insert("shallow_boundary".to_string(), json!(stable_hash(&text)));
             }
-            _ => errors.push(json!("cannot inspect Git shallow boundary")),
+            Err(_) => errors.push(json!("cannot inspect Git shallow boundary")),
         }
     }
-    Value::Object(state)
 }
 
 fn git(config: &LensConfig, args: &[&str]) -> crate::command_runner::CommandOutcome {
@@ -161,6 +207,44 @@ mod tests {
     use crate::{command_runner::CommandStatus, config::LensConfig};
     use serde_json::{Value, json};
     use std::fs;
+
+    #[test]
+    fn shallow_clones_record_their_boundary() -> anyhow::Result<()> {
+        let origin = tempfile::tempdir()?;
+        fs::create_dir(origin.path().join("src"))?;
+        fs::write(origin.path().join("src/lib.rs"), "pub fn value() {}")?;
+        fs::write(
+            origin.path().join("rqlens.toml"),
+            "source_roots = [\"src\"]\n",
+        )?;
+        let config = LensConfig::load(Some(origin.path().join("rqlens.toml")))?;
+        let commit = [
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ];
+        assert_eq!(git(&config, &["init", "-q"]).status, CommandStatus::Passed);
+        assert_eq!(git(&config, &["add", "."]).status, CommandStatus::Passed);
+        for message in ["first", "second"] {
+            let args = [&commit[..], &["commit", "--allow-empty", "-qm", message]].concat();
+            assert_eq!(git(&config, &args).status, CommandStatus::Passed);
+        }
+        let full = project(&config);
+        assert_eq!(full["git"]["shallow"], "false");
+        assert!(full["git"].get("shallow_boundary").is_none());
+        let clone = origin.path().join("clone");
+        let url = format!("file://{}", origin.path().display());
+        let cloned = clone.to_string_lossy();
+        let args = ["clone", "-q", "--depth", "1", &url, &cloned];
+        assert_eq!(git(&config, &args).status, CommandStatus::Passed);
+        let shallow = project(&LensConfig::load(Some(clone.join("rqlens.toml")))?);
+        assert_eq!(shallow["complete"], true, "{shallow}");
+        assert_eq!(shallow["git"]["shallow"], "true");
+        assert!(shallow["git"]["shallow_boundary"].is_string(), "{shallow}");
+        assert_eq!(shallow["git"]["head"], full["git"]["head"]);
+        Ok(())
+    }
 
     #[test]
     fn custom_effective_configuration_and_git_history_change_fingerprints() -> anyhow::Result<()> {

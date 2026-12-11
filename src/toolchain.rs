@@ -1,4 +1,4 @@
-use crate::command_runner::{CommandRequest, CommandStatus, run};
+use crate::command_runner::{CommandRequest, CommandStatus, run_once};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::fs;
@@ -114,11 +114,13 @@ pub(crate) fn parse_version(value: &str) -> Option<(u64, u64, u64)> {
     ))
 }
 
+/// The lines `program args` prints in `current_dir`, asked once per process:
+/// the active toolchain is taken not to change while rqlens runs.
 fn command_lines(current_dir: &Path, program: &str, args: &[&str]) -> Vec<String> {
     let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
     let mut request = CommandRequest::new(program, &args, current_dir);
     request.timeout = std::time::Duration::from_secs(3);
-    let output = run(request);
+    let output = run_once(request);
     if output.status != CommandStatus::Passed {
         return Vec::new();
     }

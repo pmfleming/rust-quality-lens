@@ -5,8 +5,12 @@
 Configuration loading resolves the project's Cargo metadata once, respecting configured
 features, `locked`, and semantic offline mode. Full metadata can initialize
 `Cargo.lock` before a measurement begins; a no-dependencies fallback supports
-incomplete/offline projects. Source-root discovery, target identity, and
-benchmark target-directory lookup share this result.
+incomplete/offline projects. Source-root discovery, target identity, test-target discovery and
+benchmark target-directory lookup share this result. The MSRV practice and
+semantic identity's check that Cargo can load the project reuse it only
+when it was read with the flags they would pass (default features offline for
+the MSRV check, `--all-features` for semantic identity); otherwise they run
+their own `cargo metadata`.
 
 `InputSnapshot` captures toolchain provenance and the quality-input fingerprint
 before extraction. `RunContext` owns that snapshot, the source/test inventories,
@@ -67,7 +71,20 @@ nothing, and the mandatory check before publication is unchanged. A change
 that is later reverted now stops the run where the final check alone would
 have passed.
 
-## Staged publication
+Each checkpoint, the initial capture and every re-check, computes the
+fingerprint once and re-reads every input file's content; size and
+modification time are never trusted. Consumers inside a run take the
+fingerprint from the snapshot instead of computing it again: API rule
+coverage during publication, the semantic identity cache key (a miss computes
+the source digest again before storing its result, so no entry is stored
+for sources that changed while they were analysed), and `verify` and
+`adoption`, which judge current evidence against their snapshot and are
+proved current by the check before publishing adoption. The Git state takes
+three processes per checkpoint; the `rustc` and `cargo` version probes run
+once per process and directory, so a toolchain replaced while rqlens runs
+without a change to a toolchain file goes unnoticed until the next command.
+
+## Staged publication)
 
 `ArtifactBatch` seeds a temporary output directory with existing standard
 artifacts so focused measurements can still read their dependencies. Each

@@ -16,17 +16,7 @@ pub(super) fn detached_rust_project(
     config: &LensConfig,
     facts: &[FileFacts],
 ) -> Result<Option<PathBuf>> {
-    let mut metadata = Command::new("cargo");
-    metadata.args(["metadata", "--format-version", "1", "--all-features"]);
-    if config.identity_offline {
-        metadata.arg("--offline");
-    }
-    let metadata_ok = crate::command_runner::checked_output(
-        metadata.current_dir(&config.project_root),
-        Duration::from_secs(config.identity_timeout_seconds),
-    )
-    .is_ok();
-    if metadata_ok {
+    if cargo_loads(config) {
         return Ok(None);
     }
     fs::create_dir_all(&config.output_dir)?;
@@ -73,6 +63,26 @@ pub(super) fn detached_rust_project(
         .collect::<Vec<_>>();
     write_json(&path, &json!({"crates": crates}))?;
     Ok(Some(path))
+}
+
+/// Whether `cargo metadata --all-features` succeeds within the identity
+/// timeout; the configuration's metadata answers when it was read the same way.
+fn cargo_loads(config: &LensConfig) -> bool {
+    let timeout = Duration::from_secs(config.identity_timeout_seconds);
+    let offline = config.identity_offline;
+    if config
+        .metadata_as_if_run(offline, &["--all-features"], timeout)
+        .is_some()
+    {
+        return true;
+    }
+    let mut metadata = Command::new("cargo");
+    metadata.args(["metadata", "--format-version", "1", "--all-features"]);
+    if offline {
+        metadata.arg("--offline");
+    }
+    crate::command_runner::checked_output(metadata.current_dir(&config.project_root), timeout)
+        .is_ok()
 }
 
 fn rustc_cfgs(project_root: &Path) -> Vec<String> {

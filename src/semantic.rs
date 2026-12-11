@@ -116,12 +116,15 @@ struct IdentityCache {
 
 const CACHE_TOOL: &str = "semantic-identity";
 
+/// Resolves the dependency references of `facts`. `sources` is the source
+/// digest of the input snapshot they were extracted from, when complete.
 pub(crate) fn resolve(
     config: &LensConfig,
+    sources: Option<&str>,
     facts: &mut [FileFacts],
 ) -> Result<IdentityResolutionSummary> {
     let mut resolving = crate::runs::phase("semantic-identity");
-    let summary = resolve_inner(config, facts)?;
+    let summary = resolve_inner(config, sources, facts)?;
     resolving.detail(if summary.cache_hit {
         "cache hit"
     } else {
@@ -137,6 +140,7 @@ pub(crate) fn resolve(
 
 fn resolve_inner(
     config: &LensConfig,
+    sources: Option<&str>,
     facts: &mut [FileFacts],
 ) -> Result<IdentityResolutionSummary> {
     let candidates = semantic_candidates(facts);
@@ -149,7 +153,7 @@ fn resolve_inner(
     }
     let _cache_lock = lock_file(&cache_path(config))?;
     let analyzer_version = analyzer_version(config);
-    let fingerprint = fingerprint(config, facts, analyzer_version.as_deref());
+    let fingerprint = fingerprint(config, sources, facts, analyzer_version.as_deref());
     if let Some(summary) = fingerprint
         .as_deref()
         .and_then(|key| restore_cache(config, facts, key))
@@ -195,7 +199,7 @@ fn resolve_inner(
         analyzer_version,
     );
     if let Some(fingerprint) = fingerprint {
-        write_cache(config, facts, &fingerprint, &summary)?;
+        write_cache(config, sources, facts, &fingerprint, &summary)?;
     }
     enforce_required(config, summary)
 }
@@ -410,18 +414,14 @@ fn analyzer_version(config: &LensConfig) -> Option<String> {
 
 fn fingerprint(
     config: &LensConfig,
+    sources: Option<&str>,
     facts: &[FileFacts],
     analyzer_version: Option<&str>,
 ) -> Option<String> {
-    // Includes member manifests and configuration, and detects edits even when
-    // file lengths and timestamps are preserved. Never cache unreadable inputs.
-    let mut computing = crate::runs::phase("fingerprint-recheck");
-    computing.detail("semantic cache key, sources only");
-    let source = config.source_fingerprint();
-    drop(computing);
-    if source["complete"] != true {
-        return None;
-    }
+    // The source digest includes member manifests and configuration,
+    // and detects edits even when file lengths and timestamps are preserved.
+    // Never cache unreadable inputs.
+    let source = sources?;
     let identities = facts.iter().map(|fact| {
         json!({"path": fact.path, "module_id": fact.module_id, "module_key": fact.module_key})
     }).collect::<Vec<_>>();
@@ -430,11 +430,20 @@ fn fingerprint(
             "cache_version": CACHE_VERSION,
             "analyzer_version": analyzer_version,
             "config": config,
-            "source": source["digest"],
+            "source": source,
             "identities": identities,
         })
         .to_string(),
     ))
+}
+
+/// Whether the sources still have the digest the cache key comes from, so
+/// that no entry is stored for sources that changed while they were analysed.
+fn sources_unchanged(config: &LensConfig, sources: Option<&str>) -> bool {
+    let mut computing = crate::runs::phase("fingerprint-recheck");
+    computing.detail("semantic cache write, sources only");
+    let current = config.source_fingerprint();
+    current["complete"] == true && current["digest"].as_str() == sources
 }
 
 fn cache_path(config: &LensConfig) -> PathBuf {
@@ -474,12 +483,18 @@ fn read_cache(config: &LensConfig, fingerprint: &str) -> Option<IdentityCache> {
     })
 }
 
+/// Stores a miss's result under `fingerprint`, unless the sources changed
+/// while they were analysed.
 fn write_cache(
     config: &LensConfig,
+    sources: Option<&str>,
     facts: &[FileFacts],
     fingerprint: &str,
     summary: &IdentityResolutionSummary,
 ) -> Result<()> {
+    if !sources_unchanged(config, sources) {
+        return Ok(());
+    }
     let references = facts
         .iter()
         .flat_map(|fact| {
