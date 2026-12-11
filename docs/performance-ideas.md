@@ -400,6 +400,16 @@ Each stage is one commit or a few, with the full checks in `CONTRIBUTING.md`.
    each use; a test shows `enforce` starts it once (141 s per recorded
    `enforce`).
 5. **Semantic identity:** E10 caches and pipelining, R3 key and store.
+   Done; resolved references identical to the old build's on copies of
+   this repository, scratchpad, bar-daemon and nm-daemon:
+   - E10 `56e7b1b`: definition queries bar-daemon 48.2 to 2.9 s, nm-daemon
+     18.8 to 0.9 s, scratchpad 5.7 to 1.8 s (loading unchanged, 4.5 to
+     9.8 s warm); with a 25 s deadline bar-daemon left 1,422 references
+     unresolved, now none; a scratchpad hit 345 to 43 ms.
+   - R3 `4b5d417`: entries in the user cache keyed on analyzer inputs; a
+     second output directory or checkout hits (60 to 63 ms against a 12 to
+     17 s miss on scratchpad), lens-only configuration changes hit, a hit
+     costs 35 to 63 ms.
 6. **Evidence store and clones:** E8 (measured again first), E9.
 7. **Reuse across runs:** R2, then R4.
 8. **After decisions D1 to D4:** R1 steps 2 and 3, E5 step 3, R5.
