@@ -334,7 +334,19 @@ pub(crate) fn ast_clone_facts_for_files(
     helper_json_for_files(config, files, "ast_hasher", "AST clone extraction", &[])
 }
 
-fn helper_json_for_files<T: serde::de::DeserializeOwned>(
+/// Fewest files worth a helper process of their own.
+const MIN_HELPER_CHUNK: usize = 64;
+
+/// Files per helper process: one process per `MIN_HELPER_CHUNK` files, at
+/// most one per core.
+fn helper_chunk_size(files: usize, cores: usize) -> usize {
+    let processes = (files / MIN_HELPER_CHUNK).clamp(1, cores.max(1));
+    files.div_ceil(processes)
+}
+
+/// Runs `bin` over `files` split across concurrent helper processes; their
+/// outputs are concatenated in file order.
+fn helper_json_for_files<T: serde::de::DeserializeOwned + Send>(
     config: &LensConfig,
     files: &[PathBuf],
     bin: &str,
@@ -344,14 +356,8 @@ fn helper_json_for_files<T: serde::de::DeserializeOwned>(
     if files.is_empty() {
         return Ok(Vec::new());
     }
-    let mut temp = NamedTempFile::new()?;
-    for file in files {
-        writeln!(temp, "{}", normalize_slashes(file))?;
-    }
     let helper = helper_binary(config, bin)?;
-    let mut command = Command::new(&helper);
-    command.arg(temp.path()).current_dir(&config.project_root);
-    // Keep the file alive until the helper exits. Cargo metadata can include enough
+    // Keep the file alive until the helpers exit. Cargo metadata can include enough
     // dependency targets to exceed the OS limit for a single environment value.
     let crate_roots_file = if bin == "rust_facts" {
         let mut roots = NamedTempFile::new()?;
@@ -360,7 +366,35 @@ fn helper_json_for_files<T: serde::de::DeserializeOwned>(
     } else {
         None
     };
-    if let Some(roots) = &crate_roots_file {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let chunks = files.chunks(helper_chunk_size(files.len(), cores));
+    let outputs = std::thread::scope(|scope| {
+        let (helper, roots) = (&helper, crate_roots_file.as_ref());
+        let runs = chunks
+            .map(|chunk| scope.spawn(move || run_helper(config, helper, chunk, roots, label)))
+            .collect::<Vec<_>>();
+        let joined = runs.into_iter().map(|run| {
+            run.join()
+                .unwrap_or_else(|_| Err(anyhow!("{label} helper thread panicked")))
+        });
+        joined.collect::<Result<Vec<Vec<T>>>>()
+    })?;
+    Ok(outputs.into_iter().flatten().collect())
+}
+
+fn run_helper<T: serde::de::DeserializeOwned>(
+    config: &LensConfig,
+    helper: &Path,
+    files: &[PathBuf],
+    crate_roots: Option<&NamedTempFile>,
+    label: &str,
+) -> Result<Vec<T>> {
+    let mut paths = NamedTempFile::new()?;
+    let list = files.iter().map(|file| normalize_slashes(file) + "\n");
+    paths.write_all(list.collect::<String>().as_bytes())?;
+    let mut command = Command::new(helper);
+    command.arg(paths.path()).current_dir(&config.project_root);
+    if let Some(roots) = crate_roots {
         command
             .env("RQLENS_CRATE_ROOTS_FILE", roots.path())
             .env_remove("RQLENS_CRATE_ROOTS");

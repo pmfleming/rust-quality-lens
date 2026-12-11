@@ -28,9 +28,11 @@ Helper executables use locked, optimised (`--release`) builds in per-manifest
 cache targets, not ordinary project Cargo output. This prevents same-named executables from another checkout
 from being selected merely because a shared output path exists. Campaign tool
 builds likewise use a dedicated target, and captures freeze the main executable.
-The helpers write compact JSON. `rust_facts` leaves out the per-file
-`lexical_scopes` records, which rqlens does not read; a direct caller that wants
-them sets `RQLENS_LEXICAL_SCOPES=1`.
+Each helper runs as up to one process per core, with at least 64 files per
+process, and their outputs are joined in file order. The helpers write compact
+JSON. `rust_facts` leaves out the per-file `lexical_scopes` records, which
+rqlens does not read; a direct caller that wants them sets
+`RQLENS_LEXICAL_SCOPES=1`.
 
 Automatic fingerprint inputs include Rust sources, Cargo manifests and lockfiles,
 Cargo configuration, Rust toolchain files, rustfmt/Clippy configuration, and the

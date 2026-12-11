@@ -279,3 +279,46 @@ fn helpers_write_compact_json_and_lexical_scopes_only_on_request() -> anyhow::Re
     assert_eq!(run("rust_facts", Some("0"))?, with_scopes);
     Ok(())
 }
+
+#[test]
+fn helper_chunks_need_enough_files_and_stay_within_the_cores() {
+    use super::{MIN_HELPER_CHUNK, helper_chunk_size};
+    assert_eq!(helper_chunk_size(1, 16), 1);
+    assert_eq!(
+        helper_chunk_size(2 * MIN_HELPER_CHUNK - 1, 16),
+        2 * MIN_HELPER_CHUNK - 1
+    );
+    assert_eq!(
+        helper_chunk_size(2 * MIN_HELPER_CHUNK, 16),
+        MIN_HELPER_CHUNK
+    );
+    assert_eq!(helper_chunk_size(675, 16), 68);
+    assert_eq!(helper_chunk_size(675, 4), 169);
+    assert_eq!(helper_chunk_size(675, 0), 675);
+}
+
+#[test]
+fn split_helper_runs_return_records_in_file_order() -> anyhow::Result<()> {
+    let (root, config) = crate::test_support::source_project(Some(""))?;
+    // Enough files for several helper processes on any machine with two cores.
+    let files = (0..3 * super::MIN_HELPER_CHUNK)
+        .rev()
+        .map(|index| {
+            let file = root.path().join(format!("src/file{index}.rs"));
+            std::fs::write(&file, format!("pub fn value{index}() {{}}\n"))?;
+            Ok(file)
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let facts: Vec<FileFacts> =
+        super::helper_json_for_files(&config, &files, "rust_facts", "test", &[])?;
+    let paths = facts
+        .iter()
+        .map(|fact| fact.path.clone())
+        .collect::<Vec<_>>();
+    let expected = files
+        .iter()
+        .map(crate::util::normalize_slashes)
+        .collect::<Vec<_>>();
+    assert_eq!(paths, expected);
+    Ok(())
+}
