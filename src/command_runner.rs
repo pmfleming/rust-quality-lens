@@ -123,6 +123,11 @@ impl<'a> CommandRequest<'a> {
 }
 
 pub(crate) fn run(request: CommandRequest<'_>) -> CommandOutcome {
+    run_as(request, &ChildContext::current())
+}
+
+/// Runs `request` with `child` added to its environment.
+fn run_as(request: CommandRequest<'_>, child: &ChildContext) -> CommandOutcome {
     let mut command = Command::new(request.program);
     command
         .args(request.args)
@@ -130,10 +135,38 @@ pub(crate) fn run(request: CommandRequest<'_>) -> CommandOutcome {
         .envs(&request.environment);
     execute(
         &mut command,
+        child,
         request.timeout,
         request.max_output_bytes,
         request.tail_lines,
     )
+}
+
+/// What [`execute`] adds to every child's environment: the evidence store
+/// this process is writing and its run in run history. Both are state of the
+/// whole process, so a command reads them once, before it starts.
+#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+struct ChildContext {
+    store: Option<PathBuf>,
+    run: Option<&'static str>,
+}
+
+impl ChildContext {
+    fn current() -> Self {
+        Self {
+            store: crate::store::writing(),
+            run: crate::runs::current_run_id(),
+        }
+    }
+
+    fn apply(&self, command: &mut Command) {
+        if let Some(store) = &self.store {
+            command.env(crate::store::ACTIVE_STORE_ENV, store);
+        }
+        if let Some(run) = self.run {
+            command.env(crate::runs::PARENT_RUN_ENV, run);
+        }
+    }
 }
 
 /// Everything about a request that decides what its command observes and
@@ -189,17 +222,15 @@ pub(crate) fn run_once(request: CommandRequest<'_>) -> CommandOutcome {
 struct ObservationKey {
     request: RequestKey,
     inputs: String,
-    store: Option<PathBuf>,
-    run: Option<&'static str>,
+    child: ChildContext,
 }
 
 impl ObservationKey {
-    fn new(request: &CommandRequest<'_>, inputs: &str) -> Self {
+    fn new(request: &CommandRequest<'_>, inputs: &str, child: &ChildContext) -> Self {
         Self {
             request: RequestKey::of(request),
             inputs: inputs.to_string(),
-            store: crate::store::writing(),
-            run: crate::runs::current_run_id(),
+            child: child.clone(),
         }
     }
 }
@@ -239,9 +270,27 @@ pub(crate) fn run_shared(
     checkpoints: [&'static str; 2],
     check: impl Fn(&'static str) -> anyhow::Result<()>,
 ) -> anyhow::Result<CommandOutcome> {
+    run_shared_as(
+        request,
+        &ChildContext::current(),
+        inputs,
+        checkpoints,
+        check,
+    )
+}
+
+/// [`run_shared`] for a child given `child`: the same context names the
+/// observation and is what the command receives if it starts.
+fn run_shared_as(
+    request: CommandRequest<'_>,
+    child: &ChildContext,
+    inputs: Option<&str>,
+    checkpoints: [&'static str; 2],
+    check: impl Fn(&'static str) -> anyhow::Result<()>,
+) -> anyhow::Result<CommandOutcome> {
     let [before, after] = checkpoints;
     check(before)?;
-    let key = inputs.map(|inputs| ObservationKey::new(&request, inputs));
+    let key = inputs.map(|inputs| ObservationKey::new(&request, inputs, child));
     if let Some(outcome) = key.as_ref().and_then(shared_observation) {
         let mut reusing = crate::runs::phase("observation-reused");
         reusing.detail(outcome.command.join(" "));
@@ -249,7 +298,7 @@ pub(crate) fn run_shared(
         check(after)?;
         return Ok(outcome);
     }
-    let outcome = run(request);
+    let outcome = run_as(request, child);
     check(after)?;
     if let Some(key) = key {
         share_observation(key, &outcome);
@@ -263,7 +312,8 @@ pub(crate) fn checked_output(
     command: &mut Command,
     timeout: Duration,
 ) -> anyhow::Result<CommandOutcome> {
-    let outcome = execute(command, timeout, DEFAULT_OUTPUT_LIMIT, 40);
+    let child = ChildContext::current();
+    let outcome = execute(command, &child, timeout, DEFAULT_OUTPUT_LIMIT, 40);
     anyhow::ensure!(
         outcome.status == CommandStatus::Passed,
         "command {:?} {:?}: {}\n{}",
@@ -278,10 +328,12 @@ pub(crate) fn checked_output(
 /// Runs `command` and records it in run history.
 fn execute(
     command: &mut Command,
+    child: &ChildContext,
     timeout: Duration,
     limit: u64,
     tail_lines: usize,
 ) -> CommandOutcome {
+    child.apply(command);
     let outcome = execute_unrecorded(command, timeout, limit, tail_lines);
     crate::runs::record_command(&outcome);
     outcome
@@ -293,12 +345,6 @@ fn execute_unrecorded(
     limit: u64,
     tail_lines: usize,
 ) -> CommandOutcome {
-    if let Some(store) = crate::store::writing() {
-        command.env(crate::store::ACTIVE_STORE_ENV, store);
-    }
-    if let Some(run) = crate::runs::current_run_id() {
-        command.env(crate::runs::PARENT_RUN_ENV, run);
-    }
     let started = Instant::now();
     let mut outcome = CommandOutcome {
         command: std::iter::once(command.get_program())

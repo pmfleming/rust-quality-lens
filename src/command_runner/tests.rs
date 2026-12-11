@@ -139,9 +139,22 @@ impl Counted {
     }
 
     fn run(&self, snapshot: &InputSnapshot) -> anyhow::Result<super::CommandOutcome> {
+        self.run_as(self.request(), &super::ChildContext::default(), snapshot)
+    }
+
+    /// Runs `request` for a child given `child`. Tests name the context
+    /// rather than read the process's: other tests in this process write
+    /// evidence stores, and a child started while one is written is told so.
+    fn run_as(
+        &self,
+        request: super::CommandRequest<'_>,
+        child: &super::ChildContext,
+        snapshot: &InputSnapshot,
+    ) -> anyhow::Result<super::CommandOutcome> {
         let check = |checkpoint| snapshot.ensure_unchanged(&self.config, checkpoint);
-        super::run_shared(
-            self.request(),
+        super::run_shared_as(
+            request,
+            child,
             snapshot.complete_digest(),
             Self::CHECKS,
             check,
@@ -175,9 +188,18 @@ fn identical_requests_on_unchanged_inputs_share_one_observation() -> anyhow::Res
     );
     let mut longer = counted.request();
     longer.timeout *= 2;
-    let check = |checkpoint| later.ensure_unchanged(&counted.config, checkpoint);
-    super::run_shared(longer, later.complete_digest(), Counted::CHECKS, check)?;
+    counted.run_as(longer, &super::ChildContext::default(), &later)?;
     assert_eq!(counted.started()?, 2, "another timeout runs again");
+    let writing = super::ChildContext {
+        store: Some(counted.root.path().join("lens.db")),
+        run: None,
+    };
+    counted.run_as(counted.request(), &writing, &later)?;
+    assert_eq!(
+        counted.started()?,
+        3,
+        "a child told of a store write runs again"
+    );
     Ok(())
 }
 
