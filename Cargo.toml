@@ -20,6 +20,16 @@ unwrap_used = "warn"
 expect_used = "warn"
 undocumented_unsafe_blocks = "warn"
 
+# Projects run target/debug/rqlens from this checkout, so the development
+# build is optimised: lightly for the workspace crates, which keeps
+# incremental builds quick, and fully for dependencies (Turso, serde_json,
+# syn, regex), which are built once.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
 [package]
 name = "rust-quality-lens"
 version.workspace = true
