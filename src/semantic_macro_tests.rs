@@ -8,6 +8,14 @@ use crate::{
 };
 use std::fs;
 
+/// Resolves `facts` as a run on the current sources of `config` would.
+fn resolve_current(
+    config: &LensConfig,
+    facts: &mut [FileFacts],
+) -> anyhow::Result<super::IdentityResolutionSummary> {
+    resolve(config, sources(config).as_deref(), facts)
+}
+
 fn macro_fixture() -> anyhow::Result<(tempfile::TempDir, Vec<FileFacts>)> {
     let root = tempfile::tempdir()?;
     fs::create_dir_all(root.path().join("src"))?;
@@ -75,7 +83,7 @@ fn trusted_build_scripts_and_macros_resolve_generated_imports_and_cache() -> any
     let mut config = LensConfig::load(Some(config_path.clone()))?;
     assert!(!config.identity_build_macros);
     assert!(
-        resolve(&config, sources(&config).as_deref(), &mut facts).is_err(),
+        resolve_current(&config, &mut facts).is_err(),
         "macro execution must require opt-in"
     );
     fs::write(
@@ -84,7 +92,7 @@ fn trusted_build_scripts_and_macros_resolve_generated_imports_and_cache() -> any
     )?;
     config = LensConfig::load(Some(config_path))?;
     assert!(config.identity_build_macros);
-    let summary = resolve(&config, sources(&config).as_deref(), &mut facts)?;
+    let summary = resolve_current(&config, &mut facts)?;
     assert!(summary.complete);
     assert!(!summary.cache_hit);
     assert_eq!(summary.local_definition_count, 3);
@@ -105,7 +113,7 @@ fn trusted_build_scripts_and_macros_resolve_generated_imports_and_cache() -> any
             Some(format!("semantic-macro-fixture::lib::lib::{symbol}").as_str())
         );
     }
-    assert!(resolve(&config, sources(&config).as_deref(), &mut facts)?.cache_hit);
+    assert!(resolve_current(&config, &mut facts)?.cache_hit);
     Ok(())
 }
 
@@ -150,7 +158,7 @@ fn generated_include_without_owner_stays_partial_and_cache_preserves_reason() ->
             column: 22,
         });
     let mut facts = [fact];
-    let summary = resolve(&config, sources(&config).as_deref(), &mut facts)?;
+    let summary = resolve_current(&config, &mut facts)?;
     assert!(summary.available);
     assert!(!summary.complete);
     assert_eq!(summary.external_definition_count, 0);
@@ -165,10 +173,10 @@ fn generated_include_without_owner_stays_partial_and_cache_preserves_reason() ->
             .as_deref()
             .is_some_and(|path| path.ends_with("config.rs"))
     );
-    let cached = resolve(&config, sources(&config).as_deref(), &mut facts)?;
+    let cached = resolve_current(&config, &mut facts)?;
     assert!(cached.cache_hit);
     assert_eq!(cached.to_json(), summary.to_json());
     config.identity_resolution = crate::config::SemanticIdentityMode::Required;
-    assert!(resolve(&config, sources(&config).as_deref(), &mut facts).is_err());
+    assert!(resolve_current(&config, &mut facts).is_err());
     Ok(())
 }

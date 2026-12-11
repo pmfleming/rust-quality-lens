@@ -149,9 +149,10 @@ mod tests {
     use crate::config::LensConfig;
     use anyhow::Context;
     use std::fs;
+    use std::path::PathBuf;
 
-    #[test]
-    fn stamps_hold_only_for_the_bundled_helper_its_inputs_and_its_binary() -> anyhow::Result<()> {
+    /// A project's configuration and its bundled helper's manifest.
+    fn project() -> anyhow::Result<(tempfile::TempDir, LensConfig, PathBuf)> {
         let root = tempfile::tempdir()?;
         fs::create_dir(root.path().join("src"))?;
         fs::write(root.path().join("src/lib.rs"), "pub fn value() {}")?;
@@ -161,39 +162,38 @@ mod tests {
         )?;
         let config = LensConfig::load(Some(root.path().join("rqlens.toml")))?;
         let manifest = crate::util::canonical_or_original(&config.helper_manifest);
-        let of = |config: &LensConfig, bin| BuildInputs::of(config, &manifest, bin);
-        let inputs = of(&config, "rust_facts").context("the bundled helper's inputs")?;
-        assert_eq!(of(&config, "rust_facts").as_ref(), Some(&inputs));
-        assert_ne!(of(&config, "ast_hasher").as_ref(), Some(&inputs));
-        let mut custom = config.clone();
-        custom.helper_manifest = root.path().join("helpers/Cargo.toml");
-        let custom_manifest = custom.helper_manifest.clone();
-        assert!(
-            BuildInputs::of(&custom, &custom_manifest, "rust_facts").is_none(),
-            "a configured helper's inputs cannot all be known"
-        );
+        Ok((root, config, manifest))
+    }
 
-        let binary = root.path().join("release/rust_facts");
-        fs::create_dir(root.path().join("release"))?;
+    #[test]
+    fn only_a_bundled_helper_has_known_inputs_and_they_include_cargo_configuration()
+    -> anyhow::Result<()> {
+        let (root, config, manifest) = project()?;
+        let inputs = BuildInputs::of(&config, &manifest, "rust_facts");
+        assert!(inputs.is_some(), "the bundled helper's inputs are known");
+        assert_eq!(BuildInputs::of(&config, &manifest, "rust_facts"), inputs);
+        assert_ne!(BuildInputs::of(&config, &manifest, "ast_hasher"), inputs);
+        let custom = root.path().join("helpers/Cargo.toml");
+        assert!(BuildInputs::of(&config, &custom, "rust_facts").is_none());
+        fs::create_dir(root.path().join(".cargo"))?;
+        fs::write(root.path().join(".cargo/config.toml"), "[build]\n")?;
+        assert_ne!(BuildInputs::of(&config, &manifest, "rust_facts"), inputs);
+        Ok(())
+    }
+
+    #[test]
+    fn a_stamp_holds_for_its_inputs_until_the_binary_is_rebuilt() -> anyhow::Result<()> {
+        let (root, config, manifest) = project()?;
+        let inputs = BuildInputs::of(&config, &manifest, "rust_facts").context("inputs")?;
+        let binary = root.path().join("rust_facts");
         fs::write(&binary, "built")?;
         assert!(!inputs.built(&binary), "never stamped");
         inputs.stamp(&binary);
         assert!(inputs.built(&binary));
-        let other = of(&config, "ast_hasher").context("ast_hasher inputs")?;
+        let other = BuildInputs::of(&config, &manifest, "ast_hasher").context("other")?;
         assert!(!other.built(&binary), "stamped for another helper");
         fs::write(&binary, "rebuilt")?;
         assert!(!inputs.built(&binary), "rebuilt since it was stamped");
-
-        fs::create_dir(root.path().join(".cargo"))?;
-        fs::write(
-            root.path().join(".cargo/config.toml"),
-            "[build]\nrustflags = []\n",
-        )?;
-        assert_ne!(
-            of(&config, "rust_facts").as_ref(),
-            Some(&inputs),
-            "Cargo configuration where the helper is built from"
-        );
         Ok(())
     }
 }
