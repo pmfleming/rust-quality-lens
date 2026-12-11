@@ -140,7 +140,9 @@ mod tests {
             "hotspots".into(),
             confidence(false, &["late"]),
         )];
-        assert!(publish(&config, &snapshot, &replaced).is_err());
+        let error = publish(&config, &snapshot, &replaced).err();
+        let error = error.map(|error| error.to_string()).unwrap_or_default();
+        assert!(error.contains("modified src/lib.rs"), "{error}");
         assert_eq!(store.rows::<Artifact>("hotspots")?, first);
 
         let fresh = super::super::InputSnapshot::capture(&config);

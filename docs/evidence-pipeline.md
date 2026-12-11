@@ -49,6 +49,14 @@ sandbox: run CI against a stable checkout, and do not list generated analysis
 output as an input. A change that occurs and is completely reverted between
 checkpoints cannot be detected by these checkpoints.
 
+The snapshot also keeps each source and helper input file's own content
+digest, so a failed check names what changed: the checkpoint that found it,
+the changed fingerprint components, and the added, removed and modified paths
+(the first twenty, then a count of the rest). Run history keeps the same
+paths in `run_input_change`. A change to Git state, the toolchain or the
+configuration alone names no files. The fingerprint digests and what they
+cover are unchanged.
+
 ## Staged publication
 
 `ArtifactBatch` seeds a temporary output directory with existing standard

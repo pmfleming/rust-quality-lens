@@ -103,6 +103,15 @@ pub(super) const VIEWS: &[Derived] = &[
          GROUP BY n.project_id, n.command, n.subject, n.rqlens_version",
     ),
     view(
+        "review_input_changes",
+        "CREATE VIEW review_input_changes AS \
+         SELECT r.project_id, p.name AS project, c.path, c.change, COUNT(*) AS runs, \
+         MIN(c.checkpoint) AS checkpoint, MAX(r.started_at) AS last_seen \
+         FROM run_input_change c JOIN run r ON r.run_id = c.run_id \
+         LEFT JOIN project p ON p.project_id = r.project_id \
+         GROUP BY r.project_id, c.path, c.change",
+    ),
+    view(
         "review_gaps",
         "CREATE VIEW review_gaps AS \
          SELECT t.project_id, p.name AS project, t.tool, g.kind, g.detail, COUNT(*) AS publications, \
@@ -222,6 +231,17 @@ const PERFORMANCE: &[Section] = &[
                       stopped); running: still running, or killed on another host.",
         view: "review_failures",
         columns: "project, command, status, runs, last_seen, error",
+        condition: "",
+        order: "runs DESC, last_seen DESC",
+        limit: 15,
+    },
+    Section {
+        title: "Inputs that changed during runs",
+        explanation: "Files whose change stopped a measurement. A path that changes in many runs, \
+                      or appears while a test or coverage run executes, points at something the \
+                      measured project writes into its own tree.",
+        view: "review_input_changes",
+        columns: "project, path, change, runs, checkpoint, last_seen",
         condition: "",
         order: "runs DESC, last_seen DESC",
         limit: 15,
@@ -491,7 +511,13 @@ fn cell(value: &Value) -> String {
 /// commands, gaps and per-file state. Runs, tool publications, metrics,
 /// findings and outcomes stay, so trends and effectiveness survive.
 pub(super) fn prune(store: &RunStore, days: u32) -> Result<Vec<(&'static str, i64)>> {
-    const DETAIL: [&str; 4] = ["run_phase", "run_command", "run_gap", "run_module"];
+    const DETAIL: [&str; 5] = [
+        "run_phase",
+        "run_command",
+        "run_gap",
+        "run_module",
+        "run_input_change",
+    ];
     let old = format!(
         "run_id IN (SELECT run_id FROM run WHERE julianday(started_at) < julianday('now') - {days})"
     );

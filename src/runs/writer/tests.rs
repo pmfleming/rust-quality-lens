@@ -1,5 +1,5 @@
 use super::{Message, ProjectRef, Run, RunStore, SCHEMA, Staged, State, Status, Step};
-use crate::runs::schema::{RunCommand, RunPhase};
+use crate::runs::schema::{RunCommand, RunInputChange, RunPhase};
 use anyhow::Result;
 use std::path::Path;
 use std::time::Instant;
@@ -157,5 +157,34 @@ fn time_no_step_covers_is_recorded_as_unaccounted() -> Result<()> {
     assert_eq!(phases[1]["duration_ms"], 20);
     assert!(phases[1]["started_ms"].is_null());
     assert_eq!(phases[2]["started_ms"], 1000, "after the run's duration");
+    Ok(())
+}
+
+#[test]
+fn input_changes_are_kept_with_their_run() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut state = State::new(RunStore::open(&directory.path().join("runs.db"), &SCHEMA)?.store);
+    state.handle(Message::Start(Box::new(Run {
+        run_id: "r1".into(),
+        command: "measure".into(),
+        status: "running".into(),
+        ..Run::default()
+    })))?;
+    state.handle(Message::InputsChanged(vec![RunInputChange {
+        path: "src/generated.rs".into(),
+        change: "added".into(),
+        checkpoint: "after coverage".into(),
+        ..RunInputChange::default()
+    }]))?;
+    let rows = state
+        .store
+        .query_json("SELECT project, path, change, runs, checkpoint FROM review_input_changes")?;
+    assert_eq!(
+        rows,
+        [
+            serde_json::json!({"project": null, "path": "src/generated.rs", "change": "added",
+            "runs": 1, "checkpoint": "after coverage"})
+        ]
+    );
     Ok(())
 }

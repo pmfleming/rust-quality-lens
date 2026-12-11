@@ -13,8 +13,8 @@ use super::capture::{ProjectRef, Staged, deterministic};
 use super::lifecycle::{Scope, Seen, Sighting, follow};
 use super::project::{Identity, identify};
 use super::schema::{
-    Outcome, OutcomeFile, Project, Run, RunCapability, RunGap, RunMetric, RunModule, RunPolicy,
-    RunTool, SCHEMA,
+    Outcome, OutcomeFile, Project, Run, RunCapability, RunGap, RunInputChange, RunMetric,
+    RunModule, RunPolicy, RunTool, SCHEMA,
 };
 use super::store::RunStore;
 use super::timing::{Step, Timing};
@@ -65,6 +65,8 @@ pub(super) enum Message {
     /// A `check` outcome, keyed when written.
     Policy(ProjectRef, Box<RunPolicy>),
     Step(Step),
+    /// Files the input check found changed; keyed when written.
+    InputsChanged(Vec<RunInputChange>),
     /// Something could not be captured; reported when the run ends.
     Problem(String),
     Finish {
@@ -170,6 +172,7 @@ impl State {
             } => self.settle(Some(transaction), published),
             Message::Policy(project, policy) => self.policy(&project, *policy),
             Message::Step(step) => self.step(step),
+            Message::InputsChanged(changes) => self.inputs_changed(changes),
             Message::Problem(problem) => Err(anyhow::anyhow!(problem)),
             Message::Finish {
                 ended_at,
@@ -211,6 +214,17 @@ impl State {
         };
         let tool = self.current_tool.clone();
         self.timing.step(&self.store, &run_id, step, tool)
+    }
+
+    fn inputs_changed(&self, changes: Vec<RunInputChange>) -> Result<()> {
+        let Some(run_id) = self.run_id() else {
+            return Ok(());
+        };
+        let rows = changes.into_iter().map(|change| RunInputChange {
+            run_id: run_id.clone(),
+            ..change
+        });
+        self.store.upsert(&rows.collect::<Vec<_>>(), &[])
     }
 
     fn finish(
@@ -380,7 +394,8 @@ impl State {
 }
 
 /// Tables holding one run's own rows, children before parents.
-const RUN_CHILDREN: [&str; 8] = [
+const RUN_CHILDREN: [&str; 9] = [
+    "run_input_change",
     "run_gap",
     "run_metric",
     "run_tool",

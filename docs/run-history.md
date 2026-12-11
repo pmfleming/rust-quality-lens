@@ -45,6 +45,7 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 | `run_capability` | adoption capability state per run |
 | `run_phase` | internal step, listed below, with the tool `measure` was producing and when it started (`started_ms` after the run did) |
 | `run_command` | child process: program, arguments, status, exit code, duration, when it started |
+| `run_input_change` | quality input file found added, removed or modified while the run measured, with the check that found it (at most twenty per run; the error counts the rest) |
 | `finding` | finding per project, followed by its lens identity from first report to resolution, with its `scope` (`production` or `test`) and whether policy counts it (`policy_selected`; advisory findings such as `unwrap` in test code do not count) |
 | `finding_event` | `opened`, `resolved`, `reopened` or `severity-changed`, at most one per finding and run |
 | `outcome`, `outcome_file` | defect, revert and security commits `rqlens outcomes` found, and the Rust files each touched |
@@ -110,6 +111,7 @@ also shows. `--project <dir>` narrows every view to one project.
 | `review_gap_kinds`, `review_gaps` | Which gaps keep making publications partial, per tool and kind, and each one? |
 | `review_tool_time`, `review_phase_time`, `review_command_time` | Where does the time go, per rqlens version? |
 | `review_unaccounted` | How much of each command's time does no phase, tool or child command explain? Grouped by command and its first argument, such as `measure hotspots` |
+| `review_input_changes` | Which input files changed during measurements, and how often? A path that keeps changing, or appears during a test or coverage run, is likely written by the measured project itself |
 | `review_repeated_work` | Which deterministic tools were rerun on unchanged inputs? |
 | `review_rules` | Per rule: how many findings are open (all, and those policy counts), fixed, removed, explained by lens or configuration changes, or reopened, and how long fixes took |
 | `review_open_findings` | Which recommendations have stood longest? The report lists only those policy counts |
@@ -120,8 +122,8 @@ The report ends with the blocking rules that have never reported a finding.
 A silent rule may simply be satisfied; it is a prompt to check that it can
 fire.
 
-`rqlens runs prune --older-than-days <n>` deletes phases, commands, gaps and
-per-file state of older runs. Runs, publications, metrics, findings and
+`rqlens runs prune --older-than-days <n>` deletes phases, commands, gaps,
+input changes and per-file state of older runs. Runs, publications, metrics, findings and
 outcomes stay, so trends and effectiveness survive pruning.
 
 ## First review (2026-11-26)

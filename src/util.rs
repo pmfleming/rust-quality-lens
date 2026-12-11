@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -273,28 +273,43 @@ fn quality_input_inventory(
     (files, read_errors)
 }
 
+/// Each quality input file's own content digest, by absolute path; `None`
+/// when it could not be read. Two of these name the files that changed.
+pub(crate) type InputFiles = BTreeMap<PathBuf, Option<u64>>;
+
+/// Digest of the quality inputs' project-relative paths and contents. With
+/// `files`, also records each file's own content digest there; the digest
+/// itself is the same either way.
 pub(crate) fn quality_input_fingerprint(
     project_root: &Path,
     source_roots: &[String],
     extra_inputs: &[String],
     excluded: &[PathBuf],
+    mut files: Option<&mut InputFiles>,
 ) -> Value {
-    let (files, mut read_errors) =
+    let (inventory, mut read_errors) =
         quality_input_inventory(project_root, source_roots, extra_inputs, excluded);
     let mut hash = 1469598103934665603;
     let mut observed = 0usize;
-    for path in files {
+    for path in inventory {
         let relative = path.strip_prefix(project_root).unwrap_or(&path);
         hash = fnv1a(hash, normalize_slashes(relative).as_bytes());
         hash = fnv1a(hash, &[0]);
-        match fs::read(&path) {
+        let content = match fs::read(&path) {
             Ok(bytes) => {
                 hash = fnv1a(hash, &bytes);
                 observed += 1;
+                Some(bytes)
             }
-            Err(error) => read_errors.push(format!("{}: {error}", path.display())),
-        }
+            Err(error) => {
+                read_errors.push(format!("{}: {error}", path.display()));
+                None
+            }
+        };
         hash = fnv1a(hash, &[0xff]);
+        if let Some(files) = files.as_deref_mut() {
+            files.insert(path, content.map(|bytes| fnv1a(FNV_SEED, &bytes)));
+        }
     }
     json!({
         "algorithm": "fnv1a64-path-and-content-v1",

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::capture::{ProjectRef, capture};
-use super::schema::{Run, RunCommand, RunPhase, RunPolicy};
+use super::schema::{Run, RunCommand, RunInputChange, RunPhase, RunPolicy};
 use super::timing::Step;
 use super::writer::{Message, Status, work};
 use crate::command_runner::CommandOutcome;
@@ -151,6 +151,21 @@ pub(crate) fn published(
         Ok(staged) => Message::Staged(Box::new(staged)),
         Err(error) => Message::Problem(format!("capturing {tool} for run history: {error:#}")),
     });
+}
+
+/// The input check at `checkpoint` found these files changed, as
+/// (`added`, `removed` or `modified`, path).
+pub(crate) fn inputs_changed(checkpoint: &str, changes: Vec<(&'static str, String)>) {
+    if !recording() || changes.is_empty() {
+        return;
+    }
+    let rows = changes.into_iter().map(|(change, path)| RunInputChange {
+        path,
+        change: change.into(),
+        checkpoint: checkpoint.into(),
+        ..RunInputChange::default()
+    });
+    send(Message::InputsChanged(rows.collect()));
 }
 
 /// `measure` starts producing `tool`; phases and commands until

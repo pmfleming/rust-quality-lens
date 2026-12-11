@@ -7,15 +7,18 @@ use crate::util::stable_hash;
 
 pub(crate) fn project(config: &LensConfig) -> Value {
     let toolchain = crate::toolchain::snapshot(&config.project_root);
-    project_with_toolchain(config, &toolchain)
+    project_with_toolchain(config, &toolchain, None)
 }
 
+/// The project fingerprint for `toolchain`. With `files`, also records each
+/// source and helper input file's own digest there.
 pub(crate) fn project_with_toolchain(
     config: &LensConfig,
     toolchain: &crate::toolchain::ToolchainSnapshot,
+    mut files: Option<&mut crate::util::InputFiles>,
 ) -> Value {
-    let source = config.source_fingerprint();
-    let helper = config.helper_fingerprint();
+    let source = config.source_inputs(files.as_deref_mut());
+    let helper = config.helper_fingerprint(files);
     let mut errors = [&source, &helper]
         .into_iter()
         .flat_map(|input| input["read_errors"].as_array().into_iter().flatten())

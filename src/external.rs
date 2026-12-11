@@ -63,10 +63,10 @@ pub(crate) fn ingest(config: &LensConfig, adapter: &str, input: &Path) -> Result
             })
             .collect::<Vec<_>>(),
     );
-    let snapshot = InputSnapshot {
-        fingerprint: document["input_fingerprint"].clone(),
-        toolchain: crate::toolchain::snapshot(&config.project_root),
-    };
+    let snapshot = InputSnapshot::recorded(
+        document["input_fingerprint"].clone(),
+        crate::toolchain::snapshot(&config.project_root),
+    );
     let store = crate::store::Store::open(&config.output_dir)?;
     store.transaction(|transaction| {
         crate::measurement::publish_in(

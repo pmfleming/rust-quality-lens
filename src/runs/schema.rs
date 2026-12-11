@@ -393,6 +393,25 @@ impl Record for RunCommand {
     const PARENTS: &'static [Parent] = &[RUN];
 }
 
+/// A quality input file that changed while the run measured, which stopped
+/// it. At most twenty per run; the run's error counts the rest.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RunInputChange {
+    pub(crate) run_id: String,
+    /// Relative to the project when inside it.
+    pub(crate) path: String,
+    /// `added`, `removed` or `modified`.
+    pub(crate) change: String,
+    /// The check that found it, such as `before publishing`.
+    pub(crate) checkpoint: String,
+}
+
+impl Record for RunInputChange {
+    const NAME: &'static str = "run_input_change";
+    const KEY: &'static [&'static str] = &["run_id", "path"];
+    const PARENTS: &'static [Parent] = &[RUN];
+}
+
 /// The complete run-history schema of this binary.
 pub(crate) const SCHEMA: Schema = Schema {
     tables: &[
@@ -410,6 +429,7 @@ pub(crate) const SCHEMA: Schema = Schema {
         RecordSpec::of::<OutcomeFile>(),
         RecordSpec::of::<RunPhase>(),
         RecordSpec::of::<RunCommand>(),
+        RecordSpec::of::<RunInputChange>(),
     ],
     derived: &[INDEXES, super::review::VIEWS],
 };
