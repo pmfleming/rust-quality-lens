@@ -338,7 +338,7 @@ fn helper_binary(config: &LensConfig, bin: &str) -> Result<PathBuf> {
     build_helper(config, &manifest, bin, &target)?;
     drop(building);
     let binary = target
-        .join("debug")
+        .join("release")
         .join(format!("{bin}{}", env::consts::EXE_SUFFIX));
     if !binary.exists() {
         return Err(anyhow!(
@@ -354,10 +354,14 @@ fn helper_binary(config: &LensConfig, bin: &str) -> Result<PathBuf> {
     Ok(binary)
 }
 
+/// Builds `bin` optimised. `--release` rather than a profile setting, so the
+/// checkout, the generated manifest of installs and a configured
+/// `helper_manifest` all get the same optimised build from their own target
+/// directory, whatever their development profile says.
 fn build_helper(config: &LensConfig, manifest: &Path, bin: &str, target: &Path) -> Result<()> {
     crate::command_runner::checked_output(
         Command::new("cargo")
-            .args(["build", "--quiet", "--manifest-path"])
+            .args(["build", "--release", "--quiet", "--manifest-path"])
             .arg(manifest)
             .args(["--locked", "--bin", bin, "--target-dir"])
             .arg(target)

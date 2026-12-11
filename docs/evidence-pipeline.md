@@ -24,8 +24,8 @@ and local workspace/dependency inputs. Helper metadata is resolved before the
 snapshot, including initial lockfile preparation; missing helper metadata cannot
 produce complete evidence. A separate `helper_digest` lets campaign comparisons
 reject helper changes independently of intentional measured-source changes.
-Helper executables use locked builds in per-manifest cache targets, not ordinary
-project Cargo output. This prevents same-named executables from another checkout
+Helper executables use locked, optimised (`--release`) builds in per-manifest
+cache targets, not ordinary project Cargo output. This prevents same-named executables from another checkout
 from being selected merely because a shared output path exists. Campaign tool
 builds likewise use a dedicated target, and captures freeze the main executable.
 

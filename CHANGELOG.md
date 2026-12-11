@@ -71,6 +71,8 @@ All notable changes to this project will be documented here. The format follows 
 
 ### Changed
 
+- Faster source facts with unchanged evidence: Cargo target paths are canonicalised once per run instead of once per measured file, the development build is optimised (`[profile.dev]` opt-level 1, dependencies 3), and the `rust_facts` and `ast_hasher` helpers are built with `--release` (their cache now holds `release/` executables). On a 675-file project `measure hotspots` went from 47 s to 3.3 s.
+
 - Evidence, contracts and policy name producers by their tool (`practices`, `api-health`, `hotspots`...) instead of the JSON file names they wrote before evidence moved to `lens.db`. The blocking-rule contract families carry a `tool` instead of an `artifact` file name, and map inputs are named by tool.
 
 - Authored documentation model v2 includes public members, excludes hidden documentation trees, and preserves unknown generated/conditional documentation as null totals with observed counts. Native safety contracts now inspect Markdown sections and parsed adjacent comments, including public unsafe methods and multi-line rationales; strings and empty/metadata-only doc attributes are not documentation evidence.

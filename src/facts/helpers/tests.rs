@@ -81,6 +81,7 @@ fn same_named_helpers_from_different_manifests_have_isolated_executables() -> an
     for name in ["left", "right"] {
         let config = probe_helper(root.path(), name)?;
         let binary = helper_binary(&config, "helper-probe")?;
+        assert!(binary.parent().is_some_and(|dir| dir.ends_with("release")));
         let before = config.input_fingerprint();
         assert_eq!(before["complete"], true);
         crate::util::write_preserving_mtime(
