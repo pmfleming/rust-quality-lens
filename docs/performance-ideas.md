@@ -384,8 +384,21 @@ Each stage is one commit or a few, with the full checks in `CONTRIBUTING.md`.
      the added, removed and modified files; 5 ms more per fingerprint.
    - E5 step 2 `82d7404`: checks before and after `cargo llvm-cov` and the two
      `cargo test` runs; 90 ms each, 0.18 s per guarded run of 224 to 369 s.
-3. **Less repeated start-up:** E6, E7, and the freshness stamp from E4.
-4. **One ordinary test run:** R1 step 1.
+3. **Less repeated start-up:** E6, E7, and the freshness stamp from E4. Done;
+   evidence identical throughout; timings on this repository and a scratchpad
+   copy (877 files, private cache), warm:
+   - E6 `1fb0a16`: `measure hotspots clones locality leverage map` 1.76 s
+     against 4.40 s for the five tools one process each (5.62 s before
+     stage 3); scratchpad 5.08 s against 11.37 s (12.21 s before).
+   - E7 `eae7d49`: child processes per `measure hotspots` 18 to 14, `check`
+     9 to 8, `verify` 86 to 36; fingerprints per `verify` 11 to 5, each
+     88 to 46 ms (checks 89 to 21 ms) as short probes no longer wait 10 ms.
+   - Stamp `4c51720`, `051bdc0`: no `cargo build` for a current bundled
+     helper (61 to 81 ms per process here); `measure hotspots` 13 children.
+4. **One ordinary test run:** R1 step 1. Done: `132ea0b` runs `cargo test`
+   once per process for practices and `correctness-run`, between checks for
+   each use; a test shows `enforce` starts it once (141 s per recorded
+   `enforce`).
 5. **Semantic identity:** E10 caches and pipelining, R3 key and store.
 6. **Evidence store and clones:** E8 (measured again first), E9.
 7. **Reuse across runs:** R2, then R4.
