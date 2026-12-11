@@ -404,9 +404,11 @@ impl RunContext {
         let mut extraction = helpers::Extraction::new(config, &targets);
         let mut source_facts = if needs_source_facts {
             // One helper pass parses the sources and the correctness
-            // candidates; each set is annotated on its own below.
-            let mut files = source_files.clone();
-            files.extend(crate::util::iter_rust_files(&candidates));
+            // candidates they do not already hold, in the form the
+            // correctness set will name them; each set is annotated on its
+            // own below.
+            let roots = config.source_roots.iter().chain(&candidates);
+            let files = crate::util::iter_rust_files(&roots.cloned().collect::<Vec<_>>());
             let mut extracting = crate::runs::phase("source-facts");
             extracting.detail(format!("{} files", files.len()));
             extraction.extract(&files)?;
