@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::env;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,15 +18,17 @@ static HELPER_BINARIES: OnceLock<Mutex<BinaryCache>> = OnceLock::new();
 pub(super) fn rust_facts_for_files(
     config: &LensConfig,
     files: &[PathBuf],
-    targets: &[CargoTarget],
+    targets: &CargoTargets,
 ) -> Result<Vec<FileFacts>> {
     let roots = targets
+        .targets
         .iter()
         .map(|target| target.src_path.clone())
         .collect::<Vec<_>>();
     let mut facts: Vec<FileFacts> =
         helper_json_for_files(config, files, "rust_facts", "Rust fact extraction", &roots)?;
-    for fact in &mut facts {
+    let paths = DocumentationPaths::new(&facts);
+    for (fact, path) in facts.iter_mut().zip(&paths.facts) {
         let metadata = target_metadata(config, &fact.path, targets);
         fact.target_kind = metadata.target_kind;
         fact.entrypoint_kind = metadata.entrypoint_kind;
@@ -42,19 +44,14 @@ pub(super) fn rust_facts_for_files(
             fact.package_name, fact.target_name, fact.module_key
         );
         fact.identity_backend = metadata.identity_backend;
-        documentation_target_scope(fact, targets);
+        documentation_target_scope(fact, &targets.documentation_roots(path));
     }
-    mark_documentation_scopes(&mut facts);
+    mark_documentation_scopes(&mut facts, &paths);
     mark_test_module_findings(&mut facts);
     Ok(facts)
 }
 
-fn documentation_target_scope(fact: &mut FileFacts, targets: &[CargoTarget]) {
-    let path = documentation_path(&fact.path);
-    let roots = targets
-        .iter()
-        .filter(|target| documentation_path(&target.src_path.to_string_lossy()) == path)
-        .collect::<Vec<_>>();
+fn documentation_target_scope(fact: &mut FileFacts, roots: &[&CargoTarget]) {
     fact.is_crate_root = roots.iter().any(|target| {
         matches!(
             target.kind.as_str(),
@@ -86,38 +83,78 @@ fn documentation_target_scope(fact: &mut FileFacts, targets: &[CargoTarget]) {
     }
 }
 
-fn mark_documentation_scopes(facts: &mut [FileFacts]) {
+/// The documentation path of every fact and of every module file it mounts,
+/// canonicalised once; positions follow the facts and their `module_files`.
+struct DocumentationPaths {
+    facts: Vec<String>,
+    modules: Vec<Vec<String>>,
+}
+
+impl DocumentationPaths {
+    fn new(facts: &[FileFacts]) -> Self {
+        let modules = |fact: &FileFacts| {
+            let files = fact.graph.module_files.iter();
+            files
+                .map(|module| documentation_path(&module.path))
+                .collect()
+        };
+        Self {
+            facts: facts
+                .iter()
+                .map(|fact| documentation_path(&fact.path))
+                .collect(),
+            modules: facts.iter().map(modules).collect(),
+        }
+    }
+
+    /// Each fact with its own path and its module files paired with theirs.
+    fn mounts<'s, 'f>(
+        &'s self,
+        facts: &'f [FileFacts],
+    ) -> impl Iterator<Item = (&'f FileFacts, &'s str, &'s [String])> {
+        let paths = self.facts.iter().zip(&self.modules);
+        facts
+            .iter()
+            .zip(paths)
+            .map(|(fact, (path, modules))| (fact, path.as_str(), modules.as_slice()))
+    }
+}
+
+fn mark_documentation_scopes(facts: &mut [FileFacts], paths: &DocumentationPaths) {
     let tests = documentation_paths(
         facts,
+        paths,
         |fact| fact.graph.documentation_test_scope,
         |module| module.documentation_test_scope,
     );
-    let mounts = ambiguous_documentation_mounts(facts, &tests);
-    for fact in facts.iter_mut() {
-        fact.graph.documentation_mount_ambiguous |=
-            mounts.contains(&documentation_path(&fact.path));
+    let mounts = ambiguous_documentation_mounts(facts, paths, &tests);
+    for (fact, path) in facts.iter_mut().zip(&paths.facts) {
+        fact.graph.documentation_mount_ambiguous |= mounts.contains(path.as_str());
     }
     let ambiguous = documentation_paths(
         facts,
+        paths,
         |fact| fact.graph.documentation_mount_ambiguous,
         |_| false,
     );
     let hidden = documentation_paths(
         facts,
+        paths,
         |fact| fact.graph.documentation_hidden,
         |module| module.documentation_hidden,
     );
     let unknown = documentation_paths(
         facts,
+        paths,
         |fact| fact.graph.documentation_scope_unknown,
         |module| module.documentation_scope_unknown,
     );
-    for fact in facts {
-        let path = documentation_path(&fact.path);
-        fact.graph.documentation_hidden |= hidden.contains(&path);
-        fact.graph.documentation_mount_ambiguous |= ambiguous.contains(&path);
-        fact.graph.documentation_test_scope |= tests.contains(&path);
-        if (unknown.contains(&path) || fact.graph.documentation_mount_ambiguous)
+    for (fact, path) in facts.iter_mut().zip(&paths.facts) {
+        let path = path.as_str();
+        fact.graph.documentation_hidden |= hidden.contains(path);
+        fact.graph.documentation_mount_ambiguous |= ambiguous.contains(path);
+        fact.graph.documentation_test_scope |= tests.contains(path);
+        if (unknown.contains(path) || fact.graph.documentation_mount_ambiguous)
             && !fact.graph.documentation_scope_unknown
         {
             fact.graph.documentation_scope_unknown = true;
@@ -138,23 +175,24 @@ fn documentation_path(path: &str) -> String {
 }
 /// Files mounted more than once (as a Cargo root or a module), unless every
 /// mount is test-only: then the file is test code whichever mount compiles it.
-fn ambiguous_documentation_mounts(
+fn ambiguous_documentation_mounts<'a>(
     facts: &[FileFacts],
-    tests: &std::collections::BTreeSet<String>,
-) -> std::collections::BTreeSet<String> {
+    paths: &'a DocumentationPaths,
+    tests: &BTreeSet<&str>,
+) -> BTreeSet<&'a str> {
     // Path -> (mount count, whether every mount is test-only).
-    let mut mounts = std::collections::BTreeMap::<String, (usize, bool)>::new();
-    let mut mount = |path: &str, test_only: bool| {
-        let entry = mounts.entry(documentation_path(path)).or_insert((0, true));
+    let mut mounts = BTreeMap::<&str, (usize, bool)>::new();
+    let mut mount = |path: &'a str, test_only: bool| {
+        let entry = mounts.entry(path).or_insert((0, true));
         *entry = (entry.0 + 1, entry.1 && test_only);
     };
-    for fact in facts {
+    for (fact, path, modules) in paths.mounts(facts) {
         if !fact.graph.documentation_cargo_roots.is_empty() {
-            mount(&fact.path, fact.graph.documentation_test_scope);
+            mount(path, fact.graph.documentation_test_scope);
         }
-        let parent_test = tests.contains(&documentation_path(&fact.path));
-        for module in &fact.graph.module_files {
-            mount(&module.path, parent_test || module.documentation_test_scope);
+        let parent_test = tests.contains(path);
+        for (module, module_path) in fact.graph.module_files.iter().zip(modules) {
+            mount(module_path, parent_test || module.documentation_test_scope);
         }
     }
     mounts
@@ -164,63 +202,71 @@ fn ambiguous_documentation_mounts(
         .collect()
 }
 
-fn documentation_paths(
+/// Paths of the facts that satisfy `root`, closed over the module files that
+/// satisfy `link` or are mounted by a file already in the set.
+fn documentation_paths<'a>(
     facts: &[FileFacts],
+    paths: &'a DocumentationPaths,
     root: fn(&FileFacts) -> bool,
     link: fn(&crate::facts::ModuleFileFact) -> bool,
-) -> std::collections::BTreeSet<String> {
-    let mut paths = facts
-        .iter()
-        .filter(|fact| root(fact))
-        .map(|fact| documentation_path(&fact.path))
-        .collect::<std::collections::BTreeSet<_>>();
+) -> BTreeSet<&'a str> {
+    let mut found = paths
+        .mounts(facts)
+        .filter(|(fact, _, _)| root(fact))
+        .map(|(_, path, _)| path)
+        .collect::<BTreeSet<_>>();
     loop {
-        let discovered = facts
-            .iter()
-            .flat_map(|fact| {
-                fact.graph
-                    .module_files
-                    .iter()
-                    .filter(|module| {
-                        link(module) || paths.contains(&documentation_path(&fact.path))
-                    })
-                    .map(|module| documentation_path(&module.path))
+        let discovered = paths
+            .mounts(facts)
+            .flat_map(|(fact, path, modules)| {
+                let parent = found.contains(path);
+                let files = fact.graph.module_files.iter().zip(modules);
+                files
+                    .filter(move |(module, _)| parent || link(module))
+                    .map(|(_, module_path)| module_path.as_str())
             })
-            .collect::<std::collections::BTreeSet<_>>();
-        let additions = discovered.difference(&paths).cloned().collect::<Vec<_>>();
+            .collect::<BTreeSet<_>>();
+        let additions = discovered.difference(&found).copied().collect::<Vec<_>>();
         if additions.is_empty() {
-            return paths;
+            return found;
         }
-        paths.extend(additions);
+        found.extend(additions);
     }
 }
 
+/// Marks the quality findings of files in a test module of their package, or
+/// in a module below one, as test code.
 fn mark_test_module_findings(facts: &mut [FileFacts]) {
-    let test_modules = facts
-        .iter()
-        .flat_map(|fact| {
-            fact.graph
-                .module_files
-                .iter()
-                .filter(|module| module.test_code)
-                .map(|module| (fact.package_name.clone(), module.module_key.clone()))
-        })
-        .collect::<Vec<_>>();
+    let mut test_modules = HashMap::<String, HashSet<String>>::new();
+    for fact in facts.iter() {
+        for module in fact
+            .graph
+            .module_files
+            .iter()
+            .filter(|module| module.test_code)
+        {
+            let modules = test_modules.entry(fact.package_name.clone()).or_default();
+            modules.insert(module.module_key.clone());
+        }
+    }
     for fact in facts {
-        let is_test_module = test_modules.iter().any(|(package, module)| {
-            fact.package_name == *package
-                && (fact.module_key == *module
-                    || fact
-                        .module_key
-                        .strip_prefix(module)
-                        .is_some_and(|suffix| suffix.starts_with("::")))
-        });
-        if is_test_module {
+        let Some(modules) = test_modules.get(&fact.package_name) else {
+            continue;
+        };
+        if module_and_ancestors(&fact.module_key).any(|module| modules.contains(module)) {
             for finding in &mut fact.items.quality_findings {
                 finding.test_code = true;
             }
         }
     }
+}
+
+/// `key` and every prefix of it that is followed by `::`.
+fn module_and_ancestors(key: &str) -> impl Iterator<Item = &str> {
+    let ancestors = (0..key.len())
+        .filter(|&end| key.is_char_boundary(end) && key[end..].starts_with("::"))
+        .map(|end| &key[..end]);
+    std::iter::once(key).chain(ancestors)
 }
 
 pub(crate) fn ast_clone_facts_for_files(
@@ -341,7 +387,7 @@ struct TargetMetadata {
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct CargoTarget {
+struct CargoTarget {
     src_path: PathBuf,
     manifest_dir: PathBuf,
     package_name: String,
@@ -350,32 +396,99 @@ pub(super) struct CargoTarget {
     identity_backend: String,
 }
 
+/// Cargo targets in order, with each source path canonicalised once.
+pub(super) struct CargoTargets {
+    targets: Vec<CargoTarget>,
+    /// `path_key` of a source path -> the first target with it.
+    by_key: HashMap<String, usize>,
+    /// `documentation_path` of a source path -> its targets, in order.
+    by_documentation_path: HashMap<String, Vec<usize>>,
+    /// Manifest directory -> the last target declared there.
+    by_manifest_dir: HashMap<PathBuf, usize>,
+    /// Package name -> its targets, in order.
+    by_package: HashMap<String, Vec<usize>>,
+}
+
+impl CargoTargets {
+    fn new(targets: Vec<CargoTarget>) -> Self {
+        let mut index = Self {
+            targets: Vec::new(),
+            by_key: HashMap::new(),
+            by_documentation_path: HashMap::new(),
+            by_manifest_dir: HashMap::new(),
+            by_package: HashMap::new(),
+        };
+        for (position, target) in targets.iter().enumerate() {
+            let source = target.src_path.to_string_lossy();
+            index
+                .by_key
+                .entry(path_key(&target.src_path))
+                .or_insert(position);
+            let documented = index
+                .by_documentation_path
+                .entry(documentation_path(&source));
+            documented.or_default().push(position);
+            index
+                .by_manifest_dir
+                .insert(target.manifest_dir.clone(), position);
+            let package = index.by_package.entry(target.package_name.clone());
+            package.or_default().push(position);
+        }
+        index.targets = targets;
+        index
+    }
+
+    fn at<'a>(
+        &'a self,
+        positions: Option<&'a Vec<usize>>,
+    ) -> impl Iterator<Item = &'a CargoTarget> {
+        positions
+            .into_iter()
+            .flatten()
+            .map(|&position| &self.targets[position])
+    }
+
+    /// The targets whose source path is the file at `documentation_path`.
+    fn documentation_roots(&self, documentation_path: &str) -> Vec<&CargoTarget> {
+        self.at(self.by_documentation_path.get(documentation_path))
+            .collect()
+    }
+
+    /// The first target whose source path has this `path_key`.
+    fn with_key(&self, key: &str) -> Option<&CargoTarget> {
+        self.by_key
+            .get(key)
+            .map(|&position| &self.targets[position])
+    }
+
+    /// The last target declared in the manifest directory `owner`.
+    fn in_manifest_dir(&self, owner: &Path) -> Option<&CargoTarget> {
+        let position = self.by_manifest_dir.get(owner)?;
+        Some(&self.targets[*position])
+    }
+
+    fn of_package(&self, package_name: &str) -> impl Iterator<Item = &CargoTarget> {
+        self.at(self.by_package.get(package_name))
+    }
+}
+
 fn target_metadata(
     config: &LensConfig,
     path: &str,
-    cargo_targets: &[CargoTarget],
+    cargo_targets: &CargoTargets,
 ) -> TargetMetadata {
     let absolute_path = canonical_or_original(&resolve_project_path(
         PathBuf::from(path),
         &config.project_root,
     ));
-    let absolute = path_key(&absolute_path);
-    if let Some(target) = cargo_targets
-        .iter()
-        .find(|target| path_key(&target.src_path) == absolute)
-    {
+    if let Some(target) = cargo_targets.with_key(&path_key(&absolute_path)) {
         return target_metadata_for_target(target, &target.kind);
     }
     let owner = crate::config::nearest_manifest(&absolute_path)
         .and_then(|manifest| manifest.parent().map(canonical_or_original));
-    if let Some(package) = cargo_targets
-        .iter()
-        .filter(|target| owner.as_ref() == Some(&target.manifest_dir))
-        .max_by_key(|target| target.manifest_dir.components().count())
-    {
+    if let Some(package) = owner.and_then(|owner| cargo_targets.in_manifest_dir(&owner)) {
         let candidate_targets = cargo_targets
-            .iter()
-            .filter(|target| target.package_name == package.package_name)
+            .of_package(&package.package_name)
             .filter(|target| {
                 target
                     .src_path
@@ -433,9 +546,9 @@ fn target_metadata_for_target(target: &CargoTarget, kind: &str) -> TargetMetadat
     }
 }
 
-pub(super) fn cargo_targets(config: &LensConfig) -> Vec<CargoTarget> {
+pub(super) fn cargo_targets(config: &LensConfig) -> CargoTargets {
     if config.cargo_metadata.is_none() && config.source_metadata.is_empty() {
-        return manifest_targets(config);
+        return CargoTargets::new(manifest_targets(config));
     }
     let mut targets = config
         .cargo_metadata
@@ -467,7 +580,7 @@ pub(super) fn cargo_targets(config: &LensConfig) -> Vec<CargoTarget> {
         .collect::<Vec<_>>();
     targets.sort();
     targets.dedup();
-    targets
+    CargoTargets::new(targets)
 }
 
 fn manifest_targets(config: &LensConfig) -> Vec<CargoTarget> {

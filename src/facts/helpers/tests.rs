@@ -108,3 +108,96 @@ fn same_named_helpers_from_different_manifests_have_isolated_executables() -> an
     }
     Ok(())
 }
+
+#[test]
+fn indexed_targets_keep_order_ties_path_forms_and_fallbacks() -> anyhow::Result<()> {
+    use super::{CargoTarget, CargoTargets, documentation_path, target_metadata};
+    let (root, config) = crate::test_support::source_project(Some(""))?;
+    let base = crate::util::canonical_or_original(root.path());
+    std::fs::write(base.join("Cargo.toml"), "")?;
+    std::fs::write(base.join("src/inner.rs"), "")?;
+    let target = |src: &str, package: &str, name: &str, kind: &str| CargoTarget {
+        src_path: base.join(src),
+        manifest_dir: base.clone(),
+        package_name: package.into(),
+        target_name: name.into(),
+        kind: kind.into(),
+        identity_backend: "cargo_metadata".into(),
+    };
+    let targets = CargoTargets::new(vec![
+        target("src/../src/lib.rs", "first", "lib", "lib"),
+        target("src/lib.rs", "second", "suite", "test"),
+        target("bin/MISSING.rs", "second", "gone", "bin"),
+    ]);
+    let path = |relative: &str| base.join(relative).to_string_lossy().into_owned();
+    let names = |targets: Vec<&CargoTarget>| {
+        let names = targets.iter().map(|target| target.target_name.clone());
+        names.collect::<Vec<_>>()
+    };
+    // The canonical source path matches; the first target with it wins.
+    let lib = target_metadata(&config, &path("src/lib.rs"), &targets);
+    assert_eq!(
+        (lib.package_name, lib.target_kind),
+        ("first".into(), "lib".into())
+    );
+    let roots = targets.documentation_roots(&documentation_path(&path("src/lib.rs")));
+    assert_eq!(names(roots), ["lib", "suite"]);
+    // A path that cannot be canonicalised keeps its own form: the Cargo path
+    // key ignores case, the documentation path does not.
+    let missing = path("bin/missing.rs");
+    assert_eq!(
+        target_metadata(&config, &missing, &targets).target_name,
+        "gone"
+    );
+    assert!(names(targets.documentation_roots(&documentation_path(&missing))).is_empty());
+    // A module file belongs to the last target of its manifest directory, and
+    // to the one target of that package whose directory contains it.
+    let inner = target_metadata(&config, &path("src/inner.rs"), &targets);
+    assert_eq!(
+        (inner.package_name, inner.target_name),
+        ("second".into(), "suite".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn test_modules_mark_their_descendants_in_the_same_package_only() {
+    let fact = |package: &str, module_key: &str| {
+        let mut fact = FileFacts::test_fact(&format!("src/{module_key}.rs"), module_key);
+        fact.package_name = package.into();
+        fact.items
+            .quality_findings
+            .push(crate::facts::QualityFindingFact {
+                rule_id: "rule".into(),
+                kind: "kind".into(),
+                line: 1,
+                message: String::new(),
+                test_code: false,
+            });
+        fact
+    };
+    let mut facts = vec![
+        fact("p", "a"),
+        fact("p", "a::tests"),
+        fact("p", "a::tests::deep"),
+        fact("p", "a::testsuite"),
+        fact("q", "a::tests"),
+    ];
+    facts[0]
+        .graph
+        .module_files
+        .push(crate::facts::ModuleFileFact {
+            module_key: "a::tests".into(),
+            path: "src/a/tests.rs".into(),
+            test_code: true,
+            documentation_hidden: false,
+            documentation_test_scope: false,
+            documentation_scope_unknown: false,
+        });
+    super::mark_test_module_findings(&mut facts);
+    let marked = facts
+        .iter()
+        .map(|fact| fact.items.quality_findings[0].test_code)
+        .collect::<Vec<_>>();
+    assert_eq!(marked, [false, true, true, false, false]);
+}
