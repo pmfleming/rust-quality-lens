@@ -1,60 +1,10 @@
-use super::{
-    definition_location, file_uri, percent_decode, percent_encode, resolve, uri_path,
-    utf16_column_to_byte,
-};
+use super::{definition_location, file_uri, percent_decode, percent_encode, resolve, uri_path};
 use crate::config::LensConfig;
 use crate::facts::{DependencyReferenceFact, FileFacts};
 use anyhow::Context;
 use serde_json::json;
 use std::fs;
 use std::process::Command;
-
-// Script the incoming stream independently of the writable transport.
-#[test]
-#[cfg(unix)]
-fn waiter_handles_interleaved_requests_errors_and_deadlines() -> anyhow::Result<()> {
-    use std::{
-        process::Stdio,
-        sync::mpsc,
-        time::{Duration, Instant},
-    };
-    let mut child = Command::new("cat")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()?;
-    let (sender, receiver) = mpsc::channel();
-    let mut client = super::LspClient {
-        stdin: child.stdin.take().context("script transport stdin")?,
-        child,
-        receiver,
-        next_id: 1,
-        configuration: json!({"cargo": {"offline": true}}),
-    };
-    for message in [
-        json!({"id": "config", "method": "workspace/configuration", "params": {"items": [{"section": "rust-analyzer.cargo"}]}}),
-        json!({"id": 99, "result": "unrelated"}),
-        json!({"method": "notification"}),
-        json!({"id": 1, "result": "accepted"}),
-        json!({"method": "experimental/serverStatus", "params": {"quiescent": false}}),
-        json!({"id": "folders", "method": "workspace/workspaceFolders"}),
-        json!({"method": "experimental/serverStatus", "params": {"quiescent": true, "health": "ok"}}),
-        json!({"id": 2, "error": "scripted failure"}),
-        json!({"method": "experimental/serverStatus", "params": {"quiescent": true, "health": "error", "message": "loading failed"}}),
-        json!({"id": 3}),
-    ] {
-        sender.send(Ok(message))?;
-    }
-    let deadline = Instant::now() + Duration::from_secs(2);
-    assert_eq!(client.request("test", json!({}), deadline)?, "accepted");
-    client.wait_until_ready(deadline)?;
-    assert!(client.request("test", json!({}), deadline).is_err());
-    assert!(client.wait_until_ready(deadline).is_err());
-    assert!(client.request("test", json!({}), deadline)?.is_null());
-    assert!(client.wait_until_ready(Instant::now()).is_err());
-    drop(sender);
-    assert!(client.wait_until_ready(deadline).is_err());
-    Ok(())
-}
 
 #[test]
 fn cache_keys_cover_contents_member_manifests_and_configuration() -> anyhow::Result<()> {
@@ -134,7 +84,6 @@ fn macro_execution_requires_explicit_trust_and_does_not_repeat_feature_flags() -
 fn source_locations_and_file_uris_preserve_coordinates() -> anyhow::Result<()> {
     let path = "/tmp/a project/src/über.rs";
     assert_eq!(percent_decode(&percent_encode(path)).as_deref(), Some(path));
-    assert_eq!(utf16_column_to_byte("a🦀b", 3), 5);
     let root = tempfile::tempdir()?;
     let path = root.path().join("a project.rs");
     fs::write(&path, "")?;

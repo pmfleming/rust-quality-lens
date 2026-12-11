@@ -2,7 +2,6 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -11,12 +10,16 @@ use crate::config::{LensConfig, SemanticIdentityMode};
 use crate::facts::{DependencyReferenceFact, FileFacts, ResolvedDependencyFact};
 use crate::util::{canonical_key, lock_file, normalize_slashes};
 
+mod candidates;
 mod definitions;
 pub(crate) mod expansion;
 mod lsp;
 mod project;
+use candidates::semantic_candidates;
 use definitions::{DefinitionIndex, resolved_definitions};
-use lsp::{DefinitionLocation, LspClient, analyzer_configuration, file_uri, uri_path};
+use lsp::{
+    Answer, DefinitionLocation, LspClient, Position, analyzer_configuration, file_uri, uri_path,
+};
 #[cfg(test)]
 use lsp::{definition_location, percent_decode, percent_encode};
 use project::detached_rust_project;
@@ -179,12 +182,12 @@ fn resolve_inner(
         }
     };
     let mut querying = crate::runs::phase("semantic-queries");
-    let path_index = DefinitionIndex::new(config, facts);
+    let mut path_index = DefinitionIndex::new(config, facts);
     let counts = resolve_candidates(
         config,
         facts,
         candidates,
-        &path_index,
+        &mut path_index,
         &mut client,
         deadline,
     );
@@ -282,20 +285,6 @@ impl ResolutionCounts {
     }
 }
 
-fn semantic_candidates(facts: &[FileFacts]) -> Vec<Vec<DependencyReferenceFact>> {
-    facts
-        .iter()
-        .map(|fact| {
-            fact.graph
-                .dependency_references
-                .iter()
-                .filter(|reference| is_semantic_candidate(&reference.raw_path, fact, facts))
-                .cloned()
-                .collect()
-        })
-        .collect()
-}
-
 fn restore_cache(
     config: &LensConfig,
     facts: &mut [FileFacts],
@@ -327,47 +316,42 @@ fn unavailable_summary(
     enforce_required(config, summary)
 }
 
+/// Resolves every candidate through `client`, requests pipelined, and
+/// records the results in reference order.
 fn resolve_candidates(
     config: &LensConfig,
     facts: &mut [FileFacts],
     candidates: Vec<Vec<DependencyReferenceFact>>,
-    path_index: &DefinitionIndex,
+    path_index: &mut DefinitionIndex,
     client: &mut LspClient,
     deadline: Instant,
 ) -> ResolutionCounts {
+    let mut positions = Vec::new();
+    for (fact, references) in facts.iter().zip(&candidates) {
+        let uri = file_uri(&absolute_path(config, &fact.path));
+        positions.extend(references.iter().map(|reference| Position {
+            uri: uri.clone(),
+            line: reference.line.saturating_sub(1),
+            character: reference.column,
+        }));
+    }
+    let mut answers = client.definitions(&positions, deadline).into_iter();
     let mut counts = ResolutionCounts::default();
     for (fact, references) in facts.iter_mut().zip(candidates) {
-        let source_uri = file_uri(&absolute_path(config, &fact.path));
         fact.graph.resolved_dependencies = references
             .iter()
-            .map(|reference| {
-                resolve_reference(client, &source_uri, reference, path_index, deadline)
+            .zip(answers.by_ref())
+            .map(|(reference, answer)| match answer {
+                Answer::Located(locations) => {
+                    resolved_definitions(reference, locations, path_index)
+                }
+                Answer::Failed(error) => unresolved(reference, &format!("error: {error}")),
+                Answer::Skipped => unresolved(reference, "timeout"),
             })
             .inspect(|resolved| counts.record(resolved))
             .collect();
     }
     counts
-}
-
-fn resolve_reference(
-    client: &mut LspClient,
-    source_uri: &str,
-    reference: &DependencyReferenceFact,
-    path_index: &DefinitionIndex,
-    deadline: Instant,
-) -> ResolvedDependencyFact {
-    if Instant::now() >= deadline {
-        return unresolved(reference, "timeout");
-    }
-    match client.definition(
-        source_uri,
-        reference.line.saturating_sub(1),
-        reference.column,
-        deadline,
-    ) {
-        Ok(locations) => resolved_definitions(reference, locations, path_index),
-        Err(error) => unresolved(reference, &format!("error: {error}")),
-    }
 }
 
 fn enforce_required(
@@ -535,76 +519,6 @@ fn absolute_path(config: &LensConfig, path: impl AsRef<Path>) -> PathBuf {
     } else {
         config.project_root.join(path)
     }
-}
-
-fn reference_symbol(raw: &str) -> String {
-    raw.trim_end_matches("::*")
-        .trim_end_matches("::self")
-        .rsplit("::")
-        .next()
-        .unwrap_or(raw)
-        .to_string()
-}
-
-fn is_semantic_candidate(raw: &str, source: &FileFacts, facts: &[FileFacts]) -> bool {
-    let raw = raw.trim_start_matches("::").trim_end_matches("::*");
-    if matches!(raw, "crate" | "self" | "super") {
-        return false;
-    }
-    let first = raw.split("::").next().unwrap_or_default();
-    if matches!(first, "crate" | "self" | "super") {
-        return true;
-    }
-    let relative = format!("{}::{first}", source.module_key);
-    let local_module = facts
-        .iter()
-        .filter(|fact| {
-            fact.package_name == source.package_name && fact.target_name == source.target_name
-        })
-        .any(|fact| {
-            fact.module_key == relative || fact.module_key.split("::").next() == Some(first)
-        });
-    let workspace_library = facts.iter().any(|fact| {
-        fact.target_kind == "lib"
-            && fact.target_name.replace('-', "_") == first
-            && (fact.package_name != source.package_name
-                || fact.target_name != source.target_name
-                || fact.target_kind != source.target_kind)
-    });
-    // A declared child may be physically shared across targets and therefore
-    // have a different inventory module key. Ask the resolver, never guess its edge.
-    local_module || workspace_library || source.graph.child_modules.contains(&relative)
-}
-
-fn identifier_at(path: &Path, line: usize, character: usize) -> Option<String> {
-    let contents = fs::read_to_string(path).ok()?;
-    let line = contents.lines().nth(line)?;
-    let byte = utf16_column_to_byte(line, character);
-    let bytes = line.as_bytes();
-    let mut start = byte.min(bytes.len());
-    while start > 0 && is_ident_byte(bytes[start - 1]) {
-        start -= 1;
-    }
-    let mut end = byte.min(bytes.len());
-    while end < bytes.len() && is_ident_byte(bytes[end]) {
-        end += 1;
-    }
-    (start < end).then(|| line[start..end].to_string())
-}
-
-fn utf16_column_to_byte(line: &str, column: usize) -> usize {
-    let mut units = 0;
-    for (byte, character) in line.char_indices() {
-        if units >= column {
-            return byte;
-        }
-        units += character.len_utf16();
-    }
-    line.len()
-}
-
-fn is_ident_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 #[cfg(test)]

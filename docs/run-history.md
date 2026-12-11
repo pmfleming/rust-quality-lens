@@ -94,7 +94,7 @@ phase, tool or child command covered.
 | `facts-annotate` | files | Cargo target metadata and documentation scopes of one file set |
 | `semantic-identity` | cache hit or miss | identity resolution, including the two below |
 | `semantic-load` | `ready` or `unavailable` | starting rust-analyzer until the project is loaded |
-| `semantic-queries` | requests sent, how many timed out, how many were skipped at the deadline | the definition requests |
+| `semantic-queries` | requests sent, how many timed out, how many were skipped at the deadline | the definition requests, up to 64 waiting for their responses at once |
 | `publish` | rows | writing one tool's rows, separate from producing them |
 | `history-capture` | | reading back what a publication wrote, for run history |
 | `evidence-lock-wait`, `evidence-commit` | | waiting for and committing the evidence transaction |

@@ -134,6 +134,12 @@ content fingerprints cover declared `fingerprint_inputs` such as protocol XML.
 Feature selection is supplied once (`cargo.features = "all"`), not duplicated in
 Cargo extra arguments where it would prevent build-script loading.
 
+Definition requests are pipelined: up to 64 wait for their responses at once,
+responses are matched by id, requests the server sends in between are answered,
+and results are recorded in reference order. One absolute deadline covers loading
+and queries: a reference not yet sent when it passes is `timeout`, one still
+waiting fails as timed out, and every other reference keeps its own result.
+
 Definition responses retain all locations. A measured local origin takes priority
 over an external generator; the referenced symbol is associated with its local
 module rather than the generator's token. A file absent from the measured path

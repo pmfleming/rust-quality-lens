@@ -1,0 +1,189 @@
+//! Which dependency references need rust-analyzer: those that may name a
+//! module of the measured workspace rather than an external crate.
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use crate::facts::{DependencyReferenceFact, FileFacts};
+
+/// The references of each fact, in fact order, that need resolving.
+pub(super) fn semantic_candidates(facts: &[FileFacts]) -> Vec<Vec<DependencyReferenceFact>> {
+    let index = CandidateIndex::new(facts);
+    facts
+        .iter()
+        .map(|fact| {
+            fact.graph
+                .dependency_references
+                .iter()
+                .filter(|reference| index.is_candidate(&reference.raw_path, fact))
+                .cloned()
+                .collect()
+        })
+        .collect()
+}
+
+/// The module keys and library names of the measured files, looked up per
+/// reference instead of scanning every file for each one.
+struct CandidateIndex<'a> {
+    /// (package, target, module key) of every file.
+    module_keys: HashSet<(&'a str, &'a str, &'a str)>,
+    /// (package, target, first segment of the module key) of every file.
+    first_segments: HashSet<(&'a str, &'a str, &'a str)>,
+    /// The (package, target) owners of each library target, by the name a
+    /// path uses for it.
+    libraries: HashMap<String, BTreeSet<(&'a str, &'a str)>>,
+}
+
+impl<'a> CandidateIndex<'a> {
+    fn new(facts: &'a [FileFacts]) -> Self {
+        let mut index = Self {
+            module_keys: HashSet::new(),
+            first_segments: HashSet::new(),
+            libraries: HashMap::new(),
+        };
+        for fact in facts {
+            let owner = (fact.package_name.as_str(), fact.target_name.as_str());
+            let first = fact.module_key.split("::").next().unwrap_or_default();
+            index
+                .module_keys
+                .insert((owner.0, owner.1, fact.module_key.as_str()));
+            index.first_segments.insert((owner.0, owner.1, first));
+            if fact.target_kind == "lib" {
+                let name = fact.target_name.replace('-', "_");
+                index.libraries.entry(name).or_default().insert(owner);
+            }
+        }
+        index
+    }
+
+    fn is_candidate(&self, raw: &str, source: &FileFacts) -> bool {
+        let raw = raw.trim_start_matches("::").trim_end_matches("::*");
+        if matches!(raw, "crate" | "self" | "super") {
+            return false;
+        }
+        let first = raw.split("::").next().unwrap_or_default();
+        if matches!(first, "crate" | "self" | "super") {
+            return true;
+        }
+        let package = source.package_name.as_str();
+        let target = source.target_name.as_str();
+        let relative = format!("{}::{first}", source.module_key);
+        let local_module = self
+            .module_keys
+            .contains(&(package, target, relative.as_str()))
+            || self.first_segments.contains(&(package, target, first));
+        // Another library target of the workspace; a library does not name itself.
+        let workspace_library = self.libraries.get(first).is_some_and(|owners| {
+            source.target_kind != "lib" || owners.iter().any(|owner| *owner != (package, target))
+        });
+        // A declared child may be physically shared across targets and therefore
+        // have a different inventory module key. Ask the resolver, never guess its edge.
+        local_module || workspace_library || source.graph.child_modules.contains(&relative)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::semantic_candidates;
+    use crate::facts::{DependencyReferenceFact, FileFacts};
+
+    fn fact(package: &str, target: &str, kind: &str, module_key: &str) -> FileFacts {
+        let mut fact = FileFacts::test_fact(&format!("src/{module_key}.rs"), module_key);
+        fact.package_name = package.into();
+        fact.target_name = target.into();
+        fact.target_kind = kind.into();
+        fact
+    }
+
+    /// The rule the index answers, scanning every fact as resolution once did.
+    fn scanned(raw: &str, source: &FileFacts, facts: &[FileFacts]) -> bool {
+        let raw = raw.trim_start_matches("::").trim_end_matches("::*");
+        if matches!(raw, "crate" | "self" | "super") {
+            return false;
+        }
+        let first = raw.split("::").next().unwrap_or_default();
+        if matches!(first, "crate" | "self" | "super") {
+            return true;
+        }
+        let relative = format!("{}::{first}", source.module_key);
+        let local_module = facts
+            .iter()
+            .filter(|fact| {
+                fact.package_name == source.package_name && fact.target_name == source.target_name
+            })
+            .any(|fact| {
+                fact.module_key == relative || fact.module_key.split("::").next() == Some(first)
+            });
+        let workspace_library = facts.iter().any(|fact| {
+            fact.target_kind == "lib"
+                && fact.target_name.replace('-', "_") == first
+                && (fact.package_name != source.package_name
+                    || fact.target_name != source.target_name
+                    || fact.target_kind != source.target_kind)
+        });
+        local_module || workspace_library || source.graph.child_modules.contains(&relative)
+    }
+
+    /// Paths that are and are not candidates for the files of [`workspace`].
+    const RAWS: [&str; 15] = [
+        "crate",
+        "self::x",
+        "super::y",
+        "::crate::z",
+        "domain::model::Item",
+        "domain::*",
+        "hidden::Thing",
+        "model::Item",
+        "app::run",
+        "tool_kit::shared::Helper",
+        "tool-kit::x",
+        "shared::Helper",
+        "std::fmt",
+        "serde::Serialize",
+        "lib",
+    ];
+
+    /// Two packages with library and binary targets, each file referring to
+    /// every path of [`RAWS`].
+    fn workspace() -> Vec<FileFacts> {
+        let mut facts = vec![
+            fact("app", "app", "lib", "lib"),
+            fact("app", "app", "lib", "domain"),
+            fact("app", "app", "lib", "domain::model"),
+            fact("app", "app", "bin", "main"),
+            fact("app", "app-cli", "bin", "main"),
+            fact("tools", "tool-kit", "lib", "lib"),
+            fact("tools", "tool-kit", "lib", "shared"),
+        ];
+        facts[1].graph.child_modules.push("domain::hidden".into());
+        let reference = |raw: &&str| DependencyReferenceFact {
+            raw_path: (*raw).into(),
+            line: 1,
+            column: 0,
+        };
+        for fact in &mut facts {
+            fact.graph.dependency_references = RAWS.iter().map(reference).collect();
+        }
+        facts
+    }
+
+    fn raw_paths<'a>(
+        references: impl Iterator<Item = &'a DependencyReferenceFact>,
+    ) -> Vec<&'a str> {
+        references
+            .map(|reference| reference.raw_path.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn index_selects_what_a_scan_of_every_fact_selects() {
+        let facts = workspace();
+        let selected = semantic_candidates(&facts);
+        for (fact, candidates) in facts.iter().zip(&selected) {
+            let references = fact.graph.dependency_references.iter();
+            let expected =
+                references.filter(|reference| scanned(&reference.raw_path, fact, &facts));
+            assert_eq!(raw_paths(candidates.iter()), raw_paths(expected));
+        }
+        let chosen = selected.iter().map(Vec::len).sum::<usize>();
+        assert!(chosen > facts.len() && chosen < facts.len() * RAWS.len());
+    }
+}

@@ -21,6 +21,50 @@ pub(super) struct DefinitionLocation {
     pub(super) character: usize,
 }
 
+/// A place in a source file to ask the definition of.
+pub(super) struct Position {
+    pub(super) uri: String,
+    pub(super) line: usize,
+    pub(super) character: usize,
+}
+
+/// What a definition request produced.
+pub(super) enum Answer {
+    /// Not sent: the deadline had passed.
+    Skipped,
+    /// Sending or receiving failed, or the server answered with an error.
+    Failed(String),
+    /// The definitions the server named, possibly none.
+    Located(Vec<DefinitionLocation>),
+}
+
+/// How many definition requests may wait for their responses at once.
+/// rust-analyzer answers them on its worker threads.
+pub(super) const DEFINITION_WINDOW: usize = 64;
+
+/// The state of [`LspClient::definitions`]: an answer slot per position,
+/// the request ids still waiting with their slot, and the next to send.
+struct Pipeline {
+    answers: Vec<Option<Answer>>,
+    waiting: BTreeMap<u64, usize>,
+    next: usize,
+}
+
+fn definition_answer(message: &Value) -> Answer {
+    if !message["error"].is_null() {
+        return Answer::Failed(format!(
+            "rust-analyzer textDocument/definition error: {}",
+            message["error"]
+        ));
+    }
+    let result = message.get("result").unwrap_or(&Value::Null);
+    let locations = result
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(std::slice::from_ref(result));
+    Answer::Located(locations.iter().filter_map(definition_location).collect())
+}
+
 type LspReceiver = Receiver<Result<Value, String>>;
 type LspTransport = (Child, ChildStdin, LspReceiver);
 
@@ -174,28 +218,81 @@ impl LspClient {
         )
     }
 
-    pub(super) fn definition(
-        &mut self,
-        uri: &str,
-        line: usize,
-        character: usize,
-        deadline: Instant,
-    ) -> Result<Vec<DefinitionLocation>> {
-        let result = self.request(
-            "textDocument/definition",
-            json!({
-                "textDocument": {"uri": uri},
-                "position": {"line": line, "character": character},
-            }),
-            deadline,
-        )?;
-        Ok(result
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or(std::slice::from_ref(&result))
-            .iter()
-            .filter_map(definition_location)
-            .collect())
+    /// Asks where each of `positions` is defined, with at most
+    /// [`DEFINITION_WINDOW`] requests waiting for their responses at once,
+    /// and answers in the order of `positions`. A request that cannot be sent
+    /// before `deadline` is [`Answer::Skipped`]; one still waiting at the
+    /// deadline fails as timed out. Requests the server sends meanwhile are
+    /// answered.
+    pub(super) fn definitions(&mut self, positions: &[Position], deadline: Instant) -> Vec<Answer> {
+        let mut pipeline = Pipeline {
+            answers: positions.iter().map(|_| None).collect(),
+            waiting: BTreeMap::new(),
+            next: 0,
+        };
+        while pipeline.next < positions.len() || !pipeline.waiting.is_empty() {
+            self.send_window(positions, deadline, &mut pipeline);
+            if !pipeline.waiting.is_empty() {
+                self.receive_answer(deadline, &mut pipeline);
+            }
+        }
+        let answers = pipeline.answers.into_iter();
+        answers
+            .map(|answer| answer.unwrap_or(Answer::Skipped))
+            .collect()
+    }
+
+    fn send_window(&mut self, positions: &[Position], deadline: Instant, pipeline: &mut Pipeline) {
+        while pipeline.waiting.len() < DEFINITION_WINDOW && pipeline.next < positions.len() {
+            if Instant::now() >= deadline {
+                // Unsent requests stay `None`, which is `Skipped`.
+                pipeline.next = positions.len();
+                return;
+            }
+            let index = pipeline.next;
+            pipeline.next += 1;
+            let position = &positions[index];
+            let id = self.next_id;
+            self.next_id += 1;
+            let request = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "textDocument/definition",
+                "params": {
+                    "textDocument": {"uri": position.uri},
+                    "position": {"line": position.line, "character": position.character},
+                },
+            });
+            match self.send(&request) {
+                Ok(()) => {
+                    pipeline.waiting.insert(id, index);
+                }
+                Err(error) => pipeline.answers[index] = Some(Answer::Failed(error.to_string())),
+            }
+        }
+    }
+
+    /// Takes one message: a response settles its request; a failure to
+    /// receive, or to answer a server request, fails the oldest waiting one.
+    fn receive_answer(&mut self, deadline: Instant, pipeline: &mut Pipeline) {
+        let failure = match self.receive(deadline, "request") {
+            Ok(message) if message.get("method").is_none() => {
+                let id = message["id"].as_u64();
+                if let Some(index) = id.and_then(|id| pipeline.waiting.remove(&id)) {
+                    pipeline.answers[index] = Some(definition_answer(&message));
+                }
+                return;
+            }
+            Ok(message) if message.get("id").is_some() => match self.respond_to_server(&message) {
+                Ok(()) => return,
+                Err(error) => error,
+            },
+            Ok(_) => return,
+            Err(error) => error,
+        };
+        if let Some((_, index)) = pipeline.waiting.pop_first() {
+            pipeline.answers[index] = Some(Answer::Failed(failure.to_string()));
+        }
     }
 
     pub(super) fn request(
@@ -433,3 +530,6 @@ pub(super) fn percent_decode(value: &str) -> Option<String> {
     }
     String::from_utf8(decoded).ok()
 }
+
+#[cfg(all(test, unix))]
+mod tests;
