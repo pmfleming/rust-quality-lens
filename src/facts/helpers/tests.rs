@@ -202,3 +202,33 @@ fn test_modules_mark_their_descendants_in_the_same_package_only() {
         .collect::<Vec<_>>();
     assert_eq!(marked, [false, true, true, false, false]);
 }
+
+#[test]
+fn one_extraction_serves_sets_annotated_on_their_own() -> anyhow::Result<()> {
+    let (root, config) = crate::test_support::source_project(Some("#[cfg(test)]\nmod tests;\n"))?;
+    let lib = root.path().join("src/lib.rs");
+    let tests = root.path().join("src/tests.rs");
+    std::fs::write(
+        &tests,
+        "fn check(value: Option<u8>) -> u8 { value.unwrap() }\n",
+    )?;
+    let targets = super::CargoTargets::new(Vec::new());
+    let mut extraction = super::Extraction::new(&config, &targets);
+    extraction.extract(&[lib.clone(), tests.clone()])?;
+    // Later sets reuse the records of that pass instead of reading again.
+    std::fs::remove_file(&tests)?;
+    let alone = extraction.annotated(std::slice::from_ref(&tests))?;
+    let both = extraction.annotated(&[lib, tests])?;
+    assert_eq!(alone[0].parse_status, "ok");
+    // The test module is known as one only in the set that mounts it.
+    let test_code = |facts: &[FileFacts], index: usize| {
+        let findings = &facts[index].items.quality_findings;
+        findings
+            .iter()
+            .map(|finding| finding.test_code)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(test_code(&alone, 0), [false]);
+    assert_eq!(test_code(&both, 1), [true]);
+    Ok(())
+}

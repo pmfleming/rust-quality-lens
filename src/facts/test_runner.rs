@@ -18,7 +18,24 @@ pub(crate) struct TestStatus {
     pub(crate) stderr_tail: Option<String>,
 }
 
-pub(crate) fn correctness_paths(config: &LensConfig, source_facts: &[FileFacts]) -> Vec<String> {
+/// Correctness inputs known before any source facts: top-level test, bench
+/// and example files, and the project's Cargo targets of those kinds.
+pub(crate) fn correctness_candidates(config: &LensConfig) -> Vec<String> {
+    let mut paths = Vec::new();
+    for extra in ["tests", "benches", "examples"] {
+        paths.extend(top_level_rust_files(&config.project_root.join(extra)));
+    }
+    paths.extend(cargo_target_paths(config));
+    paths
+}
+
+/// The source roots, the test modules the source facts mount, and
+/// `candidates` from [`correctness_candidates`], in that order.
+pub(crate) fn correctness_paths(
+    config: &LensConfig,
+    candidates: &[String],
+    source_facts: &[FileFacts],
+) -> Vec<String> {
     let mut paths = config.source_roots.clone();
     paths.extend(source_facts.iter().flat_map(|fact| {
         fact.graph
@@ -27,10 +44,7 @@ pub(crate) fn correctness_paths(config: &LensConfig, source_facts: &[FileFacts])
             .filter(|module| module.test_code)
             .map(|module| module.path.clone())
     }));
-    for extra in ["tests", "benches", "examples"] {
-        paths.extend(top_level_rust_files(&config.project_root.join(extra)));
-    }
-    paths.extend(cargo_target_paths(config));
+    paths.extend(candidates.iter().cloned());
     dedupe(paths)
 }
 
@@ -231,7 +245,9 @@ fn test_status(status: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{correctness_paths, parse_cargo_test_statuses, run_status, run_tests};
+    use super::{
+        correctness_candidates, correctness_paths, parse_cargo_test_statuses, run_status, run_tests,
+    };
     use crate::config::LensConfig;
     use crate::facts::{FileFacts, ModuleFileFact};
     use crate::util::normalize_slashes;
@@ -274,7 +290,7 @@ path = "tests/integration.rs"
             documentation_test_scope: false,
             documentation_scope_unknown: false,
         });
-        let paths = correctness_paths(&config, &[source_fact]);
+        let paths = correctness_paths(&config, &correctness_candidates(&config), &[source_fact]);
         assert!(
             paths
                 .iter()

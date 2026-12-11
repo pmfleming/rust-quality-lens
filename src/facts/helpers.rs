@@ -15,18 +15,76 @@ use crate::util::{absolutize, canonical_or_original, normalize_slashes, resolve_
 type BinaryCache = HashMap<(PathBuf, String), PathBuf>;
 static HELPER_BINARIES: OnceLock<Mutex<BinaryCache>> = OnceLock::new();
 
-pub(super) fn rust_facts_for_files(
+/// Rust facts from the helper, kept by the path string it was given, so one
+/// helper pass can serve several file sets. A file's record depends only on
+/// the file, the crate roots and the source roots, never on the other files
+/// in the pass.
+pub(super) struct Extraction<'a> {
+    config: &'a LensConfig,
+    targets: &'a CargoTargets,
+    roots: Vec<PathBuf>,
+    raw: HashMap<String, FileFacts>,
+}
+
+impl<'a> Extraction<'a> {
+    pub(super) fn new(config: &'a LensConfig, targets: &'a CargoTargets) -> Self {
+        let roots = targets.targets.iter().map(|target| target.src_path.clone());
+        Self {
+            config,
+            targets,
+            roots: roots.collect(),
+            raw: HashMap::new(),
+        }
+    }
+
+    /// Runs the helper once over the files not extracted yet.
+    pub(super) fn extract(&mut self, files: &[PathBuf]) -> Result<()> {
+        let mut pending = HashSet::new();
+        let missing = files
+            .iter()
+            .filter(|file| {
+                let key = normalize_slashes(file);
+                !self.raw.contains_key(&key) && pending.insert(key)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let label = "Rust fact extraction";
+        let facts: Vec<FileFacts> =
+            helper_json_for_files(self.config, &missing, "rust_facts", label, &self.roots)?;
+        anyhow::ensure!(
+            facts.len() == missing.len(),
+            "rust_facts returned {} records for {} files",
+            facts.len(),
+            missing.len()
+        );
+        let keys = missing.iter().map(normalize_slashes);
+        self.raw.extend(keys.zip(facts));
+        Ok(())
+    }
+
+    /// The facts of `files`, in order, annotated as one set; extracts any
+    /// file not extracted yet.
+    pub(super) fn annotated(&mut self, files: &[PathBuf]) -> Result<Vec<FileFacts>> {
+        self.extract(files)?;
+        let facts = files
+            .iter()
+            .map(|file| {
+                let fact = self.raw.get(&normalize_slashes(file));
+                fact.cloned()
+                    .context("extracted Rust facts are missing a file")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(annotate(self.config, facts, self.targets))
+    }
+}
+
+/// Cargo target identity, documentation scope and test-module findings,
+/// which depend on every file of the set.
+fn annotate(
     config: &LensConfig,
-    files: &[PathBuf],
+    mut facts: Vec<FileFacts>,
     targets: &CargoTargets,
-) -> Result<Vec<FileFacts>> {
-    let roots = targets
-        .targets
-        .iter()
-        .map(|target| target.src_path.clone())
-        .collect::<Vec<_>>();
-    let mut facts: Vec<FileFacts> =
-        helper_json_for_files(config, files, "rust_facts", "Rust fact extraction", &roots)?;
+) -> Vec<FileFacts> {
     let paths = DocumentationPaths::new(&facts);
     for (fact, path) in facts.iter_mut().zip(&paths.facts) {
         let metadata = target_metadata(config, &fact.path, targets);
@@ -48,7 +106,7 @@ pub(super) fn rust_facts_for_files(
     }
     mark_documentation_scopes(&mut facts, &paths);
     mark_test_module_findings(&mut facts);
-    Ok(facts)
+    facts
 }
 
 fn documentation_target_scope(fact: &mut FileFacts, roots: &[&CargoTarget]) {

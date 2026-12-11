@@ -17,7 +17,7 @@ pub(crate) use type_identity::TypeImplIndex;
 pub(crate) use graph::module_graph;
 pub(crate) use graph::{ModuleGraph, ModuleInfo, resolve_dependency};
 pub(crate) use helpers::ast_clone_facts_for_files;
-pub(crate) use test_runner::{TestStatus, correctness_paths, run_tests};
+pub(crate) use test_runner::{TestStatus, correctness_candidates, correctness_paths, run_tests};
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct FileFacts {
@@ -396,17 +396,28 @@ impl RunContext {
         let source_files = crate::util::iter_rust_files(&config.source_roots);
         let needs_source_facts = tools.iter().any(MeasureTool::requires_source_facts);
         let needs_correctness_facts = tools.iter().any(MeasureTool::requires_correctness_facts);
+        let candidates = if needs_correctness_facts {
+            correctness_candidates(config)
+        } else {
+            Vec::new()
+        };
+        let mut extraction = helpers::Extraction::new(config, &targets);
         let mut source_facts = if needs_source_facts {
+            // One helper pass parses the sources and the correctness
+            // candidates; each set is annotated on its own below.
+            let mut files = source_files.clone();
+            files.extend(crate::util::iter_rust_files(&candidates));
             let mut extracting = crate::runs::phase("source-facts");
-            extracting.detail(format!("{} files", source_files.len()));
-            helpers::rust_facts_for_files(config, &source_files, &targets)?
+            extracting.detail(format!("{} files", files.len()));
+            extraction.extract(&files)?;
+            extraction.annotated(&source_files)?
         } else {
             Vec::new()
         };
         let identity_resolution = resolve_identities(config, tools, &mut source_facts)?;
         let source_facts: Arc<[FileFacts]> = source_facts.into();
         let correctness_paths = if needs_correctness_facts {
-            correctness_paths(config, &source_facts)
+            correctness_paths(config, &candidates, &source_facts)
         } else {
             Vec::new()
         };
@@ -416,7 +427,7 @@ impl RunContext {
         } else if correctness_files == source_files && needs_source_facts {
             Arc::clone(&source_facts)
         } else {
-            helpers::rust_facts_for_files(config, &correctness_files, &targets)?.into()
+            extraction.annotated(&correctness_files)?.into()
         };
         Ok(Self {
             snapshot,
