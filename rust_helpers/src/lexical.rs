@@ -24,7 +24,8 @@ struct Frame {
 
 /// Conservative type-name bindings for a balanced traversal of authored syntax.
 ///
-/// Serialization retains every entered scope, but omits the active traversal stack.
+/// Serialization retains every entered scope, unless records were discarded, and
+/// omits the active traversal stack.
 /// Imports, aliases, duplicate bindings and generic type parameters do not establish
 /// nominal ownership; this inventory does not expand macros or resolve Rust paths.
 ///
@@ -38,14 +39,31 @@ struct Frame {
 /// over minimizing allocations. Revisit interning or shared ownership only if
 /// profiling representative workloads shows these allocations are a meaningful cost;
 /// no claim of measured allocation optimality is made.
-#[derive(Default, Serialize)]
+#[derive(Serialize)]
 pub struct Scopes {
-    lexical_scopes: Vec<ScopeRecord>,
+    /// `None` once [`Self::discard_records`] stops recording.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lexical_scopes: Option<Vec<ScopeRecord>>,
     #[serde(skip)]
     frames: Vec<Frame>,
 }
 
+impl Default for Scopes {
+    fn default() -> Self {
+        Self {
+            lexical_scopes: Some(Vec::new()),
+            frames: Vec::new(),
+        }
+    }
+}
+
 impl Scopes {
+    /// Stop recording entered scopes and leave `lexical_scopes` out of
+    /// serialization. Lookups are unaffected.
+    pub fn discard_records(&mut self) {
+        self.lexical_scopes = None;
+    }
+
     /// Push a scope, recording its parent and prebinding its immediate items.
     ///
     /// `kind == "module"` establishes a module lookup boundary. Call [`Self::leave`]
@@ -69,12 +87,14 @@ impl Scopes {
         for item in items {
             frame.bind_item(item, module);
         }
-        self.lexical_scopes.push(ScopeRecord {
-            id,
-            parent_id,
-            kind: kind.into(),
-            module_key: module.into(),
-        });
+        if let Some(records) = &mut self.lexical_scopes {
+            records.push(ScopeRecord {
+                id,
+                parent_id,
+                kind: kind.into(),
+                module_key: module.into(),
+            });
+        }
         self.frames.push(frame);
     }
 

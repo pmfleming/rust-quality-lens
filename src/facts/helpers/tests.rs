@@ -232,3 +232,50 @@ fn one_extraction_serves_sets_annotated_on_their_own() -> anyhow::Result<()> {
     assert_eq!(test_code(&both, 1), [true]);
     Ok(())
 }
+
+#[test]
+fn helpers_write_compact_json_and_lexical_scopes_only_on_request() -> anyhow::Result<()> {
+    let (root, config) = crate::test_support::source_project(Some("mod inner { fn f() {} }\n"))?;
+    let paths = root.path().join("paths.txt");
+    std::fs::write(
+        &paths,
+        root.path().join("src/lib.rs").to_string_lossy().as_bytes(),
+    )?;
+    let run = |bin: &str, scopes: Option<&str>| -> anyhow::Result<serde_json::Value> {
+        let mut command = std::process::Command::new(helper_binary(&config, bin)?);
+        command.arg(&paths).env_remove("RQLENS_LEXICAL_SCOPES");
+        if let Some(value) = scopes {
+            command.env("RQLENS_LEXICAL_SCOPES", value);
+        }
+        let output = command.output()?;
+        anyhow::ensure!(output.status.success(), "{bin} failed");
+        let text = String::from_utf8(output.stdout)?;
+        assert_eq!(text.lines().count(), 1, "{bin} writes one line");
+        Ok(serde_json::from_str(&text)?)
+    };
+    let hashes = run("ast_hasher", None)?;
+    assert!(hashes.is_array());
+    let mut with_scopes = run("rust_facts", Some("1"))?;
+    let records = with_scopes[0]
+        .as_object_mut()
+        .and_then(|facts| facts.remove("lexical_scopes"));
+    let kinds = records
+        .as_ref()
+        .and_then(serde_json::Value::as_array)
+        .map(|records| {
+            let kinds = records.iter().map(|record| record["kind"].clone());
+            kinds.collect::<Vec<_>>()
+        });
+    assert_eq!(
+        kinds,
+        Some(
+            ["module", "module", "function", "block"]
+                .map(Into::into)
+                .to_vec()
+        ),
+        "{records:?}"
+    );
+    assert_eq!(run("rust_facts", None)?, with_scopes);
+    assert_eq!(run("rust_facts", Some("0"))?, with_scopes);
+    Ok(())
+}

@@ -1,5 +1,5 @@
 use rust_quality_lens_helpers::{
-    exit_on_error, halstead, read_paths_file, safety_comments::Rationales,
+    exit_on_error, halstead, read_paths_file, safety_comments::Rationales, write_json,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -239,37 +239,41 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let paths = read_paths_file(&args[1])?;
     let crate_roots = cargo_crate_roots()?;
-    let mut results = Vec::new();
-
-    for path in &paths {
-        let content = match fs::read_to_string(path) {
-            Ok(content) => content,
-            Err(error) => {
-                results.push(failed_record(path, format!("read_error: {error}")));
-                continue;
+    // Lexical scope records are large and rqlens does not read them.
+    let keep_scopes = env::var_os("RQLENS_LEXICAL_SCOPES").is_some_and(|value| value == "1");
+    let results = paths
+        .iter()
+        .map(|path| {
+            let mut facts = file_facts(path, &crate_roots);
+            if !keep_scopes {
+                facts.lexical.discard_records();
             }
-        };
-        let file = match syn::parse_file(&content) {
-            Ok(file) => file,
-            Err(error) => {
-                results.push(tree_sitter_fallback(path, &content, &error.to_string()));
-                continue;
-            }
-        };
-        let mut visitor = FactVisitor::new(path, &content);
-        visitor.is_cargo_crate_root = crate_roots.contains(
-            &Path::new(path)
-                .canonicalize()
-                .unwrap_or_else(|_| path.into()),
-        );
-        visitor.visit_file(&file);
-        results.push(visitor.into_facts());
-    }
+            facts
+        })
+        .collect::<Vec<_>>();
+    write_json(&results)
+}
 
-    println!("{}", serde_json::to_string_pretty(&results)?);
-    Ok(())
+fn file_facts(path: &str, crate_roots: &HashSet<PathBuf>) -> FileFacts {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(error) => return failed_record(path, format!("read_error: {error}")),
+    };
+    let file = match syn::parse_file(&content) {
+        Ok(file) => file,
+        Err(error) => return tree_sitter_fallback(path, &content, &error.to_string()),
+    };
+    let mut visitor = FactVisitor::new(path, &content);
+    visitor.is_cargo_crate_root = crate_roots.contains(
+        &Path::new(path)
+            .canonicalize()
+            .unwrap_or_else(|_| path.into()),
+    );
+    visitor.visit_file(&file);
+    visitor.into_facts()
 }
 
 fn print_usage() {
     eprintln!("Usage: rust_facts <paths_file>");
+    eprintln!("Set RQLENS_LEXICAL_SCOPES=1 to include each file's lexical_scopes records.");
 }

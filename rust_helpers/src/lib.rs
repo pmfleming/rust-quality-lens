@@ -13,6 +13,7 @@ pub mod safety_comments;
 
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 /// Runs a helper and reports failures consistently at the process boundary.
@@ -21,6 +22,18 @@ pub fn exit_on_error(run: fn() -> Result<(), Box<dyn std::error::Error>>) {
         eprintln!("{error}");
         std::process::exit(1);
     }
+}
+
+/// Writes `value` to standard output as one line of compact JSON.
+///
+/// # Errors
+/// Returns an error when serialization or writing fails.
+pub fn write_json(value: &impl serde::Serialize) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    serde_json::to_writer(&mut out, value)?;
+    out.write_all(b"\n")?;
+    out.flush()?;
+    Ok(())
 }
 
 /// Qualifies a name with its enclosing module path.

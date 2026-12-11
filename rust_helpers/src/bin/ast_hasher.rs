@@ -1,5 +1,5 @@
 use quote::ToTokens;
-use rust_quality_lens_helpers::{exit_on_error, qualify, read_paths_file, stable_hash};
+use rust_quality_lens_helpers::{exit_on_error, qualify, read_paths_file, stable_hash, write_json};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::env;
@@ -250,8 +250,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         results.extend(collector.functions);
     }
 
-    println!("{}", serde_json::to_string_pretty(&results)?);
-    Ok(())
+    write_json(&results)
 }
 
 fn print_usage() {
