@@ -86,7 +86,8 @@ phase, tool or child command covered.
 | `config` | | loading the configuration, including Cargo metadata |
 | `fingerprint` | | the input snapshot a measurement starts from |
 | `fingerprint-recheck` | who asked | every later fingerprint computation: `before publishing` (the mandatory check), `before coverage` and `after coverage`, `before the test run` and `after the test run` (correctness-run), `before the practices test run` and `after the practices test run`, `evidence` (reading current evidence in `check`, `enforce` and `sarif`; `verify` and `adoption` judge it against their snapshot instead), `testing policy subject`, `semantic cache write, sources only` (a semantic identity miss, before storing its result) |
-| `helper-build` | helper | making sure a fact helper is built |
+| `helper-stamp` | helper: `current` or `build` | whether a bundled helper's stamp shows it built from its current inputs, so Cargo need not be asked |
+| `helper-build` | helper | `cargo build` of a fact helper whose stamp is missing or stale, or of a configured `rust.helper_manifest` |
 | `source-facts` | files | the source fact pass: helper processes, decoding, annotation |
 | `helper-decode` | helper | decoding one helper process's JSON output |
 | `facts-annotate` | files | Cargo target metadata and documentation scopes of one file set |

@@ -11,6 +11,7 @@ use crate::config::LensConfig;
 use crate::facts::{AstCloneFact, FileFacts};
 use crate::util::{absolutize, canonical_or_original, normalize_slashes};
 
+mod stamp;
 mod targets;
 pub(super) use targets::cargo_targets;
 use targets::{CargoTarget, CargoTargets, target_metadata};
@@ -432,13 +433,22 @@ fn helper_binary(config: &LensConfig, bin: &str) -> Result<PathBuf> {
     }
 
     let target = helper_target_dir(&manifest);
-    let mut building = crate::runs::phase("helper-build");
-    building.detail(bin);
-    build_helper(config, &manifest, bin, &target)?;
-    drop(building);
     let binary = target
         .join("release")
         .join(format!("{bin}{}", env::consts::EXE_SUFFIX));
+    if !current(config, &manifest, bin, &binary) {
+        let inputs = stamp::BuildInputs::of(config, &manifest, bin);
+        let mut building = crate::runs::phase("helper-build");
+        building.detail(bin);
+        build_helper(config, &manifest, bin, &target)?;
+        drop(building);
+        // Stamp only a build whose inputs did not change while it ran.
+        if let Some(inputs) = inputs
+            && stamp::BuildInputs::of(config, &manifest, bin).as_ref() == Some(&inputs)
+        {
+            inputs.stamp(&binary);
+        }
+    }
     if !binary.exists() {
         return Err(anyhow!(
             "helper binary {bin} was built but not found at {}",
@@ -451,6 +461,19 @@ fn helper_binary(config: &LensConfig, bin: &str) -> Result<PathBuf> {
         .map_err(|_| anyhow!("helper binary cache is poisoned"))?
         .insert(key, binary.clone());
     Ok(binary)
+}
+
+/// Whether `binary` is a build of `bin` from `manifest` as its inputs are
+/// now, as its stamp records, so that Cargo need not be asked.
+fn current(config: &LensConfig, manifest: &Path, bin: &str, binary: &Path) -> bool {
+    let mut checking = crate::runs::phase("helper-stamp");
+    let inputs = stamp::BuildInputs::of(config, manifest, bin);
+    let current = inputs.is_some_and(|inputs| inputs.built(binary));
+    checking.detail(format!(
+        "{bin}: {}",
+        if current { "current" } else { "build" }
+    ));
+    current
 }
 
 /// Builds `bin` optimised. `--release` rather than a profile setting, so the

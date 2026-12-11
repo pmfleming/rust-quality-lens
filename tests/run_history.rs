@@ -378,6 +378,7 @@ fn check_timing(db: &Path) -> Result<()> {
         "fingerprint",
         "fingerprint-recheck",
         "helper-decode",
+        "helper-stamp",
         "history-write",
         "publish",
         "source-facts",

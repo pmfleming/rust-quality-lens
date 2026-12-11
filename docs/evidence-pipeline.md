@@ -30,7 +30,17 @@ produce complete evidence. A separate `helper_digest` lets campaign comparisons
 reject helper changes independently of intentional measured-source changes.
 Helper executables use locked, optimised (`--release`) builds in per-manifest
 cache targets, not ordinary project Cargo output. This prevents same-named executables from another checkout
-from being selected merely because a shared output path exists. Campaign tool
+from being selected merely because a shared output path exists. A
+bundled helper (the checkout's `rust_helpers` or the copy generated for
+installs) is built by Cargo only when a stamp beside its executable does not
+match: the stamp records every file of the helper package, its workspace
+manifest, lockfile and toolchain files, the `rustc` and `cargo` versions, the
+Cargo configuration files and build environment (except `PATH`) where it is
+built from, and the executable's size and modification time. Any mismatch,
+unreadable file or missing version falls back to `cargo build`, which writes a
+new stamp only if the inputs did not change while it ran. A configured
+`rust.helper_manifest` may read inputs rqlens cannot list, so it always asks
+Cargo. Campaign tool
 builds likewise use a dedicated target, and captures freeze the main executable.
 Each helper runs as up to one process per core, with at least 64 files per
 process, and their outputs are joined in file order. The helpers write compact

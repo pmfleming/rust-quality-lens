@@ -174,6 +174,32 @@ pub(crate) fn execution_context(root: &std::path::Path) -> Value {
     }
     json!({"registry_digest": digest(), "environment": environment, "configuration_files": files, "read_errors": errors})
 }
+/// What Cargo reads besides manifests when it builds from `root`: the
+/// build-relevant environment except `PATH` (the compiler it finds is
+/// identified by its version) and the Cargo configuration files of `root`'s
+/// ancestors and Cargo home. `None` when one of those files cannot be read.
+pub(crate) fn cargo_build_context(root: &std::path::Path) -> Option<Value> {
+    let mut environment = inherited_environment();
+    environment.remove("PATH");
+    let mut files = BTreeMap::new();
+    let cargo_configuration = configuration_paths(root, &environment)
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name == "config" || name == "config.toml")
+        });
+    for path in cargo_configuration {
+        match std::fs::read_to_string(&path) {
+            Ok(contents) => {
+                files.insert(path.to_string_lossy().into_owned(), digest_text(&contents));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+    }
+    Some(json!({"environment": environment, "configuration_files": files}))
+}
+
 fn configuration_paths(
     root: &std::path::Path,
     environment: &BTreeMap<String, String>,

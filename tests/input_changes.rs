@@ -27,16 +27,30 @@ esac
 exec "$REAL_CARGO" "$@"
 "#;
 
-fn real_cargo() -> Result<PathBuf> {
+/// Stands in for Git the same way: writes `src/added.rs` when a call starts
+/// with `$FAKE_GIT_TRIGGER`. A fingerprint asks Git after reading the files,
+/// so a file written at its first Git call is missing from the snapshot.
+const FAKE_GIT: &str = r#"#!/bin/sh
+case "$*" in
+  "$FAKE_GIT_TRIGGER"*) printf 'pub fn added() {}\n' > "$FAKE_WRITE" ;;
+esac
+exec "$REAL_GIT" "$@"
+"#;
+
+/// A trigger no call starts with.
+const NO_TRIGGER: &str = "(none)";
+
+fn real(program: &str) -> Result<PathBuf> {
     let path = std::env::var_os("PATH").context("PATH")?;
     std::env::split_paths(&path)
-        .map(|directory| directory.join("cargo"))
-        .find(|cargo| cargo.is_file())
-        .context("cargo on PATH")
+        .map(|directory| directory.join(program))
+        .find(|program| program.is_file())
+        .with_context(|| format!("{program} on PATH"))
 }
 
-/// A measurement of `tool` with Cargo replaced; returns its output and the
-/// Cargo calls it made.
+/// A measurement of `tool` with Cargo and Git replaced; returns its output
+/// and the Cargo calls it made. A file appears when a Cargo call starts with
+/// `trigger`, or a Git call with what follows `git `.
 struct Faked {
     output: Output,
     calls: Vec<String>,
@@ -44,9 +58,15 @@ struct Faked {
 
 fn measure(project: &Project, history: &Path, tool: &str, trigger: &str) -> Result<Faked> {
     let bin = tempfile::tempdir()?;
-    let cargo = bin.path().join("cargo");
-    std::fs::write(&cargo, FAKE_CARGO)?;
-    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755))?;
+    for (name, script) in [("cargo", FAKE_CARGO), ("git", FAKE_GIT)] {
+        let fake = bin.path().join(name);
+        std::fs::write(&fake, script)?;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let (cargo_trigger, git_trigger) = match trigger.strip_prefix("git ") {
+        Some(git) => (NO_TRIGGER, git),
+        None => (trigger, NO_TRIGGER),
+    };
     let log = bin.path().join("calls.log");
     let path = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
@@ -54,9 +74,11 @@ fn measure(project: &Project, history: &Path, tool: &str, trigger: &str) -> Resu
     let output = project
         .command(&["measure", tool])
         .env("PATH", path)
-        .env("REAL_CARGO", real_cargo()?)
+        .env("REAL_CARGO", real("cargo")?)
+        .env("REAL_GIT", real("git")?)
         .env("FAKE_LOG", &log)
-        .env("FAKE_TRIGGER", trigger)
+        .env("FAKE_TRIGGER", cargo_trigger)
+        .env("FAKE_GIT_TRIGGER", git_trigger)
         .env("FAKE_WRITE", project.join("src/added.rs"))
         .env("RQLENS_RUNS_DB", history)
         .env_remove("CARGO_LLVM_COV")
@@ -137,18 +159,20 @@ fn a_file_written_during_coverage_stops_the_run_when_it_ends() -> Result<()> {
 #[test]
 fn a_change_before_the_test_runs_stops_them_before_cargo_test_starts() -> Result<()> {
     // The practices test run follows formatting, check and Clippy; the
-    // correctness run follows source fact extraction, which builds the
-    // helper.
+    // correctness run follows the snapshot, whose Git probe follows its
+    // file reads, and needs no Cargo call between them when the helper is
+    // current.
     for (tool, trigger, checkpoint) in [
         ("practices", "fmt", "before the practices test run"),
-        ("correctness-run", "build", "before the test run"),
+        ("correctness-run", "git rev-parse", "before the test run"),
     ] {
         let project = Project::library("before-tests", "pub fn value() -> u8 { 1 }\n")?;
         let history = tempfile::tempdir()?;
         let faked = measure(&project, &history.path().join("runs.db"), tool, trigger)?;
         assert_stopped(&faked, checkpoint);
+        let cargo_trigger = !trigger.starts_with("git ");
         assert!(
-            faked.calls.iter().any(|call| call.starts_with(trigger)),
+            !cargo_trigger || faked.calls.iter().any(|call| call.starts_with(trigger)),
             "{tool}: {:?}",
             faked.calls
         );
