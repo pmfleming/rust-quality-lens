@@ -373,7 +373,17 @@ Each stage is one commit or a few, with the full checks in `CONTRIBUTING.md`.
      `lexical_scopes` is sent only with `RQLENS_LEXICAL_SCOPES=1`.
    - E4 parallel chunks `a2ad0c1`: hotspots 3.3 to 1.9 s, clones 5.0 to
      3.35 s.
-2. **Visibility and early failure:** E12, E5 steps 1 and 2.
+2. **Visibility and early failure:** E12, E5 steps 1 and 2. Done; evidence
+   identical throughout:
+   - E12 `6308681`, `0827679`: new phases (helper decoding, fact annotation,
+     every fingerprint recomputation with its caller, semantic loading and
+     queries, publishing with row counts, evidence reads, the history write)
+     and `review_unaccounted`; unaccounted time is now 36 to 78 ms per
+     `measure` run and 162 ms of `check` (0.66 s) on this repository.
+   - E5 step 1 `1c409b6`: the input-change error and `run_input_change` name
+     the added, removed and modified files; 5 ms more per fingerprint.
+   - E5 step 2 `82d7404`: checks before and after `cargo llvm-cov` and the two
+     `cargo test` runs; 90 ms each, 0.18 s per guarded run of 224 to 369 s.
 3. **Less repeated start-up:** E6, E7, and the freshness stamp from E4.
 4. **One ordinary test run:** R1 step 1.
 5. **Semantic identity:** E10 caches and pipelining, R3 key and store.
