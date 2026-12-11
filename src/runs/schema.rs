@@ -57,6 +57,9 @@ pub(crate) struct Run {
     pub(crate) revision: Option<String>,
     /// Whether tracked files had uncommitted changes.
     pub(crate) dirty: Option<bool>,
+    /// Milliseconds of `duration_ms` that no phase, tool or child command
+    /// covered: in-process work that nothing names yet.
+    pub(crate) unaccounted_ms: Option<i64>,
 }
 
 impl Record for Run {
@@ -355,6 +358,9 @@ pub(crate) struct RunPhase {
     pub(crate) duration_ms: i64,
     /// For example `cache hit` or the helper built.
     pub(crate) detail: Option<String>,
+    /// Milliseconds after the run started; empty for a phase summed over
+    /// many short steps, such as `evidence-read`.
+    pub(crate) started_ms: Option<i64>,
 }
 
 impl Record for RunPhase {
@@ -377,6 +383,8 @@ pub(crate) struct RunCommand {
     pub(crate) exit_code: Option<i64>,
     pub(crate) duration_ms: i64,
     pub(crate) reason: Option<String>,
+    /// Milliseconds after the run started.
+    pub(crate) started_ms: Option<i64>,
 }
 
 impl Record for RunCommand {

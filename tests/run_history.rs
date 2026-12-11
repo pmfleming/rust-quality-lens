@@ -299,12 +299,22 @@ fn check_report_and_pruning(project: &Project, db: &Path) -> Result<()> {
     let report = String::from_utf8(report.stdout)?;
     for section in [
         "# Lens performance",
+        "Time no step accounts for",
         "Recommendations by rule",
         "Was the lens right?",
     ] {
         assert!(report.contains(section), "{report}");
     }
     assert!(report.contains("rust.reliability.unwrap"));
+    let unaccounted = history(
+        db,
+        "SELECT runs, unaccounted_percent FROM review_unaccounted \
+         WHERE command = 'measure' AND subject = 'reliability'",
+    )?;
+    assert!(
+        unaccounted[0]["runs"].as_i64().is_some_and(|runs| runs > 0),
+        "{unaccounted:?}"
+    );
 
     let pruned = runs(db, &["prune", "--older-than-days", "0"])?;
     assert!(pruned.status.success());
@@ -326,14 +336,48 @@ fn check_timing(db: &Path) -> Result<()> {
         .iter()
         .filter_map(|row| row["name"].as_str())
         .collect::<Vec<_>>();
-    for expected in ["config", "evidence-commit", "fingerprint", "source-facts"] {
+    for expected in [
+        "config",
+        "evidence-commit",
+        "facts-annotate",
+        "fingerprint",
+        "fingerprint-recheck",
+        "helper-decode",
+        "history-write",
+        "publish",
+        "source-facts",
+    ] {
         assert!(phases.contains(&expected), "{phases:?}");
     }
+    let published = history(
+        db,
+        "SELECT p.detail, p.tool, p.started_ms, r.duration_ms, r.unaccounted_ms \
+         FROM run_phase p JOIN run r USING (run_id) WHERE p.name = 'publish'",
+    )?;
+    let number = |name: &str| published[0][name].as_i64().unwrap_or(-1);
+    let duration = number("duration_ms");
+    assert!(
+        (0..=duration).contains(&number("started_ms")),
+        "{published:?}"
+    );
+    assert!(
+        (0..duration).contains(&number("unaccounted_ms")),
+        "{published:?}"
+    );
+    assert_eq!(published[0]["tool"], "hotspots");
+    assert!(
+        published[0]["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.ends_with(" rows")),
+        "{published:?}"
+    );
     let commands = history(
         db,
-        "SELECT program, status, duration_ms FROM run_command WHERE arguments LIKE 'metadata%'",
+        "SELECT program, status, duration_ms, started_ms FROM run_command \
+         WHERE arguments LIKE 'metadata%'",
     )?;
     assert!(!commands.is_empty());
+    assert!(commands[0]["started_ms"].is_i64(), "{commands:?}");
     assert_eq!(commands[0]["program"], "cargo");
     assert_eq!(commands[0]["status"], "passed");
     assert!(

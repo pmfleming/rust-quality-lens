@@ -72,6 +72,7 @@ pub(crate) fn publish_in(
     publication: &Publication,
 ) -> Result<()> {
     let tool = &publication.tool;
+    let mut publishing = crate::runs::phase("publish");
     transaction.clear(tool)?;
     if let Some(confidence) = &publication.confidence {
         Header::new(confidence, &snapshot.fingerprint, &snapshot.toolchain)
@@ -81,6 +82,8 @@ pub(crate) fn publish_in(
     if let Some(document) = &publication.document {
         crate::findings::rows::projected_rows(config, tool, document).insert(transaction, tool)?;
     }
+    publishing.detail(format!("{} rows", transaction.digest(tool).0));
+    drop(publishing);
     crate::runs::published(transaction, config, snapshot, tool);
     Ok(())
 }
@@ -94,7 +97,7 @@ pub(crate) fn publish(
 ) -> Result<std::path::PathBuf> {
     let store = crate::store::Store::open(&config.output_dir)?;
     store.transaction(|transaction| {
-        snapshot.ensure_unchanged(config)?;
+        snapshot.ensure_unchanged(config, "before publishing")?;
         publications
             .iter()
             .try_for_each(|publication| publish_in(transaction, config, snapshot, publication))

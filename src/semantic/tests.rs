@@ -247,3 +247,23 @@ fn detached_project_resolves_and_caches_local_definitions() -> anyhow::Result<()
     assert_eq!(second.duration_ms, 0);
     Ok(())
 }
+
+#[test]
+fn query_detail_counts_requests_timeouts_and_skipped_references() {
+    let mut counts = super::ResolutionCounts {
+        resolved: 5,
+        unresolved: 4,
+        ..Default::default()
+    };
+    for (status, count) in [
+        ("timeout", 2),
+        ("error: rust-analyzer request timed out", 1),
+        ("no_definition", 1),
+    ] {
+        counts.unresolved_by_status.insert(status.into(), count);
+    }
+    assert_eq!(
+        counts.requests(),
+        "7 requests, 1 timed out, 2 skipped at the deadline"
+    );
+}

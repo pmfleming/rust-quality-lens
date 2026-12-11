@@ -58,7 +58,9 @@ pub(crate) fn run_review(
     let store = crate::store::Store::open(&config.output_dir)?;
     store.transaction(|transaction| {
         let measured = measure_tools(transaction, &config, &context, &changed_keys)?;
-        context.snapshot.ensure_unchanged(&config)?;
+        context
+            .snapshot
+            .ensure_unchanged(&config, "before publishing")?;
         let mut run = ReviewRun {
             changed_since: changed_since.clone(),
             diff_file: diff_file.as_ref().map(normalize_slashes),

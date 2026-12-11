@@ -17,12 +17,13 @@ mod recorder;
 mod review;
 mod schema;
 mod store;
+mod timing;
 mod writer;
 
 pub(crate) use cli::run as command;
 pub(crate) use recorder::{
     command as record_command, committed, current_run_id, discarded, finish, phase, policy_outcome,
-    project_loaded, published, start, tool_started, tool_timed,
+    project_loaded, published, start, summed_phase, tool_started, tool_timed,
 };
 pub(crate) use writer::Status;
 

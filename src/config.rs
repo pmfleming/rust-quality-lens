@@ -158,7 +158,11 @@ impl LensConfig {
         }
     }
 
-    pub(crate) fn input_fingerprint(&self) -> Value {
+    /// The current input fingerprint, computed again for `caller`; run
+    /// history records each such computation as a `fingerprint-recheck`.
+    pub(crate) fn input_fingerprint(&self, caller: &'static str) -> Value {
+        let mut computing = crate::runs::phase("fingerprint-recheck");
+        computing.detail(caller);
         crate::fingerprint::project(self)
     }
 

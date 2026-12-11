@@ -237,7 +237,7 @@ mod tests {
         std::fs::write(&report, serde_json::to_vec(&evidence)?)?;
         super::ingest(&config, "other", &report)?;
         assert!(current()?.findings.is_empty());
-        evidence["input_fingerprint"] = config.input_fingerprint();
+        evidence["input_fingerprint"] = config.input_fingerprint("external evidence");
         std::fs::write(&report, serde_json::to_vec(&evidence)?)?;
         super::ingest(&config, "other", &report)?;
         let imported = current()?;

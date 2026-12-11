@@ -1,6 +1,8 @@
-use super::{Message, ProjectRef, Run, RunStore, SCHEMA, Staged, State, Status};
+use super::{Message, ProjectRef, Run, RunStore, SCHEMA, Staged, State, Status, Step};
+use crate::runs::schema::{RunCommand, RunPhase};
 use anyhow::Result;
 use std::path::Path;
+use std::time::Instant;
 
 fn staged(transaction: u64, tool: &str, root: &Path) -> Box<Staged> {
     Box::new(Staged {
@@ -50,6 +52,7 @@ fn only_committed_publications_record_project_state() -> Result<()> {
     state.handle(Message::Timed {
         tool: "hotspots".into(),
         duration_ms: 5,
+        ended_ms: None,
     })?;
     state.handle(Message::Staged(staged(2, "clones", &root)))?;
     state.handle(Message::Staged(staged(3, "map", &root)))?;
@@ -59,6 +62,7 @@ fn only_committed_publications_record_project_state() -> Result<()> {
     state.handle(Message::Finish {
         ended_at: "2026-11-26T00:00:01Z".into(),
         duration_ms: 1000,
+        finishing: Instant::now(),
         status: Status::Succeeded,
         error: None,
     })?;
@@ -93,5 +97,65 @@ fn only_committed_publications_record_project_state() -> Result<()> {
         .query_json("SELECT path, line_coverage_percent FROM run_module")?;
     assert_eq!(modules.len(), 1, "discarded state is not kept");
     assert_eq!(modules[0]["line_coverage_percent"], 80.0);
+    Ok(())
+}
+
+#[test]
+fn time_no_step_covers_is_recorded_as_unaccounted() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut state = State::new(RunStore::open(&directory.path().join("runs.db"), &SCHEMA)?.store);
+    state.handle(Message::Start(Box::new(Run {
+        run_id: "r1".into(),
+        command: "check".into(),
+        status: "running".into(),
+        ..Run::default()
+    })))?;
+    // A phase with a command inside it, a tool, and two summed reads.
+    state.handle(Message::Step(Step::Command(RunCommand {
+        program: "cargo".into(),
+        status: "passed".into(),
+        duration_ms: 100,
+        started_ms: Some(50),
+        ..RunCommand::default()
+    })))?;
+    state.handle(Message::Step(Step::Phase(RunPhase {
+        name: "config".into(),
+        duration_ms: 200,
+        started_ms: Some(0),
+        ..RunPhase::default()
+    })))?;
+    state.handle(Message::Timed {
+        tool: "hotspots".into(),
+        duration_ms: 300,
+        ended_ms: Some(600),
+    })?;
+    for started_ms in [700, 750] {
+        state.handle(Message::Summed {
+            name: "evidence-read",
+            started_ms: Some(started_ms),
+            duration_ms: 10,
+        })?;
+    }
+    state.handle(Message::Finish {
+        ended_at: "2026-11-26T00:00:01Z".into(),
+        duration_ms: 1000,
+        finishing: Instant::now(),
+        status: Status::Succeeded,
+        error: None,
+    })?;
+    let run = state.store.query_json("SELECT unaccounted_ms FROM run")?;
+    assert_eq!(run[0]["unaccounted_ms"], 1000 - 200 - 300 - 20);
+    let phases = state.store.query_json(
+        "SELECT name, detail, duration_ms, started_ms FROM run_phase ORDER BY ordinal",
+    )?;
+    let names = phases
+        .iter()
+        .map(|phase| phase["name"].as_str().unwrap_or_default())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["config", "evidence-read", "history-write"]);
+    assert_eq!(phases[1]["detail"], "2 steps");
+    assert_eq!(phases[1]["duration_ms"], 20);
+    assert!(phases[1]["started_ms"].is_null());
+    assert_eq!(phases[2]["started_ms"], 1000, "after the run's duration");
     Ok(())
 }

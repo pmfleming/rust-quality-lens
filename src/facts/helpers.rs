@@ -77,6 +77,8 @@ impl<'a> Extraction<'a> {
                     .context("extracted Rust facts are missing a file")
             })
             .collect::<Result<Vec<_>>>()?;
+        let mut annotating = crate::runs::phase("facts-annotate");
+        annotating.detail(format!("{} files", facts.len()));
         Ok(annotate(self.config, facts, self.targets))
     }
 }
@@ -411,6 +413,8 @@ fn run_helper<T: serde::de::DeserializeOwned>(
         std::time::Duration::from_secs(config.verification.timeout_seconds),
     )
     .with_context(|| format!("running {label} helper {}", helper.display()))?;
+    let mut decoding = crate::runs::phase("helper-decode");
+    decoding.detail(helper.file_stem().unwrap_or_default().to_string_lossy());
     Ok(serde_json::from_str(&output.stdout)?)
 }
 

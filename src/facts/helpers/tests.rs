@@ -82,13 +82,13 @@ fn same_named_helpers_from_different_manifests_have_isolated_executables() -> an
         let config = probe_helper(root.path(), name)?;
         let binary = helper_binary(&config, "helper-probe")?;
         assert!(binary.parent().is_some_and(|dir| dir.ends_with("release")));
-        let before = config.input_fingerprint();
+        let before = config.input_fingerprint("test");
         assert_eq!(before["complete"], true);
         crate::util::write_preserving_mtime(
             &root.path().join(name).join("src/main.rs"),
             format!("fn main() {{ println!(\"{name}\"); }}\n"),
         )?;
-        let after = config.input_fingerprint();
+        let after = config.input_fingerprint("test");
         assert_ne!(before["source_digest"], after["source_digest"]);
         assert_ne!(before["helper_digest"], after["helper_digest"]);
         assert_eq!(config.source_roots.len(), 1);

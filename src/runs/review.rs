@@ -82,6 +82,26 @@ pub(super) const VIEWS: &[Derived] = &[
          WHEN instr(c.arguments, ' ') > 0 THEN substr(c.arguments, 1, instr(c.arguments, ' ') - 1) \
          ELSE c.arguments END",
     ),
+    // Per command and its first argument when that is not an option, such
+    // as `measure hotspots`.
+    view(
+        "review_unaccounted",
+        "CREATE VIEW review_unaccounted AS \
+         WITH timed AS (SELECT r.project_id, r.command, r.rqlens_version, r.duration_ms, r.unaccounted_ms, \
+         CASE WHEN r.arguments LIKE r.command || ' %' THEN substr(r.arguments, length(r.command) + 2) \
+         ELSE '' END AS rest \
+         FROM run r WHERE r.unaccounted_ms IS NOT NULL AND r.duration_ms > 0), \
+         named AS (SELECT x.*, CASE WHEN x.rest LIKE '-%' THEN '' \
+         WHEN instr(x.rest, ' ') > 0 THEN substr(x.rest, 1, instr(x.rest, ' ') - 1) \
+         ELSE x.rest END AS subject FROM timed x) \
+         SELECT n.project_id, p.name AS project, n.command, n.subject, n.rqlens_version, COUNT(*) AS runs, \
+         CAST(AVG(n.duration_ms) AS INTEGER) AS average_ms, \
+         CAST(AVG(n.unaccounted_ms) AS INTEGER) AS average_unaccounted_ms, \
+         MAX(n.unaccounted_ms) AS max_unaccounted_ms, SUM(n.unaccounted_ms) AS total_unaccounted_ms, \
+         ROUND(100.0 * SUM(n.unaccounted_ms) / SUM(n.duration_ms), 1) AS unaccounted_percent \
+         FROM named n LEFT JOIN project p ON p.project_id = n.project_id \
+         GROUP BY n.project_id, n.command, n.subject, n.rqlens_version",
+    ),
     view(
         "review_gaps",
         "CREATE VIEW review_gaps AS \
@@ -240,6 +260,17 @@ const PERFORMANCE: &[Section] = &[
         columns: "project, phase, detail, occurrences, average_ms, max_ms, total_ms",
         condition: "",
         order: "total_ms DESC",
+        limit: 15,
+    },
+    Section {
+        title: "Time no step accounts for",
+        explanation: "Run time outside every phase, tool and child command, per command: \
+                      in-process work that has no phase yet.",
+        view: "review_unaccounted",
+        columns: "project, command, subject, rqlens_version, runs, average_ms, \
+                  average_unaccounted_ms, max_unaccounted_ms, unaccounted_percent",
+        condition: "",
+        order: "total_unaccounted_ms DESC",
         limit: 15,
     },
     Section {
@@ -486,105 +517,4 @@ pub(super) fn prune(store: &RunStore, days: u32) -> Result<Vec<(&'static str, i6
 }
 
 #[cfg(test)]
-mod tests {
-    use super::VIEWS;
-    use crate::command_runner::CommandStatus;
-    use crate::runs::schema::VOCABULARY;
-    use anyhow::{Context, Result, ensure};
-    use regex::Regex;
-    use std::collections::BTreeMap;
-
-    fn values(table: &str, column: &str) -> Option<&'static [&'static str]> {
-        VOCABULARY
-            .iter()
-            .find(|(t, c, _)| *t == table && *c == column)
-            .map(|(_, _, values)| *values)
-    }
-
-    /// Each alias a view's SQL introduces, mapped to its table.
-    fn aliases(sql: &str) -> Result<BTreeMap<&str, &str>> {
-        let source = Regex::new(r"\b(?:FROM|JOIN) (\w+) (\w+)\b")?;
-        let mut aliases = BTreeMap::new();
-        for found in source.captures_iter(sql) {
-            let (_, [table, alias]) = found.extract();
-            let earlier = aliases.insert(alias, table);
-            ensure!(
-                earlier.is_none_or(|earlier| earlier == table),
-                "alias {alias} names two tables"
-            );
-        }
-        Ok(aliases)
-    }
-
-    /// Every `alias.column` a view's SQL compares with literals, and those
-    /// literals.
-    fn comparisons(sql: &str) -> Result<Vec<(&str, &str, Vec<&str>)>> {
-        let compared = Regex::new(r"\b(\w+)\.(\w+) (?:=|<>|!=) '([^']*)'")?;
-        let listed = Regex::new(r"\b(\w+)\.(\w+) IN \(([^)]*)\)")?;
-        let literal = Regex::new(r"'([^']*)'")?;
-        let any_comparison = Regex::new(r"(?:=|<>|!=) '")?;
-        let mut comparisons = compared
-            .captures_iter(sql)
-            .map(|found| {
-                let (_, [alias, column, value]) = found.extract();
-                (alias, column, vec![value])
-            })
-            .collect::<Vec<_>>();
-        ensure!(
-            comparisons.len() == any_comparison.find_iter(sql).count(),
-            "compares a literal with something other than alias.column"
-        );
-        comparisons.extend(listed.captures_iter(sql).map(|found| {
-            let (_, [alias, column, list]) = found.extract();
-            let items = literal
-                .captures_iter(list)
-                .map(|item| item.extract::<1>().1[0]);
-            (alias, column, items.collect())
-        }));
-        Ok(comparisons)
-    }
-
-    /// Checks one view's literals against VOCABULARY; returns how many.
-    fn checked_literals(sql: &str) -> Result<usize> {
-        let aliases = aliases(sql)?;
-        let mut checked = 0;
-        for (alias, column, compared_with) in comparisons(sql)? {
-            let table = aliases
-                .get(alias)
-                .with_context(|| format!("unknown alias {alias}"))?;
-            let known = values(table, column)
-                .with_context(|| format!("{table}.{column} is missing from VOCABULARY"))?;
-            if let Some(value) = compared_with.iter().find(|value| !known.contains(value)) {
-                anyhow::bail!("{table}.{column} never holds '{value}'");
-            }
-            checked += compared_with.len();
-        }
-        Ok(checked)
-    }
-
-    /// The views compare free-text columns with literals; a misspelt or
-    /// renamed value would make them count nothing without any error.
-    #[test]
-    fn views_compare_columns_only_with_values_they_hold() -> Result<()> {
-        let mut checked = 0;
-        for view in VIEWS {
-            checked += checked_literals(view.sql).with_context(|| view.name)?;
-        }
-        ensure!(checked > 0, "found no comparisons to check");
-        Ok(())
-    }
-
-    #[test]
-    fn every_command_status_is_in_the_vocabulary() -> Result<()> {
-        let known = values("run_command", "status").context("run_command.status")?;
-        for status in [
-            CommandStatus::Passed,
-            CommandStatus::Failed,
-            CommandStatus::Unavailable,
-            CommandStatus::TimedOut,
-        ] {
-            ensure!(known.contains(&status.as_str()), "{status:?}");
-        }
-        Ok(())
-    }
-}
+mod tests;

@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use super::capture::{ProjectRef, capture};
 use super::schema::{Run, RunCommand, RunPhase, RunPolicy};
-use super::writer::{Message, Status, Step, work};
+use super::timing::Step;
+use super::writer::{Message, Status, work};
 use crate::command_runner::CommandOutcome;
 use crate::config::LensConfig;
 use crate::measurement::InputSnapshot;
@@ -45,6 +46,13 @@ fn send(message: Message) {
 
 fn millis(elapsed: Duration) -> i64 {
     i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Milliseconds from the start of the recorded run to `instant`.
+fn offset(instant: Instant) -> Option<i64> {
+    RECORDER
+        .get()
+        .map(|recorder| millis(instant.saturating_duration_since(recorder.started)))
 }
 
 /// The id of the run this process is recording, if any.
@@ -138,6 +146,7 @@ pub(crate) fn published(
     if !recording() {
         return;
     }
+    let _capturing = phase("history-capture");
     send(match capture(transaction, config, snapshot, tool) {
         Ok(staged) => Message::Staged(Box::new(staged)),
         Err(error) => Message::Problem(format!("capturing {tool} for run history: {error:#}")),
@@ -155,6 +164,7 @@ pub(crate) fn tool_timed(tool: &str, elapsed: Duration) {
     send(Message::Timed {
         tool: tool.to_string(),
         duration_ms: millis(elapsed),
+        ended_ms: offset(Instant::now()),
     });
 }
 
@@ -163,6 +173,7 @@ pub(crate) struct Phase {
     name: &'static str,
     started: Instant,
     detail: Option<String>,
+    summed: bool,
 }
 
 impl Phase {
@@ -174,12 +185,23 @@ impl Phase {
 
 impl Drop for Phase {
     fn drop(&mut self) {
-        send(Message::Step(Step::Phase(RunPhase {
-            name: self.name.into(),
-            duration_ms: millis(self.started.elapsed()),
-            detail: self.detail.take(),
-            ..RunPhase::default()
-        })));
+        let duration_ms = millis(self.started.elapsed());
+        let started_ms = offset(self.started);
+        send(if self.summed {
+            Message::Summed {
+                name: self.name,
+                started_ms,
+                duration_ms,
+            }
+        } else {
+            Message::Step(Step::Phase(RunPhase {
+                name: self.name.into(),
+                duration_ms,
+                detail: self.detail.take(),
+                started_ms,
+                ..RunPhase::default()
+            }))
+        });
     }
 }
 
@@ -189,6 +211,19 @@ pub(crate) fn phase(name: &'static str) -> Phase {
         name,
         started: Instant::now(),
         detail: None,
+        summed: false,
+    }
+}
+
+/// Starts timing one of many short steps named `name`, such as a single
+/// evidence read. They are written as one phase per tool when the run ends,
+/// with their total time and count.
+pub(crate) fn summed_phase(name: &'static str) -> Phase {
+    Phase {
+        name,
+        started: Instant::now(),
+        detail: None,
+        summed: true,
     }
 }
 
@@ -198,6 +233,7 @@ pub(crate) fn command(outcome: &CommandOutcome) {
         return;
     }
     let arguments = outcome.command.get(1..).unwrap_or_default().join(" ");
+    let duration_ms = i64::try_from(outcome.duration_ms).unwrap_or(i64::MAX);
     send(Message::Step(Step::Command(RunCommand {
         // Helper binaries live under long cache paths; their name is enough.
         program: outcome
@@ -208,8 +244,10 @@ pub(crate) fn command(outcome: &CommandOutcome) {
         arguments: truncated(arguments, ARGUMENTS_LIMIT),
         status: outcome.status.as_str().into(),
         exit_code: outcome.exit_code.map(i64::from),
-        duration_ms: i64::try_from(outcome.duration_ms).unwrap_or(i64::MAX),
+        duration_ms,
         reason: outcome.reason.clone(),
+        // The runner reports a command once it has ended.
+        started_ms: offset(Instant::now()).map(|ended| ended.saturating_sub(duration_ms).max(0)),
         ..RunCommand::default()
     })));
 }
@@ -281,6 +319,7 @@ pub(crate) fn finish(status: Status, error: Option<String>) {
     send(Message::Finish {
         ended_at: crate::clock::now_rfc3339(),
         duration_ms: millis(recorder.started.elapsed()),
+        finishing: Instant::now(),
         status,
         error,
     });

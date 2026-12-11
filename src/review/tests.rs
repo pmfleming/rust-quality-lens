@@ -75,7 +75,7 @@ fn covered_context_does_not_inflate_changed_line_coverage() -> Result<()> {
                 &mut run,
                 transaction,
                 &scope.additions,
-                &config.input_fingerprint(),
+                &config.input_fingerprint("test"),
             );
             Ok(run)
         })

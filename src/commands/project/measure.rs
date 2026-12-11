@@ -17,7 +17,9 @@ pub(super) fn run(tool: MeasureTool, config: LensConfig) -> Result<()> {
     let store = Store::open(&config.output_dir)?;
     store.transaction(|transaction| {
         measure_into(transaction, &config, &context, &tools)?;
-        context.snapshot.ensure_unchanged(&config)
+        context
+            .snapshot
+            .ensure_unchanged(&config, "before publishing")
     })?;
     for tool in tools {
         let gaps = store

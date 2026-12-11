@@ -36,15 +36,15 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 | Table | One row per |
 |---|---|
 | `project` | project, keyed by the repository's first root commit plus the project's directory in it (the canonical path outside Git), so clones and worktrees share a key |
-| `run` | invocation: command, arguments, revision, dirty flag, rqlens version and build, duration, `status` (`running` until it ends; `abandoned` once a later run or `rqlens runs` on the same host finds its process gone, for example after it was killed; checked on Unix only), error |
+| `run` | invocation: command, arguments, revision, dirty flag, rqlens version and build, duration, `status` (`running` until it ends; `abandoned` once a later run or `rqlens runs` on the same host finds its process gone, for example after it was killed; checked on Unix only), error, and `unaccounted_ms`: the part of the duration that no phase, tool or child command covered |
 | `run_tool` | tool publication: whether its evidence transaction committed (`published`), completeness, duration under `measure`, row count and a digest of the published rows, plus `source_digest`: the measured source files by project-relative path and content. It is equal for the same code whatever the checkout, commit or uncommitted state, so it tells two dirty runs at one revision apart and matches a dirty run with the commit that later recorded its code |
 | `run_gap` | reason a publication was partial |
 | `run_metric` | project-level metric from a committed publication: findings by severity, SLOC, scores, coverage, duplication, checks, tests and more |
 | `run_module` | source file per run: hotspot measurements and line coverage |
 | `run_policy` | `check` or `enforce` outcome |
 | `run_capability` | adoption capability state per run |
-| `run_phase` | internal step: `config`, `fingerprint`, `source-facts`, `helper-build`, `semantic-identity` (with cache hit or miss), `evidence-lock-wait`, `evidence-commit` |
-| `run_command` | child process: program, arguments, status, exit code, duration |
+| `run_phase` | internal step, listed below, with the tool `measure` was producing and when it started (`started_ms` after the run did) |
+| `run_command` | child process: program, arguments, status, exit code, duration, when it started |
 | `finding` | finding per project, followed by its lens identity from first report to resolution, with its `scope` (`production` or `test`) and whether policy counts it (`policy_selected`; advisory findings such as `unwrap` in test code do not count) |
 | `finding_event` | `opened`, `resolved`, `reopened` or `severity-changed`, at most one per finding and run |
 | `outcome`, `outcome_file` | defect, revert and security commits `rqlens outcomes` found, and the Rust files each touched |
@@ -74,6 +74,30 @@ precedence:
 Row digests skip `measured_at`, `generated_at` and `duration_ms`, the
 execution provenance `contracts/determinism.md` allows to differ.
 
+### Phases
+
+Phases nest and may overlap (helper processes run in parallel), so their
+durations do not add up to the run's; `run.unaccounted_ms` counts the time no
+phase, tool or child command covered.
+
+| Phase | Detail | What it times |
+|---|---|---|
+| `config` | | loading the configuration, including Cargo metadata |
+| `fingerprint` | | the input snapshot a measurement starts from |
+| `fingerprint-recheck` | who asked | every later fingerprint computation: `before publishing` (the mandatory check), `evidence` (reading current evidence), `api rule`, `testing policy subject`, `semantic cache key, sources only` |
+| `helper-build` | helper | making sure a fact helper is built |
+| `source-facts` | files | the source fact pass: helper processes, decoding, annotation |
+| `helper-decode` | helper | decoding one helper process's JSON output |
+| `facts-annotate` | files | Cargo target metadata and documentation scopes of one file set |
+| `semantic-identity` | cache hit or miss | identity resolution, including the two below |
+| `semantic-load` | `ready` or `unavailable` | starting rust-analyzer until the project is loaded |
+| `semantic-queries` | requests sent, how many timed out, how many were skipped at the deadline | the definition requests |
+| `publish` | rows | writing one tool's rows, separate from producing them |
+| `history-capture` | | reading back what a publication wrote, for run history |
+| `evidence-lock-wait`, `evidence-commit` | | waiting for and committing the evidence transaction |
+| `evidence-read` | how many reads (`N steps`) | every read of current evidence (`check`, `enforce`, `verify`, `adoption`, `sarif`), summed into one phase per tool; it has no single start |
+| `history-write` | | the wait at exit for run history to be written; it follows the run's duration |
+
 ## Reviewing
 
 `rqlens runs report` prints two sections, each built on a view TursoBench
@@ -85,6 +109,7 @@ also shows. `--project <dir>` narrows every view to one project.
 | `review_nondeterminism` | Did a deterministic tool publish different rows for the same inputs, configuration and build? |
 | `review_gap_kinds`, `review_gaps` | Which gaps keep making publications partial, per tool and kind, and each one? |
 | `review_tool_time`, `review_phase_time`, `review_command_time` | Where does the time go, per rqlens version? |
+| `review_unaccounted` | How much of each command's time does no phase, tool or child command explain? Grouped by command and its first argument, such as `measure hotspots` |
 | `review_repeated_work` | Which deterministic tools were rerun on unchanged inputs? |
 | `review_rules` | Per rule: how many findings are open (all, and those policy counts), fixed, removed, explained by lens or configuration changes, or reopened, and how long fixes took |
 | `review_open_findings` | Which recommendations have stood longest? The report lists only those policy counts |

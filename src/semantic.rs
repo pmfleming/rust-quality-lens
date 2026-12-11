@@ -160,12 +160,21 @@ fn resolve_inner(
     let started = Instant::now();
     let deadline = started + Duration::from_secs(config.identity_timeout_seconds);
     let linked_project = detached_rust_project(config, facts)?;
-    let mut client = match LspClient::start(config, facts, linked_project.as_deref(), deadline) {
+    let mut loading = crate::runs::phase("semantic-load");
+    let started_client = LspClient::start(config, facts, linked_project.as_deref(), deadline);
+    loading.detail(if started_client.is_ok() {
+        "ready"
+    } else {
+        "unavailable"
+    });
+    drop(loading);
+    let mut client = match started_client {
         Ok(client) => client,
         Err(error) => {
             return unavailable_summary(config, reference_count, analyzer_version, error);
         }
     };
+    let mut querying = crate::runs::phase("semantic-queries");
     let path_index = DefinitionIndex::new(config, facts);
     let counts = resolve_candidates(
         config,
@@ -176,6 +185,8 @@ fn resolve_inner(
         deadline,
     );
     client.shutdown();
+    querying.detail(counts.requests());
+    drop(querying);
 
     let summary = counts.summary(
         config.identity_resolution,
@@ -217,6 +228,23 @@ impl ResolutionCounts {
                     .or_default() += 1;
             }
         }
+    }
+
+    /// Definition requests sent, how many of those timed out, and how many
+    /// references were not sent because the deadline had passed.
+    fn requests(&self) -> String {
+        let count = |matches: fn(&str) -> bool| -> usize {
+            let statuses = self.unresolved_by_status.iter();
+            statuses
+                .filter(|(status, _)| matches(status))
+                .map(|(_, count)| count)
+                .sum()
+        };
+        let skipped = count(|status| status == "timeout");
+        let timed_out =
+            count(|status| status.starts_with("error:") && status.ends_with("timed out"));
+        let sent = self.resolved + self.unresolved - skipped;
+        format!("{sent} requests, {timed_out} timed out, {skipped} skipped at the deadline")
     }
 
     fn summary(
@@ -387,7 +415,10 @@ fn fingerprint(
 ) -> Option<String> {
     // Includes member manifests and configuration, and detects edits even when
     // file lengths and timestamps are preserved. Never cache unreadable inputs.
+    let mut computing = crate::runs::phase("fingerprint-recheck");
+    computing.detail("semantic cache key, sources only");
     let source = config.source_fingerprint();
+    drop(computing);
     if source["complete"] != true {
         return None;
     }

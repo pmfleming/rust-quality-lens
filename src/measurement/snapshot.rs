@@ -20,8 +20,14 @@ impl InputSnapshot {
         }
     }
 
-    pub(crate) fn ensure_unchanged(&self, config: &LensConfig) -> Result<()> {
-        let current = config.input_fingerprint();
+    /// Fails unless the inputs still match the snapshot. `checkpoint` says
+    /// where the run is, such as `before publishing`.
+    pub(crate) fn ensure_unchanged(
+        &self,
+        config: &LensConfig,
+        checkpoint: &'static str,
+    ) -> Result<()> {
+        let current = config.input_fingerprint(checkpoint);
         // Stable incomplete inputs are still useful partial evidence. A change
         // in either contents or observability must never be certified instead.
         ensure!(
@@ -76,12 +82,12 @@ mod tests {
         let config = LensConfig::load(Some(path))?;
         for path in [&source, &asset] {
             let snapshot = InputSnapshot::capture(&config);
-            snapshot.ensure_unchanged(&config)?;
+            snapshot.ensure_unchanged(&config, "test")?;
             crate::util::write_preserving_mtime(
                 path,
                 fs::read_to_string(path)?.replace("before", "after_"),
             )?;
-            let error = snapshot.ensure_unchanged(&config);
+            let error = snapshot.ensure_unchanged(&config, "test");
             assert!(error.is_err());
             assert!(format!("{error:?}").contains("source_digest"));
         }
@@ -94,7 +100,7 @@ mod tests {
         );
         let snapshot = InputSnapshot::capture(&missing);
         assert_eq!(snapshot.fingerprint["complete"], false);
-        snapshot.ensure_unchanged(&missing)?;
+        snapshot.ensure_unchanged(&missing, "test")?;
         Ok(())
     }
 }

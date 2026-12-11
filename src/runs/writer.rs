@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 use anyhow::Result;
 use turso::Value;
@@ -12,10 +13,11 @@ use super::capture::{ProjectRef, Staged, deterministic};
 use super::lifecycle::{Scope, Seen, Sighting, follow};
 use super::project::{Identity, identify};
 use super::schema::{
-    Outcome, OutcomeFile, Project, Run, RunCapability, RunCommand, RunGap, RunMetric, RunModule,
-    RunPhase, RunPolicy, RunTool, SCHEMA,
+    Outcome, OutcomeFile, Project, Run, RunCapability, RunGap, RunMetric, RunModule, RunPolicy,
+    RunTool, SCHEMA,
 };
 use super::store::RunStore;
+use super::timing::{Step, Timing};
 use crate::schema::{AdoptionCapability, ModuleHotspot, RepositoryOutcome};
 
 /// How a run ended.
@@ -42,9 +44,17 @@ pub(super) enum Message {
     Staged(Box<Staged>),
     /// `measure` started producing a tool.
     ToolStarted(String),
-    /// How long `measure` spent producing and publishing a tool.
+    /// How long `measure` spent producing and publishing a tool, and when
+    /// it finished.
     Timed {
         tool: String,
+        duration_ms: i64,
+        ended_ms: Option<i64>,
+    },
+    /// One of many short steps, written as one phase when the run ends.
+    Summed {
+        name: &'static str,
+        started_ms: Option<i64>,
         duration_ms: i64,
     },
     /// An evidence transaction ended; `published` when it committed.
@@ -60,46 +70,12 @@ pub(super) enum Message {
     Finish {
         ended_at: String,
         duration_ms: i64,
+        /// When the command asked for the record to be finished; the wait
+        /// from then on is the `history-write` phase.
+        finishing: Instant,
         status: Status,
         error: Option<String>,
     },
-}
-
-/// A finished phase or child process, numbered and keyed when written.
-pub(super) enum Step {
-    Phase(RunPhase),
-    Command(RunCommand),
-}
-
-impl Step {
-    fn write(
-        self,
-        store: &RunStore,
-        run_id: String,
-        ordinal: i64,
-        tool: Option<String>,
-    ) -> Result<()> {
-        match self {
-            Self::Phase(phase) => store.upsert(
-                &[RunPhase {
-                    run_id,
-                    ordinal,
-                    tool,
-                    ..phase
-                }],
-                &[],
-            ),
-            Self::Command(command) => store.upsert(
-                &[RunCommand {
-                    run_id,
-                    ordinal,
-                    tool,
-                    ..command
-                }],
-                &[],
-            ),
-        }
-    }
 }
 
 /// Opens the database, then writes every message until the channel closes.
@@ -128,10 +104,9 @@ struct State {
     pending: Vec<Staged>,
     /// Publications written so far in this run.
     ordinal: i64,
-    /// Phases and commands written so far in this run.
-    steps: i64,
     /// The tool `measure` is producing.
     current_tool: Option<String>,
+    timing: Timing,
 }
 
 impl State {
@@ -143,8 +118,8 @@ impl State {
             identities: BTreeMap::new(),
             pending: Vec::new(),
             ordinal: 0,
-            steps: 0,
             current_tool: None,
+            timing: Timing::default(),
         }
     }
 
@@ -170,8 +145,23 @@ impl State {
                 self.current_tool = Some(tool);
                 Ok(())
             }
-            Message::Timed { tool, duration_ms } => {
+            Message::Timed {
+                tool,
+                duration_ms,
+                ended_ms,
+            } => {
+                let started_ms = ended_ms.map(|ended| ended - duration_ms);
+                self.timing.cover(started_ms, duration_ms);
                 self.timed(&tool, duration_ms);
+                Ok(())
+            }
+            Message::Summed {
+                name,
+                started_ms,
+                duration_ms,
+            } => {
+                let tool = self.current_tool.clone();
+                self.timing.add(name, tool, started_ms, duration_ms);
                 Ok(())
             }
             Message::Settled {
@@ -184,9 +174,10 @@ impl State {
             Message::Finish {
                 ended_at,
                 duration_ms,
+                finishing,
                 status,
                 error,
-            } => self.finish(ended_at, duration_ms, status, error),
+            } => self.finish(ended_at, duration_ms, finishing, status, error),
         }
     }
 
@@ -218,25 +209,34 @@ impl State {
         let Some(run_id) = self.run_id() else {
             return Ok(());
         };
-        self.steps += 1;
-        step.write(&self.store, run_id, self.steps, self.current_tool.clone())
+        let tool = self.current_tool.clone();
+        self.timing.step(&self.store, &run_id, step, tool)
     }
 
     fn finish(
         &mut self,
         ended_at: String,
         duration_ms: i64,
+        finishing: Instant,
         status: Status,
         error: Option<String>,
     ) -> Result<()> {
-        // A transaction that never ended published nothing.
-        self.settle(None, false)?;
         // A query that worked only read evidence; keep the ones that failed,
         // which show where the schema surprised someone.
         if status == Status::Succeeded
             && self.run.as_ref().is_some_and(|run| run.command == "query")
         {
             return self.forget();
+        }
+        // A transaction that never ended published nothing.
+        self.settle(None, false)?;
+        if let Some(run_id) = self.run_id() {
+            let unaccounted = self
+                .timing
+                .finish(&self.store, &run_id, duration_ms, finishing)?;
+            if let Some(run) = self.run.as_mut() {
+                run.unaccounted_ms = Some(unaccounted);
+            }
         }
         if let Some(run) = self.run.as_mut() {
             run.ended_at = Some(ended_at);

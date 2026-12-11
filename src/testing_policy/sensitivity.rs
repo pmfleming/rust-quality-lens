@@ -71,7 +71,7 @@ pub(super) fn review(
     if let Some(settings) = &mut subject.testing_policy {
         settings.fault_evidence = None;
     }
-    let fingerprint = subject.input_fingerprint();
+    let fingerprint = subject.input_fingerprint("testing policy subject");
     match load(config, path, &fingerprint, behaviors) {
         Ok(evidence) => json!({
             "status": "current_import", "subject_fingerprint": fingerprint,

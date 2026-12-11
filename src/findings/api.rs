@@ -36,7 +36,7 @@ pub(crate) fn counting_unit(rule: &str) -> Option<String> {
 }
 
 pub(crate) fn unavailability(config: &LensConfig, rule: &str, document: &Value) -> Option<String> {
-    if crate::fingerprint::freshness(document, &config.input_fingerprint())
+    if crate::fingerprint::freshness(document, &config.input_fingerprint("api rule"))
         != crate::fingerprint::Freshness::Current
     {
         return Some("API evidence has stale/incomplete provenance".into());

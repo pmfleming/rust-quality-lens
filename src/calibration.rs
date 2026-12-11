@@ -184,7 +184,9 @@ fn calibration_evidence(config: &LensConfig, context: &RunContext) -> Result<Val
             context,
             &CALIBRATION_TOOLS,
         )?;
-        context.snapshot.ensure_unchanged(config)?;
+        context
+            .snapshot
+            .ensure_unchanged(config, "before publishing")?;
         let mut rows = Rows::default();
         rows.add(transaction.rows::<FunctionHotspot>("hotspots")?)
             .add(transaction.rows::<ModuleHotspot>("hotspots")?)
