@@ -403,44 +403,76 @@ impl RunContext {
         };
         let mut extraction = helpers::Extraction::new(config, &targets);
         let mut source_facts = if needs_source_facts {
-            // One helper pass parses the sources and the correctness
-            // candidates they do not already hold, in the form the
-            // correctness set will name them; each set is annotated on its
-            // own below.
-            let roots = config.source_roots.iter().chain(&candidates);
-            let files = crate::util::iter_rust_files(&roots.cloned().collect::<Vec<_>>());
-            let mut extracting = crate::runs::phase("source-facts");
-            extracting.detail(format!("{} files", files.len()));
-            extraction.extract(&files)?;
-            extraction.annotated(&source_files)?
+            extract_source_facts(config, &mut extraction, &source_files, &candidates)?
         } else {
             Vec::new()
         };
         let identity_resolution = resolve_identities(config, tools, &mut source_facts)?;
         let source_facts: Arc<[FileFacts]> = source_facts.into();
-        let correctness_paths = if needs_correctness_facts {
-            correctness_paths(config, &candidates, &source_facts)
+        let correctness = if needs_correctness_facts {
+            let sources = needs_source_facts.then_some((&source_files, &source_facts));
+            Correctness::new(config, &mut extraction, &candidates, sources)?
         } else {
-            Vec::new()
-        };
-        let correctness_files = crate::util::iter_rust_files(&correctness_paths);
-        let correctness_facts = if !needs_correctness_facts {
-            Arc::default()
-        } else if correctness_files == source_files && needs_source_facts {
-            Arc::clone(&source_facts)
-        } else {
-            extraction.annotated(&correctness_files)?.into()
+            Correctness::default()
         };
         Ok(Self {
             snapshot,
             source_files,
-            correctness_files,
+            correctness_files: correctness.files,
             graph: OnceLock::new(),
             type_impls: OnceLock::new(),
             source_facts,
-            correctness_facts,
-            correctness_paths,
+            correctness_facts: correctness.facts,
+            correctness_paths: correctness.paths,
             identity_resolution,
+        })
+    }
+}
+
+/// The source facts, from one helper pass that also parses the correctness
+/// candidates the sources do not already hold, named as the correctness set
+/// will name them. Each set is annotated on its own.
+fn extract_source_facts(
+    config: &LensConfig,
+    extraction: &mut helpers::Extraction,
+    source_files: &[PathBuf],
+    candidates: &[String],
+) -> Result<Vec<FileFacts>> {
+    let roots = config.source_roots.iter().chain(candidates).cloned();
+    let files = crate::util::iter_rust_files(&roots.collect::<Vec<_>>());
+    let mut extracting = crate::runs::phase("source-facts");
+    extracting.detail(format!("{} files", files.len()));
+    extraction.extract(&files)?;
+    extraction.annotated(source_files)
+}
+
+/// The correctness inputs: their paths, Rust files and facts.
+#[derive(Default)]
+struct Correctness {
+    paths: Vec<String>,
+    files: Vec<PathBuf>,
+    facts: Arc<[FileFacts]>,
+}
+
+impl Correctness {
+    /// Shares the source facts, when there are any, if the file sets agree.
+    fn new(
+        config: &LensConfig,
+        extraction: &mut helpers::Extraction,
+        candidates: &[String],
+        sources: Option<(&Vec<PathBuf>, &Arc<[FileFacts]>)>,
+    ) -> Result<Self> {
+        let source_facts = sources.map_or(&[][..], |(_, facts)| &facts[..]);
+        let paths = correctness_paths(config, candidates, source_facts);
+        let files = crate::util::iter_rust_files(&paths);
+        let facts = match sources {
+            Some((source_files, facts)) if *source_files == files => Arc::clone(facts),
+            _ => extraction.annotated(&files)?.into(),
+        };
+        Ok(Self {
+            paths,
+            files,
+            facts,
         })
     }
 }

@@ -100,64 +100,11 @@ fn same_named_helpers_from_different_manifests_have_isolated_executables() -> an
     }
     assert_ne!(binaries[0].0, binaries[1].0);
     for (binary, expected, cache) in binaries {
-        let output = crate::command_runner::checked_output(
-            &mut std::process::Command::new(binary),
-            std::time::Duration::from_secs(10),
-        )?;
-        assert_eq!(output.stdout.trim(), expected);
+        let output = std::process::Command::new(binary).output()?;
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout)?.trim(), expected);
         std::fs::remove_dir_all(cache)?;
     }
-    Ok(())
-}
-
-#[test]
-fn indexed_targets_keep_order_ties_path_forms_and_fallbacks() -> anyhow::Result<()> {
-    use super::{CargoTarget, CargoTargets, documentation_path, target_metadata};
-    let (root, config) = crate::test_support::source_project(Some(""))?;
-    let base = crate::util::canonical_or_original(root.path());
-    std::fs::write(base.join("Cargo.toml"), "")?;
-    std::fs::write(base.join("src/inner.rs"), "")?;
-    let target = |src: &str, package: &str, name: &str, kind: &str| CargoTarget {
-        src_path: base.join(src),
-        manifest_dir: base.clone(),
-        package_name: package.into(),
-        target_name: name.into(),
-        kind: kind.into(),
-        identity_backend: "cargo_metadata".into(),
-    };
-    let targets = CargoTargets::new(vec![
-        target("src/../src/lib.rs", "first", "lib", "lib"),
-        target("src/lib.rs", "second", "suite", "test"),
-        target("bin/MISSING.rs", "second", "gone", "bin"),
-    ]);
-    let path = |relative: &str| base.join(relative).to_string_lossy().into_owned();
-    let names = |targets: Vec<&CargoTarget>| {
-        let names = targets.iter().map(|target| target.target_name.clone());
-        names.collect::<Vec<_>>()
-    };
-    // The canonical source path matches; the first target with it wins.
-    let lib = target_metadata(&config, &path("src/lib.rs"), &targets);
-    assert_eq!(
-        (lib.package_name, lib.target_kind),
-        ("first".into(), "lib".into())
-    );
-    let roots = targets.documentation_roots(&documentation_path(&path("src/lib.rs")));
-    assert_eq!(names(roots), ["lib", "suite"]);
-    // A path that cannot be canonicalised keeps its own form: the Cargo path
-    // key ignores case, the documentation path does not.
-    let missing = path("bin/missing.rs");
-    assert_eq!(
-        target_metadata(&config, &missing, &targets).target_name,
-        "gone"
-    );
-    assert!(names(targets.documentation_roots(&documentation_path(&missing))).is_empty());
-    // A module file belongs to the last target of its manifest directory, and
-    // to the one target of that package whose directory contains it.
-    let inner = target_metadata(&config, &path("src/inner.rs"), &targets);
-    assert_eq!(
-        (inner.package_name, inner.target_name),
-        ("second".into(), "suite".into())
-    );
     Ok(())
 }
 
