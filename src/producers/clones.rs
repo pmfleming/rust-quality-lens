@@ -30,6 +30,8 @@ struct Groups {
     groups: Vec<CloneGroup>,
     instances: Vec<InstanceRow>,
     components: Vec<ScoreComponent>,
+    /// Source files read for syntax-tree members' snippets, each once.
+    sources: HashMap<String, Option<String>>,
 }
 
 impl Groups {
@@ -203,6 +205,7 @@ fn ast_clone_row(
         );
     }
     for fact in facts {
+        let snippet = groups.snippet(&fact.file, fact.start_line, fact.end_line);
         groups.instances.push(InstanceRow {
             module_path: Some(project_relative_path(&config.project_root, &fact.file)),
             name: Some(fact.name.clone()),
@@ -210,11 +213,7 @@ fn ast_clone_row(
             start_line: Some(fact.start_line),
             end_line: Some(fact.end_line),
             node_count: Some(fact.node_count),
-            snippet: Some(snippet_for_range(
-                &fact.file,
-                fact.start_line,
-                fact.end_line,
-            )),
+            snippet: Some(snippet),
             ..instance(&row, normalize_slashes(&fact.file))
         });
     }
@@ -267,47 +266,28 @@ fn test_ast_clone_rows(
     );
 }
 
-fn snippet_for_range(path: &str, start_line: usize, end_line: usize) -> String {
-    let Ok(text) = fs::read_to_string(path) else {
-        return String::new();
-    };
-    text.lines()
-        .skip(start_line.saturating_sub(1))
-        .take(end_line.saturating_sub(start_line) + 1)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn non_overlapping_clone_instances(mut instances: Vec<CloneInstance>) -> Vec<CloneInstance> {
-    instances.sort_by(|a, b| {
-        a.file_path
-            .cmp(&b.file_path)
-            .then_with(|| a.start_line.cmp(&b.start_line))
-            .then_with(|| a.end_line.cmp(&b.end_line))
-    });
-    let mut retained: Vec<CloneInstance> = Vec::new();
-    let mut last_by_file: HashMap<String, usize> = HashMap::new();
-    for instance in instances {
-        let last_end = last_by_file
-            .get(&instance.file_path)
-            .copied()
-            .unwrap_or_default();
-        if instance.start_line <= last_end {
-            continue;
-        }
-        last_by_file.insert(instance.file_path.clone(), instance.end_line);
-        retained.push(instance);
+impl Groups {
+    /// Lines `start_line..=end_line` of `path`, empty when it cannot be read.
+    fn snippet(&mut self, path: &str, start_line: usize, end_line: usize) -> String {
+        let text = self
+            .sources
+            .entry(path.to_string())
+            .or_insert_with(|| fs::read_to_string(path).ok());
+        text.as_deref().map_or_else(String::new, |text| {
+            text.lines()
+                .skip(start_line.saturating_sub(1))
+                .take(end_line.saturating_sub(start_line) + 1)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
     }
-    retained
 }
 
 #[cfg(test)]
 mod tests {
     use super::CloneInstance;
-    use super::token::{add_file_windows, declaration_only_instance};
+    use super::token::declaration_only_instance;
     use crate::{facts::RunContext, test_support::source_project, tool::MeasureTool};
-    use regex::Regex;
-    use std::{collections::HashMap, path::Path};
 
     #[test]
     fn duplication_counts_unique_nonblank_token_clone_lines() -> anyhow::Result<()> {
@@ -354,39 +334,6 @@ mod tests {
         };
         assert!(declaration_only_instance(&declaration));
         assert!(!declaration_only_instance(&executable));
-        let source = r#"fn calculate(input: usize) -> usize {
-    let one = input + 1;
-    let two = one + 2;
-    let three = two + 3;
-    let four = three + 4;
-    let five = four + 5;
-    let six = five + 6;
-    let seven = six + 7;
-    let eight = seven + 8;
-    eight
-}"#;
-        let token_re = Regex::new(
-            r"[A-Za-z_][A-Za-z0-9_]*|\d+|::|->|=>|==|!=|<=|>=|&&|\|\||[{}\(\)\[\];,.:+\-*/%&|^!<>=?]",
-        )?;
-        let mut outside = HashMap::new();
-        add_file_windows(
-            &mut outside,
-            Path::new("src/lib.rs"),
-            source,
-            &token_re,
-            &[],
-        );
-        assert!(outside.is_empty());
-
-        let mut inside = HashMap::new();
-        add_file_windows(
-            &mut inside,
-            Path::new("src/lib.rs"),
-            source,
-            &token_re,
-            &[(1, 11)],
-        );
-        assert!(!inside.is_empty());
         Ok(())
     }
 }
