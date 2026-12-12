@@ -410,7 +410,22 @@ Each stage is one commit or a few, with the full checks in `CONTRIBUTING.md`.
      second output directory or checkout hits (60 to 63 ms against a 12 to
      17 s miss on scratchpad), lens-only configuration changes hit, a hit
      costs 35 to 63 ms.
-6. **Evidence store and clones:** E8 (measured again first), E9.
+6. **Evidence store and clones:** E8 (measured again first), E9. Done;
+   timings warm on copies of this repository and scratchpad:
+   - Leftovers: `fd9ac36` reads a shared command's child context once (the
+     flaky test failed 6 in 40 runs, now 0); `31d9b7f` adds
+     `RQLENS_CACHE_DIR`, so tests leave `~/.cache/rqlens` alone (suite
+     3m02s before, 2m45s to 3m05s after).
+   - E9 `2a637fe`: token windows as slices of one joined string per file;
+     clone rows byte-identical on three projects; `measure clones` 3.4 to
+     1.95 s on scratchpad, 3.0 to 2.0 s on tursobench, 1.5-2.2 to 1.0 s
+     here.
+   - E8 `d7699ca`: no `tool` indexes, clearing through `tool_table`;
+     publishing scratchpad hotspots 0.78 to 0.30 s, its `measure static`
+     1.47 to 0.67 s, here 0.22 to 0.09 s. Multi-row inserts, direct row
+     encoding, limits in SQL, history capture and compact coverage measured
+     below a run's variation and were left; `check` time is mostly config
+     and adoption evaluation (455 ms on scratchpad), not evidence reads.
 7. **Reuse across runs:** R2, then R4.
 8. **After decisions D1 to D4:** R1 steps 2 and 3, E5 step 3, R5.
 
