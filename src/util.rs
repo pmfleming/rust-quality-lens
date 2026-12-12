@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::env;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -154,14 +155,46 @@ tree-sitter-rust = "=0.23.2"
     Ok(root.join("Cargo.toml"))
 }
 
-/// rqlens's directory in the user cache directory: `$XDG_CACHE_HOME/rqlens`,
-/// else `~/.cache/rqlens`.
+/// Names the directory rqlens keeps its caches in (built helpers, semantic
+/// identity entries) instead of the user cache directory. Tests set it, so
+/// that a test run leaves the owner's caches alone.
+pub(crate) const CACHE_DIR_ENV: &str = "RQLENS_CACHE_DIR";
+
+/// rqlens's cache directory: `$RQLENS_CACHE_DIR` when set, else
+/// `$XDG_CACHE_HOME/rqlens`, else `~/.cache/rqlens`. Unit tests use
+/// `tmp/rqlens-cache` in the Cargo target directory in place of the user cache
+/// directory.
 pub(crate) fn user_cache_root() -> PathBuf {
-    env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+    let named = env::var_os(CACHE_DIR_ENV);
+    #[cfg(test)]
+    let named = named.or_else(|| test_cache_root().map(PathBuf::into_os_string));
+    cache_root(named, env::var_os("XDG_CACHE_HOME"), env::var_os("HOME"))
+}
+
+/// rqlens's cache directory given the values of `RQLENS_CACHE_DIR`,
+/// `XDG_CACHE_HOME` and `HOME`; an empty value counts as unset.
+fn cache_root(named: Option<OsString>, xdg: Option<OsString>, home: Option<OsString>) -> PathBuf {
+    let set = |value: Option<OsString>| value.filter(|value| !value.is_empty()).map(PathBuf::from);
+    if let Some(directory) = set(named) {
+        return absolutize(directory);
+    }
+    set(xdg)
+        .or_else(|| set(home).map(|home| home.join(".cache")))
         .unwrap_or_else(env::temp_dir)
         .join("rqlens")
+}
+
+/// The cache directory of unit tests: `tmp/rqlens-cache` in the Cargo
+/// target directory that holds the test executable, the directory the
+/// integration tests pass as `RQLENS_CACHE_DIR` (`CARGO_TARGET_TMPDIR`), so
+/// helpers built by one test serve every later test, in this run and the
+/// next.
+#[cfg(test)]
+fn test_cache_root() -> Option<PathBuf> {
+    // The executable is `<target>/<profile>/deps/<name>`.
+    let executable = env::current_exe().ok()?;
+    let target = executable.parent()?.parent()?.parent()?;
+    Some(target.join("tmp").join("rqlens-cache"))
 }
 
 pub(crate) fn helper_cache_root() -> PathBuf {
@@ -431,8 +464,28 @@ fn is_rust_file(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUNDLED_HELPERS, repo_root};
+    use super::{BUNDLED_HELPERS, cache_root, repo_root};
+    use std::path::PathBuf;
     use walkdir::WalkDir;
+
+    #[test]
+    fn a_named_cache_directory_replaces_the_user_cache() {
+        let value = |text: &str| Some(text.into());
+        let root = |named, xdg| cache_root(named, xdg, value("/home/u"));
+        assert_eq!(
+            root(value("/tmp/tests"), value("/xdg")),
+            PathBuf::from("/tmp/tests")
+        );
+        assert_eq!(root(None, value("/xdg")), PathBuf::from("/xdg/rqlens"));
+        assert_eq!(
+            root(value(""), value("")),
+            PathBuf::from("/home/u/.cache/rqlens"),
+            "empty values count as unset"
+        );
+        if std::env::var_os(super::CACHE_DIR_ENV).is_none() {
+            assert!(super::user_cache_root().ends_with("tmp/rqlens-cache"));
+        }
+    }
 
     /// Every helper source is bundled, as it is in the checkout.
     #[test]

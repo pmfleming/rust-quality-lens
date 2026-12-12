@@ -17,6 +17,10 @@ pub fn rqlens() -> PathBuf {
 pub fn run(args: &[&str]) -> anyhow::Result<std::process::Output> {
     let output = Command::new(rqlens())
         .env("RQLENS_RUNS_DB", "off")
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .args(args)
         .current_dir(repo_root())
         .output()

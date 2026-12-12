@@ -87,6 +87,10 @@ fn faked(project: &Project, history: &Path, args: &[&str], trigger: &str) -> Res
         .env("FAKE_GIT_TRIGGER", git_trigger)
         .env("FAKE_WRITE", project.join("src/added.rs"))
         .env("RQLENS_RUNS_DB", history)
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .env_remove("CARGO_LLVM_COV")
         .output()?;
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
@@ -112,6 +116,10 @@ fn assert_stopped(faked: &Faked, checkpoint: &str) {
 fn recorded_changes(history: &Path) -> Result<Vec<serde_json::Value>> {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .env("RQLENS_RUNS_DB", history)
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .args([
             "runs",
             "query",
@@ -206,6 +214,10 @@ fn enforce_starts_the_test_command_once_for_practices_and_the_correctness_run() 
     let query = |sql: &str| -> Result<Vec<serde_json::Value>> {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_rqlens"))
             .env("RQLENS_RUNS_DB", &db)
+            .env(
+                "RQLENS_CACHE_DIR",
+                concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+            )
             .args(["runs", "query", sql])
             .output()?;
         anyhow::ensure!(output.status.success());

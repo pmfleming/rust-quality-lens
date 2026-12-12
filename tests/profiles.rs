@@ -12,6 +12,10 @@ use std::{
 fn invoke(config: &Path, complete: bool) -> anyhow::Result<Output> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
     command.env("RQLENS_RUNS_DB", "off");
+    command.env(
+        "RQLENS_CACHE_DIR",
+        concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+    );
     command.args(["profiles", "--config"]).arg(config);
     if complete {
         command.arg("--require-complete");

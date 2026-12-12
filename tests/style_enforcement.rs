@@ -137,6 +137,10 @@ fn full_enforcement_also_refreshes_practices() -> Result<()> {
     let root = fixture(CLEAN, "")?;
     let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .env("RQLENS_RUNS_DB", "off")
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .args(["enforce", "--config"])
         .arg(root.path().join("rqlens.toml"))
         .current_dir(root.path())

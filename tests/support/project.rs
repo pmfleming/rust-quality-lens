@@ -8,6 +8,10 @@ use std::process::{Command, Output};
 pub fn command(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
     command.env("RQLENS_RUNS_DB", "off");
+    command.env(
+        "RQLENS_CACHE_DIR",
+        concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+    );
     command
         .args(args)
         .arg("--config")

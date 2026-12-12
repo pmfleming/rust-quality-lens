@@ -41,6 +41,10 @@ fn run(
 ) -> Result<Output> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
     command.env("RQLENS_RUNS_DB", "off");
+    command.env(
+        "RQLENS_CACHE_DIR",
+        concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+    );
     command
         .current_dir(root)
         .args(args)

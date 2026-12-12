@@ -29,7 +29,9 @@ snapshot, including initial lockfile preparation; missing helper metadata cannot
 produce complete evidence. A separate `helper_digest` lets campaign comparisons
 reject helper changes independently of intentional measured-source changes.
 Helper executables use locked, optimised (`--release`) builds in per-manifest
-cache targets, not ordinary project Cargo output. This prevents same-named executables from another checkout
+cache targets (under `helpers/builds` in rqlens's cache directory:
+`$RQLENS_CACHE_DIR` when set, else `$XDG_CACHE_HOME/rqlens`, else
+`~/.cache/rqlens`), not ordinary project Cargo output. This prevents same-named executables from another checkout
 from being selected merely because a shared output path exists. A
 bundled helper (the checkout's `rust_helpers` or the copy generated for
 installs) is built by Cargo only when a stamp beside its executable does not
@@ -165,8 +167,9 @@ output directory or another checkout of the same content at another path has
 the same key. When the sources were not all read, or the analyzer version or
 sysroot is unknown, nothing is cached.
 
-Entries are files in `$XDG_CACHE_HOME/rqlens/semantic-identity` (else
-`~/.cache/rqlens/semantic-identity`), named by the project's package names
+Entries are files in `semantic-identity` in rqlens's cache directory
+(`$RQLENS_CACHE_DIR` when set, else `$XDG_CACHE_HOME/rqlens`, else
+`~/.cache/rqlens`), named by the project's package names
 and the key. Each holds the summary and every candidate's result; definition
 paths inside the project are stored relative and rebased on restore, while
 paths outside it stay absolute. Those under the Cargo home, the sysroot and

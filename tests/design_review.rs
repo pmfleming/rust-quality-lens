@@ -60,6 +60,10 @@ fn configure(
 fn invoke(root: &Path, args: &[&str], success: bool) -> Result<Output> {
     let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .env("RQLENS_RUNS_DB", "off")
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .current_dir(root)
         .args(args)
         .output()?;
@@ -307,6 +311,10 @@ fn non_regular_and_oversized_review_inputs_are_bounded() -> Result<()> {
     );
     let output = Command::new("timeout")
         .env("RQLENS_RUNS_DB", "off")
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .args([
             "3",
             env!("CARGO_BIN_EXE_rqlens"),

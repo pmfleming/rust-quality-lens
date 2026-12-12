@@ -92,6 +92,10 @@ fn rejected_calibration_preserves_report(
     ] {
         let mut command = Command::new(rqlens());
         command.env("RQLENS_RUNS_DB", "off");
+        command.env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        );
         command.args(["calibrate", "--output-dir"]).arg(output);
         for spec in specs {
             command.args(["--project", &spec]);
@@ -261,6 +265,10 @@ fn a_nested_run_cannot_wait_on_the_store_its_parent_is_writing() -> anyhow::Resu
     let started = std::time::Instant::now();
     let output = Command::new(rqlens())
         .env("RQLENS_RUNS_DB", "off")
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .args(["measure", "hotspots", "--config"])
         .arg(&config)
         .env("RQLENS_ACTIVE_STORE", &store)

@@ -13,6 +13,10 @@ use std::{fs, path::Path, process::Command};
 fn invoke(root: &Path, args: &[&str]) -> Result<std::process::Output> {
     let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .env("RQLENS_RUNS_DB", "off")
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .args(args)
         .arg("--config")
         .arg(root.join("rqlens.toml"))

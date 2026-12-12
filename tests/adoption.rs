@@ -172,6 +172,10 @@ fn init_turns_on_every_applicable_capability_and_writes_ci() -> Result<()> {
 fn init(project: &Project, force: bool) -> std::io::Result<std::process::Output> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
     command.env("RQLENS_RUNS_DB", "off");
+    command.env(
+        "RQLENS_CACHE_DIR",
+        concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+    );
     command
         .args(["init", "--ci", "--path"])
         .arg(project.config_path());

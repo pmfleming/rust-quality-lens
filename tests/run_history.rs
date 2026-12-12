@@ -14,6 +14,10 @@ const RUNS_DB: &str = "RQLENS_RUNS_DB";
 fn runs(db: &Path, args: &[&str]) -> Result<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .env(RUNS_DB, db)
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .arg("runs")
         .args(args)
         .output()?)
@@ -117,6 +121,10 @@ fn opted_out_projects_and_switched_off_history_record_nothing() -> Result<()> {
 
     let off = Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .env(RUNS_DB, "off")
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .args(["runs", "path"])
         .output()?;
     assert!(!off.status.success());
@@ -133,6 +141,10 @@ fn an_unreadable_history_is_moved_aside_and_recording_continues() -> Result<()> 
     std::fs::create_dir(&temporary)?;
     let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .env(RUNS_DB, &db)
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .env("TMPDIR", &temporary)
         .arg("schema")
         .output()?;
@@ -327,6 +339,10 @@ fn check_report_and_pruning(project: &Project, db: &Path) -> Result<()> {
     assert!(!report.status.success(), "--project needs a directory");
     let report = Command::new(env!("CARGO_BIN_EXE_rqlens"))
         .env(RUNS_DB, db)
+        .env(
+            "RQLENS_CACHE_DIR",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
+        )
         .args(["runs", "report", "--project"])
         .arg(project.path())
         .output()?;

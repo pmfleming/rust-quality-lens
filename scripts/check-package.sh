@@ -5,6 +5,8 @@ export RQLENS_RUNS_DB=off
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+# Nor do its helper builds belong in the user's cache.
+export RQLENS_CACHE_DIR="$scratch/cache"
 # Package verification compiles the unpacked crate. Never let that build replace
 # the checkout executable or share its incremental/fingerprint cache.
 version=$(awk -F '"' '/^version = / { print $2; exit }' Cargo.toml)

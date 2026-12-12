@@ -501,7 +501,8 @@ internal dependency references. `[rust].identity_resolution` accepts:
 - `disabled`: use Cargo and syntax identities only; references needing semantic
   resolution keep the evidence partial. An empty reference scope needs no backend.
 
-Results are cached in `~/.cache/rqlens/semantic-identity`, keyed on what
+Results are cached in `~/.cache/rqlens/semantic-identity` (rqlens keeps its
+caches in `$RQLENS_CACHE_DIR` instead when it is set), keyed on what
 rust-analyzer reads (its version, the toolchain, the analyzer settings, Rust
 sources, manifests, lockfile and Cargo configuration), not on lens settings or
 the output directory, so another output directory or checkout of the same
