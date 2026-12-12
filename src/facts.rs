@@ -389,10 +389,21 @@ impl RunContext {
     }
 
     pub(crate) fn new(config: &LensConfig, tools: &[MeasureTool]) -> Result<Self> {
-        // Configuration loading prepares Cargo metadata (and Cargo.lock) before
-        // snapshots. Reuse the target identities and inventories for both scans.
-        let targets = helpers::cargo_targets(config);
-        let snapshot = crate::measurement::InputSnapshot::capture(config);
+        Self::prepare(
+            config,
+            crate::measurement::InputSnapshot::capture(config),
+            tools,
+        )
+    }
+
+    /// What `tools` read of the inputs `snapshot` describes: source facts,
+    /// correctness facts, Cargo targets and semantic identity only when one
+    /// of `tools` reads them.
+    pub(crate) fn prepare(
+        config: &LensConfig,
+        snapshot: crate::measurement::InputSnapshot,
+        tools: &[MeasureTool],
+    ) -> Result<Self> {
         let source_files = crate::util::iter_rust_files(&config.source_roots);
         let needs_source_facts = tools.iter().any(MeasureTool::requires_source_facts);
         let needs_correctness_facts = tools.iter().any(MeasureTool::requires_correctness_facts);
@@ -401,19 +412,27 @@ impl RunContext {
         } else {
             Vec::new()
         };
-        let mut extraction = helpers::Extraction::new(config, &targets);
-        let mut source_facts = if needs_source_facts {
-            extract_source_facts(config, &mut extraction, &source_files, &candidates)?
-        } else {
-            Vec::new()
+        // Configuration loading prepared Cargo metadata (and Cargo.lock);
+        // both fact sets share the target identities read from it.
+        let targets =
+            (needs_source_facts || needs_correctness_facts).then(|| helpers::cargo_targets(config));
+        let mut extraction = targets
+            .as_ref()
+            .map(|targets| helpers::Extraction::new(config, targets));
+        let mut source_facts = match extraction.as_mut() {
+            Some(extraction) if needs_source_facts => {
+                extract_source_facts(config, extraction, &source_files, &candidates)?
+            }
+            _ => Vec::new(),
         };
         let identity_resolution = resolve_identities(config, &snapshot, tools, &mut source_facts)?;
         let source_facts: Arc<[FileFacts]> = source_facts.into();
-        let correctness = if needs_correctness_facts {
-            let sources = needs_source_facts.then_some((&source_files, &source_facts));
-            Correctness::new(config, &mut extraction, &candidates, sources)?
-        } else {
-            Correctness::default()
+        let correctness = match extraction.as_mut() {
+            Some(extraction) if needs_correctness_facts => {
+                let sources = needs_source_facts.then_some((&source_files, &source_facts));
+                Correctness::new(config, extraction, &candidates, sources)?
+            }
+            _ => Correctness::default(),
         };
         Ok(Self {
             snapshot,
