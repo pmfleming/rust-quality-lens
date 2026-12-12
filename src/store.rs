@@ -4,7 +4,9 @@
 //! a one-line [`Table`] impl naming it; its columns and their types are traced
 //! from the struct itself. Every row carries the `tool` that produced it, so
 //! publishing a tool replaces exactly that tool's rows inside one
-//! transaction. The database holds current evidence only: there is no
+//! transaction. `tool_table` lists the tables each tool has rows in, so
+//! that replacing them touches no other table and no table needs an index
+//! on `tool`. The database holds current evidence only: there is no
 //! history, no migration and no compatibility with other schema versions. A
 //! file whose schema differs from this binary is deleted and recreated.
 use anyhow::{Context, Result};
@@ -16,6 +18,7 @@ use std::time::{Duration, Instant};
 use turso::{Builder, Connection, Database, IoBackend, Value};
 
 mod columns;
+mod occupancy;
 pub(crate) use columns::{ColumnSpec, Kind, columns as traced_columns, decode, encode};
 
 /// File name of the evidence database inside the configured output directory.
@@ -88,7 +91,7 @@ impl TableSpec {
             .collect::<Vec<_>>()
             .join(", ");
         Ok(format!(
-            "CREATE TABLE \"{0}\"({columns}) STRICT;\nCREATE INDEX \"{0}_tool\" ON \"{0}\"(tool);",
+            "CREATE TABLE \"{0}\"({columns}) STRICT;",
             self.name
         ))
     }
@@ -116,6 +119,7 @@ pub(crate) fn schema() -> Result<String> {
     Ok(crate::schema::TABLES
         .iter()
         .map(TableSpec::ddl)
+        .chain(std::iter::once(Ok(occupancy::DDL.to_string())))
         .collect::<Result<Vec<_>>>()?
         .join("\n"))
 }
@@ -309,6 +313,8 @@ pub(crate) struct Transaction<'a> {
     id: u64,
     /// Per tool: rows inserted and a running digest of their values.
     digests: std::cell::RefCell<std::collections::BTreeMap<String, (i64, u64)>>,
+    /// Which tables hold which tool's rows.
+    occupancy: occupancy::Occupancy,
 }
 
 /// Wall-clock and duration columns: they describe execution, so they are
@@ -327,6 +333,7 @@ impl<'a> Transaction<'a> {
             connection,
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             digests: Default::default(),
+            occupancy: Default::default(),
         })
     }
 
@@ -376,14 +383,7 @@ impl<'a> Transaction<'a> {
     }
     /// Deletes every row `tool` previously published, in every table.
     pub(crate) fn clear(&self, tool: &str) -> Result<()> {
-        for table in crate::schema::TABLES {
-            block_on(self.connection.execute(
-                format!("DELETE FROM \"{}\" WHERE tool = ?1", table.name),
-                [tool],
-            ))
-            .with_context(|| format!("clearing {} rows of {tool}", table.name))?;
-        }
-        Ok(())
+        self.occupancy.clear(self.connection, tool)
     }
 
     /// Reads rows inside the transaction, seeing writes made so far.
@@ -396,6 +396,7 @@ impl<'a> Transaction<'a> {
         if rows.is_empty() {
             return Ok(());
         }
+        self.occupancy.record(self.connection, tool, T::NAME)?;
         let spec = columns::columns::<T>()?;
         let columns = format!("tool, {}", column_list(spec));
         let placeholders = placeholders(spec.len() + 1);
@@ -577,7 +578,10 @@ mod tests {
     fn typed_tables_enforce_schema_and_roll_back_failed_publications() -> Result<()> {
         let ddl = TableSpec::of::<Probe>().ddl()?;
         assert!(ddl.contains("CREATE TABLE \"probe_rows\"(tool TEXT NOT NULL, \"name\" TEXT NOT NULL, \"count\" INTEGER NOT NULL, \"score\" REAL, \"flag\" INTEGER NOT NULL CHECK(\"flag\" IN (0, 1))) STRICT;"));
-        assert!(ddl.contains("CREATE INDEX \"probe_rows_tool\""));
+        assert!(
+            !ddl.contains("CREATE INDEX"),
+            "clearing needs no tool index"
+        );
         assert!(schema().is_ok(), "every registered table traces");
         let directory = tempfile::tempdir()?;
         let store = Store::open(directory.path())?;

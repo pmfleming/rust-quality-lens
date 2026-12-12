@@ -408,7 +408,8 @@ Measurements are published to `target/analysis/lens.db` by default. The
 `artifact` table records each tool's provenance, measurement time, input
 fingerprint, risk model, and completeness. Read required inputs and coverage
 gaps in `artifact_gap`, and observed inputs in `artifact_input`. Each evidence
-table has a `tool` column that identifies its publisher.
+table has a `tool` column that identifies its publisher; `tool_table` lists the
+tables each tool has rows in.
 
 ```bash
 rqlens schema
