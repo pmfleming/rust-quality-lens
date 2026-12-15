@@ -1,13 +1,11 @@
-use super::{
-    confidence,
-    config::{ResourceKind, ResourceProfile},
-};
+use super::confidence;
 use crate::{
     command_runner::{
         CargoArtifact, CommandOutcome, CommandRequest, CommandStatus, cargo_artifacts,
         observed_result, run,
     },
     config::LensConfig,
+    config::profiles::{ResourceKind, ResourceProfile},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -361,7 +359,7 @@ fn build_output(path: &Path) -> bool {
 mod tests {
     use super::{budget_results, instrumented, measure, parse_peak_rss};
     use crate::config::LensConfig;
-    use crate::profiles::config::ResourceProfile;
+    use crate::config::profiles::ResourceProfile;
     use anyhow::Result;
     use serde_json::json;
     use std::collections::BTreeMap;

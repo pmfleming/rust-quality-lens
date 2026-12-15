@@ -1,3 +1,4 @@
+//! `[profiles]`: executed compatibility and resource profiles.
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

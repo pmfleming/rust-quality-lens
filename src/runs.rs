@@ -4,7 +4,6 @@
 //! The record lives in `runs.db`, separate from the evidence in `lens.db`.
 //! Nothing reads it to pass or fail a project. Recording never fails a
 //! command: problems become warnings on stderr. See `docs/run-history.md`.
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -32,19 +31,6 @@ pub(crate) use writer::Status;
 pub(crate) const RUNS_DB_ENV: &str = "RQLENS_RUNS_DB";
 /// Set for child processes, naming the run that started them.
 pub(crate) const PARENT_RUN_ENV: &str = "RQLENS_PARENT_RUN";
-
-/// `[runs]`: whether this project's runs are recorded.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct Config {
-    pub(crate) record: bool,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self { record: true }
-    }
-}
 
 pub(crate) fn config_schema() -> Value {
     json!({"type": "object", "additionalProperties": false, "properties": {

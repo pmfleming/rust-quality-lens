@@ -10,10 +10,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 mod compatibility;
-pub(crate) mod config;
 mod resources;
 mod rows;
-pub(crate) use config::ProfileConfig;
 
 pub(crate) fn run(config: &LensConfig, require_complete: bool) -> Result<PathBuf> {
     config.profiles.validate()?;

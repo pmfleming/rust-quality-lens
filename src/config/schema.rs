@@ -27,7 +27,7 @@ pub(crate) fn config_schema() -> Result<Value> {
             "adoption": crate::adoption::config_schema(),
             "runs": crate::runs::config_schema(),
             "limits": crate::limits::config_schema(),
-            "profiles": crate::profiles::config::schema(),
+            "profiles": super::profiles::schema(),
             "history": {
                 "type": "object", "additionalProperties": false,
                 "properties": {

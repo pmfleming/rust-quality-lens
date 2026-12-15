@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 mod cargo;
 mod history;
 mod policy;
+pub(crate) mod profiles;
 mod schema;
 mod verification;
 pub(crate) use cargo::{cargo_metadata, helper_metadata, nearest_manifest};
@@ -19,6 +20,7 @@ pub(crate) use history::HistoryConfig;
 pub(crate) use policy::{
     ArchitectureConfig, ArchitectureRule, PolicyConfig, PolicyRuleLevel, PolicyWaiver,
 };
+use profiles::ProfileConfig;
 pub(crate) use schema::config_schema;
 pub(crate) use verification::VerificationConfig;
 
@@ -36,13 +38,13 @@ struct RawConfig {
     verification: Option<VerificationConfig>,
     architecture: Option<ArchitectureConfig>,
     history: Option<HistoryConfig>,
-    profiles: Option<crate::profiles::ProfileConfig>,
+    profiles: Option<ProfileConfig>,
     policy: Option<PolicyConfig>,
     testing_policy: Option<crate::testing_policy::Config>,
     design_review: Option<crate::design_review::Config>,
     balance_risk: Option<crate::balance_risk::Config>,
     adoption: Option<crate::adoption::Config>,
-    runs: Option<crate::runs::Config>,
+    runs: Option<RunsConfig>,
     limits: Option<crate::limits::Config>,
 }
 
@@ -80,6 +82,19 @@ pub(crate) enum TypeInventory {
     Rustdoc,
 }
 
+/// `[runs]`: whether this project's runs are recorded.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct RunsConfig {
+    pub(crate) record: bool,
+}
+
+impl Default for RunsConfig {
+    fn default() -> Self {
+        Self { record: true }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct LensConfig {
     pub(crate) project_name: String,
@@ -104,7 +119,7 @@ pub(crate) struct LensConfig {
     pub(crate) verification: VerificationConfig,
     pub(crate) architecture: ArchitectureConfig,
     pub(crate) history: HistoryConfig,
-    pub(crate) profiles: crate::profiles::ProfileConfig,
+    pub(crate) profiles: ProfileConfig,
     pub(crate) policy: PolicyConfig,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) testing_policy: Option<crate::testing_policy::Config>,
@@ -114,7 +129,7 @@ pub(crate) struct LensConfig {
     pub(crate) adoption: crate::adoption::Config,
     /// Run history is not evidence, so it is not part of the config digest.
     #[serde(skip)]
-    pub(crate) runs: crate::runs::Config,
+    pub(crate) runs: RunsConfig,
     /// Limits judge evidence; they do not change what a measurement produces.
     #[serde(skip)]
     pub(crate) limits: crate::limits::Config,

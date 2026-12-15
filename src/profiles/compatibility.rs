@@ -1,10 +1,8 @@
-use super::{
-    confidence,
-    config::{CompatibilityProfile, Operation},
-};
+use super::confidence;
 use crate::{
     command_runner::{CommandOutcome, CommandRequest, CommandStatus, run},
     config::LensConfig,
+    config::profiles::{CompatibilityProfile, Operation},
     toolchain::ToolchainSnapshot,
 };
 use anyhow::{Context, Result};
