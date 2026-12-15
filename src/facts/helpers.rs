@@ -114,7 +114,7 @@ fn annotate(
     }
     mark_documentation_scopes(&mut facts, &paths);
     mark_test_module_findings(&mut facts);
-    classes::mark(config, &mut facts, &paths);
+    classes::mark(&config.project_root, &mut facts, &paths);
     facts
 }
 

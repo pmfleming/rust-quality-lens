@@ -13,10 +13,9 @@
 //! `#[cfg(any(test, feature = "x"))]`, is project code.
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::DocumentationPaths;
-use crate::config::LensConfig;
 use crate::facts::{FileFacts, LineSpan, ModuleFileFact};
 use crate::util::{canonical_or_original, resolve_project_path};
 
@@ -87,7 +86,7 @@ impl FileFacts {
 }
 
 /// Sets every fact's `code_class`.
-pub(super) fn mark(config: &LensConfig, facts: &mut [FileFacts], paths: &DocumentationPaths) {
+pub(super) fn mark(root: &Path, facts: &mut [FileFacts], paths: &DocumentationPaths) {
     let roots = |keep: &dyn Fn(&FileFacts) -> bool| {
         let pairs = facts.iter().zip(&paths.facts);
         pairs
@@ -99,7 +98,7 @@ pub(super) fn mark(config: &LensConfig, facts: &mut [FileFacts], paths: &Documen
     let external = closure(
         facts,
         paths,
-        roots(&|fact| external_root(config, fact)),
+        roots(&|fact| external_root(root, fact)),
         |_| false,
         &crate_roots,
     );
@@ -124,19 +123,16 @@ pub(super) fn mark(config: &LensConfig, facts: &mut [FileFacts], paths: &Documen
 
 /// A Cargo test, bench or example target, or a file in its package's
 /// directory for them.
-fn external_root(config: &LensConfig, fact: &FileFacts) -> bool {
+fn external_root(root: &Path, fact: &FileFacts) -> bool {
     match fact.target_kind.as_str() {
         "test" | "bench" | "example" => true,
         "lib" | "bin" => false,
-        _ => in_target_directory(config, &fact.path),
+        _ => in_target_directory(root, &fact.path),
     }
 }
 
-fn in_target_directory(config: &LensConfig, path: &str) -> bool {
-    let path = canonical_or_original(&resolve_project_path(
-        PathBuf::from(path),
-        &config.project_root,
-    ));
+fn in_target_directory(root: &Path, path: &str) -> bool {
+    let path = canonical_or_original(&resolve_project_path(PathBuf::from(path), root));
     let package = crate::config::nearest_manifest(&path)
         .and_then(|manifest| manifest.parent().map(canonical_or_original));
     let first = package.and_then(|package| {
