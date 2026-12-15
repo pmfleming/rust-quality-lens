@@ -10,6 +10,8 @@ use crate::config::LensConfig;
 use crate::schema::Header;
 use crate::store::{Table, Transaction};
 
+mod produced;
+
 /// Rows of one table, inserted for the producing tool on publish.
 trait Batch {
     fn insert(&self, transaction: &Transaction<'_>, tool: &str) -> Result<()>;
@@ -129,31 +131,6 @@ impl Publication {
             rows: Rows::default(),
             document: Some(document),
         }
-    }
-
-    /// What `measure` publishes for a producer's output: typed rows with the
-    /// tool's final confidence, or a document view to project rows from.
-    pub(crate) fn from_produced(
-        tool: &crate::tool::MeasureTool,
-        config: &LensConfig,
-        context: &crate::facts::RunContext,
-        produced: Produced,
-    ) -> Result<Self> {
-        Ok(match produced {
-            Produced::Document(payload) => Self::new(
-                tool.name(),
-                crate::contracts::artifact_document(tool, &config.project_root, context, payload)?,
-            ),
-            Produced::Rows(output) => Self::rows(
-                tool.name(),
-                serde_json::to_value(crate::contracts::tool_confidence(
-                    tool,
-                    context,
-                    output.confidence,
-                )?)?,
-                output.rows,
-            ),
-        })
     }
 
     /// Typed rows with the artifact's final confidence.

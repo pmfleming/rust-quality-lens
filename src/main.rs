@@ -13,7 +13,6 @@ mod clock;
 mod command_runner;
 mod commands;
 mod config;
-mod contracts;
 mod design_review;
 mod evidence;
 mod external;
