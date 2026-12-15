@@ -223,6 +223,18 @@ pub(crate) fn publish(
     Ok(store.path().to_path_buf())
 }
 
+/// Publishes one tool's rows, judged against the inputs as they are now:
+/// for commands whose evidence is not read from the measured inputs.
+pub(crate) fn publish_now(
+    config: &LensConfig,
+    tool: &str,
+    confidence: Value,
+    rows: Rows,
+) -> Result<std::path::PathBuf> {
+    let publication = Publication::rows(tool.into(), confidence, rows);
+    publish(config, &InputSnapshot::capture(config), &[publication])
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Publication, publish};

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::LensConfig;
 use crate::evidence::Evidence;
-use crate::measurement::{Publication, Rows};
+use crate::measurement::Rows;
 use crate::schema::{OperationalSignal, TelemetryWindow};
 use crate::util::stable_hash;
 
@@ -56,11 +56,7 @@ pub(crate) fn ingest(config: &LensConfig, input: &Path, max_age_hours: u64) -> R
     };
     let mut rows = Rows::default();
     rows.add(vec![window]).add(records);
-    crate::measurement::publish(
-        config,
-        &crate::measurement::InputSnapshot::capture(config),
-        &[Publication::rows(TOOL.into(), confidence, rows)],
-    )
+    crate::measurement::publish_now(config, TOOL, confidence, rows)
 }
 
 fn telemetry_age_hours(end: OffsetDateTime, now: OffsetDateTime) -> Result<u64> {

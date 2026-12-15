@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::config::LensConfig;
+use crate::measurement::Rows;
 use crate::measurement::module_for_path;
-use crate::measurement::{Publication, Rows};
 use crate::schema::RepositoryOutcome;
 use crate::util::normalize_slashes;
 
@@ -49,15 +49,7 @@ pub(crate) fn collect(config: &LensConfig, labels: Option<PathBuf>) -> Result<Pa
     });
     let mut rows = Rows::default();
     rows.add(records.iter().map(outcome_row).collect::<Vec<_>>());
-    crate::measurement::publish(
-        config,
-        &crate::measurement::InputSnapshot::capture(config),
-        &[Publication::rows(
-            "repository-outcomes".into(),
-            confidence,
-            rows,
-        )],
-    )
+    crate::measurement::publish_now(config, "repository-outcomes", confidence, rows)
 }
 
 fn outcome_row(record: &Value) -> RepositoryOutcome {
