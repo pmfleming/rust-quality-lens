@@ -3,8 +3,9 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::config::LensConfig;
+use crate::fingerprint::InputFiles;
 use crate::toolchain::ToolchainSnapshot;
-use crate::util::{InputFiles, normalize_slashes};
+use crate::util::normalize_slashes;
 
 /// Most changed files an input-change error and run history name; the rest
 /// are counted.
@@ -198,7 +199,7 @@ impl FileChanges {
 mod tests {
     use super::{FileChanges, InputSnapshot};
     use crate::config::LensConfig;
-    use crate::util::InputFiles;
+    use crate::fingerprint::InputFiles;
     use anyhow::Result;
     use std::fs;
     use std::path::{Path, PathBuf};

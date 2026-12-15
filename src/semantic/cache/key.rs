@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use crate::config::LensConfig;
 use crate::facts::{DependencyReferenceFact, FileFacts};
-use crate::util::{FNV_SEED, InputFiles, canonical_key, fnv1a, normalize_slashes, stable_hash};
+use crate::fingerprint::InputFiles;
+use crate::util::{FNV_SEED, canonical_key, fnv1a, normalize_slashes, stable_hash};
 
 /// Version of the key and entry format; a change makes every entry a miss.
 pub(super) const FORMAT: u64 = 20;

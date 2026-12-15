@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -296,85 +296,6 @@ pub(crate) fn write_preserving_mtime(path: &Path, bytes: impl AsRef<[u8]>) -> st
         .set_times(fs::FileTimes::new().set_modified(modified))
 }
 
-fn quality_input_inventory(
-    project_root: &Path,
-    source_roots: &[String],
-    extra_inputs: &[String],
-    excluded: &[PathBuf],
-) -> (BTreeSet<PathBuf>, Vec<String>) {
-    let mut files = BTreeSet::new();
-    let mut read_errors = Vec::new();
-    for (root, explicit) in std::iter::once((project_root, false))
-        .chain(source_roots.iter().map(|root| (Path::new(root), false)))
-        .chain(extra_inputs.iter().map(|root| (Path::new(root), true)))
-    {
-        for entry in WalkDir::new(root).into_iter().filter_entry(|entry| {
-            !ignored_input_directory(entry.path(), root)
-                && (explicit || !excluded.iter().any(|path| entry.path().starts_with(path)))
-        }) {
-            match entry {
-                Ok(entry)
-                    if entry.path().is_file() && (explicit || is_quality_input(entry.path())) =>
-                {
-                    files.insert(absolutize(entry.path()));
-                }
-                Ok(_) => {}
-                Err(error) => read_errors.push(error.to_string()),
-            }
-        }
-    }
-    read_errors.sort();
-    read_errors.dedup();
-    (files, read_errors)
-}
-
-/// Each quality input file's own content digest, by absolute path; `None`
-/// when it could not be read. Two of these name the files that changed.
-pub(crate) type InputFiles = BTreeMap<PathBuf, Option<u64>>;
-
-/// Digest of the quality inputs' project-relative paths and contents. With
-/// `files`, also records each file's own content digest there; the digest
-/// itself is the same either way.
-pub(crate) fn quality_input_fingerprint(
-    project_root: &Path,
-    source_roots: &[String],
-    extra_inputs: &[String],
-    excluded: &[PathBuf],
-    mut files: Option<&mut InputFiles>,
-) -> Value {
-    let (inventory, mut read_errors) =
-        quality_input_inventory(project_root, source_roots, extra_inputs, excluded);
-    let mut hash = 1469598103934665603;
-    let mut observed = 0usize;
-    for path in inventory {
-        let relative = path.strip_prefix(project_root).unwrap_or(&path);
-        hash = fnv1a(hash, normalize_slashes(relative).as_bytes());
-        hash = fnv1a(hash, &[0]);
-        let content = match fs::read(&path) {
-            Ok(bytes) => {
-                hash = fnv1a(hash, &bytes);
-                observed += 1;
-                Some(bytes)
-            }
-            Err(error) => {
-                read_errors.push(format!("{}: {error}", path.display()));
-                None
-            }
-        };
-        hash = fnv1a(hash, &[0xff]);
-        if let Some(files) = files.as_deref_mut() {
-            files.insert(path, content.map(|bytes| fnv1a(FNV_SEED, &bytes)));
-        }
-    }
-    json!({
-        "algorithm": "fnv1a64-path-and-content-v1",
-        "digest": format!("{hash:016x}"),
-        "file_count": observed,
-        "read_errors": read_errors,
-        "complete": read_errors.is_empty(),
-    })
-}
-
 /// Folds `bytes` into an FNV-1a hash; start from [`FNV_SEED`].
 pub(crate) fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
     for byte in bytes {
@@ -382,49 +303,6 @@ pub(crate) fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(1099511628211);
     }
     hash
-}
-
-fn ignored_input_directory(path: &Path, project_root: &Path) -> bool {
-    path != project_root
-        && path
-            .file_name()
-            .is_some_and(|name| matches!(name.to_str(), Some(".git" | ".direnv" | "target")))
-}
-
-fn is_quality_input(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == "rs")
-        || matches!(
-            path.file_name().and_then(|name| name.to_str()),
-            Some(
-                "Cargo.toml"
-                    | "Cargo.lock"
-                    | "rust-toolchain"
-                    | "rust-toolchain.toml"
-                    | "rqlens.toml"
-                    | "deny.toml"
-                    | "rustfmt.toml"
-                    | ".rustfmt.toml"
-                    | "clippy.toml"
-                    | ".clippy.toml"
-                    | "LICENSE"
-                    | "LICENSE.md"
-                    | "LICENSE-MIT"
-                    | "LICENSE-APACHE"
-                    | "CONTRIBUTING.md"
-                    | "CODE_OF_CONDUCT.md"
-                    | "SECURITY.md"
-                    | "CHANGELOG.md"
-                    | "CHANGES.md"
-            )
-        )
-        || (path
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|name| name == ".cargo")
-            && matches!(
-                path.file_name().and_then(|name| name.to_str()),
-                Some("config" | "config.toml")
-            ))
 }
 
 pub(crate) fn iter_rust_files(paths: &[String]) -> Vec<PathBuf> {

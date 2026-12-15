@@ -186,7 +186,10 @@ impl LensConfig {
     }
 
     /// [`Self::source_fingerprint`], recording each file's digest in `files`.
-    pub(crate) fn source_inputs(&self, files: Option<&mut crate::util::InputFiles>) -> Value {
+    pub(crate) fn source_inputs(
+        &self,
+        files: Option<&mut crate::fingerprint::InputFiles>,
+    ) -> Value {
         // Path dependencies are mutable even when Cargo.lock is unchanged.
         // Fingerprint their inputs without adding them to the measured scope.
         let local_roots = local_package_roots(
@@ -211,7 +214,7 @@ impl LensConfig {
         }
         extra_inputs.push(self.helper_manifest.to_string_lossy().into_owned());
         extra_inputs.extend(local_workspace_inputs(&local_roots));
-        let mut fingerprint = crate::util::quality_input_fingerprint(
+        let mut fingerprint = crate::fingerprint::quality_input_fingerprint(
             &self.project_root,
             &roots,
             &extra_inputs,
@@ -229,11 +232,14 @@ impl LensConfig {
         fingerprint
     }
 
-    pub(crate) fn helper_fingerprint(&self, files: Option<&mut crate::util::InputFiles>) -> Value {
+    pub(crate) fn helper_fingerprint(
+        &self,
+        files: Option<&mut crate::fingerprint::InputFiles>,
+    ) -> Value {
         let roots = local_package_roots(self.helper_metadata.iter());
         let mut inputs = local_workspace_inputs(&roots);
         inputs.insert(self.helper_manifest.to_string_lossy().into_owned());
-        crate::util::quality_input_fingerprint(
+        crate::fingerprint::quality_input_fingerprint(
             self.helper_manifest.parent().unwrap_or(&self.project_root),
             &roots.into_iter().collect::<Vec<_>>(),
             &inputs.into_iter().collect::<Vec<_>>(),
