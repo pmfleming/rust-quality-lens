@@ -5,11 +5,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::LensConfig;
+use crate::evidence::Evidence;
 use crate::measurement::{Publication, Rows};
 use crate::schema::{OperationalSignal, TelemetryWindow};
 use crate::util::stable_hash;
 
 const MAX_FUTURE_SKEW_SECONDS: i64 = 300;
+/// The tool name operational evidence is stored under.
+const TOOL: &str = "operational-evidence";
 
 pub(crate) fn ingest(config: &LensConfig, input: &Path, max_age_hours: u64) -> Result<PathBuf> {
     let text = fs::read_to_string(input)
@@ -56,11 +59,7 @@ pub(crate) fn ingest(config: &LensConfig, input: &Path, max_age_hours: u64) -> R
     crate::measurement::publish(
         config,
         &crate::measurement::InputSnapshot::capture(config),
-        &[Publication::rows(
-            "operational-evidence".into(),
-            confidence,
-            rows,
-        )],
+        &[Publication::rows(TOOL.into(), confidence, rows)],
     )
 }
 
@@ -85,7 +84,7 @@ fn telemetry_expired(end: OffsetDateTime, now: OffsetDateTime, max_age_hours: u6
     Ok(now - end > maximum)
 }
 
-pub(crate) fn validate_freshness(window: &TelemetryWindow, now: OffsetDateTime) -> Result<()> {
+fn validate_freshness(window: &TelemetryWindow, now: OffsetDateTime) -> Result<()> {
     let end = crate::clock::parse_rfc3339(&window.window_end)?;
     let maximum = window.max_age_hours;
     anyhow::ensure!(
@@ -93,6 +92,26 @@ pub(crate) fn validate_freshness(window: &TelemetryWindow, now: OffsetDateTime) 
         "telemetry observation window exceeds the {maximum} hour age limit"
     );
     Ok(())
+}
+
+/// Why stored operational evidence has expired by the wall clock, if it has:
+/// telemetry ages out independently of the measured inputs.
+pub(crate) fn expired(evidence: &Evidence) -> Option<String> {
+    let windows = evidence.rows::<TelemetryWindow>(TOOL).unwrap_or_default();
+    validate_freshness(windows.first()?, crate::clock::now())
+        .err()
+        .map(|error| error.to_string())
+}
+
+/// The stored operational signals whose status is `breached`.
+pub(crate) fn breaches(evidence: &Evidence) -> Vec<Value> {
+    evidence
+        .rows::<OperationalSignal>(TOOL)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|signal| signal.status == "breached")
+        .filter_map(|signal| serde_json::to_value(signal).ok())
+        .collect()
 }
 
 fn normalize_signal(signal: &Value) -> Result<OperationalSignal> {

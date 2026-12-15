@@ -28,15 +28,10 @@ impl Inputs {
             inputs.status.insert(tool, state);
         }
         // Telemetry also ages out by wall clock, independent of inputs.
-        let window = evidence
-            .rows::<crate::schema::TelemetryWindow>("operational-evidence")
-            .unwrap_or_default();
-        if let Some(window) = window.first()
-            && let Err(error) = crate::telemetry::validate_freshness(window, crate::clock::now())
-        {
+        if let Some(reason) = crate::telemetry::expired(evidence) {
             inputs.status.insert(
                 "operational-evidence".into(),
-                InputState::new(InputStatus::Stale, Some(error.to_string())),
+                InputState::new(InputStatus::Stale, Some(reason)),
             );
         }
         inputs
@@ -209,13 +204,7 @@ fn rule_tool(config: &LensConfig, rule: &str) -> Result<String, &'static str> {
 /// need a reviewed policy; practice rules need their check to have executed.
 fn rule_evidence_gap(rule: &str, tool: &str, evidence: &Evidence) -> Option<String> {
     if rule == crate::testing_policy::REQUIRED_OWNER_RULE {
-        let reviews = evidence
-            .rows::<crate::schema::TestingPolicyReview>("test-quality")
-            .unwrap_or_default();
-        let behaviors = evidence
-            .rows::<crate::schema::BehaviorReview>("test-quality")
-            .unwrap_or_default();
-        return crate::testing_policy::required_owner_unavailability(reviews.first(), &behaviors);
+        return crate::testing_policy::required_owner_unavailability(evidence);
     }
     if !tool.starts_with("practices") {
         return None;

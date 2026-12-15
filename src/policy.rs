@@ -53,7 +53,12 @@ pub(crate) fn evaluate(
     let inputs = inputs::Inputs::load(&evidence);
     let external_evidence = crate::external::current_findings(config, &evidence);
     let design_review = crate::design_review::evaluate(config);
-    let groups = Groups::classify(config, &evidence, &external_evidence, &design_review)?;
+    let groups = Groups::classify(
+        config,
+        &evidence,
+        &external_evidence,
+        &design_review.findings,
+    )?;
     let adoption = crate::adoption::evaluate(config, &evidence);
     let limits = crate::limits::evaluate(config, &evidence);
     let mut input_failures = inputs.failures(config, fail_on, &evidence);
@@ -70,7 +75,7 @@ pub(crate) fn evaluate(
     });
     let partial_artifacts = inputs.partial();
     let test_failures = test_failures(&evidence);
-    let operational_failures = operational_failures(&evidence);
+    let operational_failures = crate::telemetry::breaches(&evidence);
     let map_nodes = evidence.rows::<crate::schema::MapNode>("map")?;
     let threshold_violations = threshold_violations(&map_nodes, max_total_score);
     let failed_policies = failed_policies(
@@ -141,7 +146,7 @@ impl Groups {
         config: &LensConfig,
         evidence: &Evidence,
         external: &crate::external::ExternalEvidence,
-        design_review: &crate::design_review::Projection,
+        design_findings: &[Value],
     ) -> Result<Self> {
         let tool = |tool| -> Result<FindingClassification> {
             Ok(classify_findings(config, evidence.findings(tool)?))
@@ -155,11 +160,7 @@ impl Groups {
             external: classify_findings(config, external.findings.clone()),
             design: classify_findings(
                 config,
-                design_review
-                    .findings
-                    .iter()
-                    .map(Finding::from_value)
-                    .collect(),
+                design_findings.iter().map(Finding::from_value).collect(),
             ),
         })
     }
@@ -390,16 +391,6 @@ fn test_failures(evidence: &Evidence) -> Vec<Value> {
     } else {
         Vec::new()
     }
-}
-
-fn operational_failures(evidence: &Evidence) -> Vec<Value> {
-    evidence
-        .rows::<crate::schema::OperationalSignal>("operational-evidence")
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|signal| signal.status == "breached")
-        .filter_map(|signal| serde_json::to_value(signal).ok())
-        .collect()
 }
 
 struct FindingClassification {

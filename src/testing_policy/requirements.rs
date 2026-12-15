@@ -17,12 +17,16 @@ pub(super) fn findings(path: &str, behaviors: &[BehaviorReview]) -> Vec<Value> {
         }).collect()
 }
 
-/// Whether the required-owner rule can be evaluated from a stored review.
-pub(crate) fn unavailability(
-    review: Option<&crate::schema::TestingPolicyReview>,
-    behaviors: &[crate::schema::BehaviorReview],
-) -> Option<String> {
-    let Some(review) = review else {
+/// Whether the required-owner rule can be evaluated from the review stored
+/// with test-quality evidence.
+pub(crate) fn unavailability(evidence: &crate::evidence::Evidence) -> Option<String> {
+    let reviews = evidence
+        .rows::<crate::schema::TestingPolicyReview>("test-quality")
+        .unwrap_or_default();
+    let behaviors = evidence
+        .rows::<crate::schema::BehaviorReview>("test-quality")
+        .unwrap_or_default();
+    let Some(review) = reviews.first() else {
         return Some("No valid testing-policy ownership evaluation".into());
     };
     if review.status != "reviewed" {
