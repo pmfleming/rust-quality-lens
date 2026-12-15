@@ -1,8 +1,7 @@
 use quote::ToTokens;
-use rust_quality_lens_helpers::{exit_on_error, qualify, read_paths_file, stable_hash, write_json};
+use rust_quality_lens_helpers::{exit_on_error, paths_argument, qualify, stable_hash, write_json};
 use serde::Serialize;
 use std::borrow::Cow;
-use std::env;
 use std::error::Error;
 use std::fs;
 use syn::{
@@ -216,18 +215,11 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
-    let args: Vec<String> = env::args().collect();
-    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
-        print_usage();
+    let Some(paths) = paths_argument("Usage: ast_hasher <paths_file>")? else {
         return Ok(());
-    }
-    if args.len() != 2 {
-        print_usage();
-        return Err("expected exactly one paths file argument".into());
-    }
-
+    };
     let mut results = Vec::new();
-    for path in read_paths_file(&args[1])? {
+    for path in paths {
         let content = match fs::read_to_string(&path) {
             Ok(content) => content,
             Err(error) => {
@@ -251,10 +243,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     write_json(&results)
-}
-
-fn print_usage() {
-    eprintln!("Usage: ast_hasher <paths_file>");
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use rust_quality_lens_helpers::{
-    exit_on_error, halstead, read_paths_file, safety_comments::Rationales, write_json,
+    exit_on_error, halstead, paths_argument, safety_comments::Rationales, write_json,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -237,18 +237,13 @@ fn cargo_crate_roots() -> Result<HashSet<PathBuf>, Box<dyn Error>> {
         .collect())
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let args: Vec<String> = env::args().collect();
-    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
-        print_usage();
-        return Ok(());
-    }
-    if args.len() != 2 {
-        print_usage();
-        return Err("expected exactly one paths file argument".into());
-    }
+const USAGE: &str = "Usage: rust_facts <paths_file>
+Set RQLENS_LEXICAL_SCOPES=1 to include each file's lexical_scopes records.";
 
-    let paths = read_paths_file(&args[1])?;
+fn run() -> Result<(), Box<dyn Error>> {
+    let Some(paths) = paths_argument(USAGE)? else {
+        return Ok(());
+    };
     let crate_roots = cargo_crate_roots()?;
     // Lexical scope records are large and rqlens does not read them.
     let keep_scopes = env::var_os("RQLENS_LEXICAL_SCOPES").is_some_and(|value| value == "1");
@@ -282,9 +277,4 @@ fn file_facts(path: &str, crate_roots: &HashSet<PathBuf>) -> FileFacts {
     );
     visitor.visit_file(&file);
     visitor.into_facts()
-}
-
-fn print_usage() {
-    eprintln!("Usage: rust_facts <paths_file>");
-    eprintln!("Set RQLENS_LEXICAL_SCOPES=1 to include each file's lexical_scopes records.");
 }

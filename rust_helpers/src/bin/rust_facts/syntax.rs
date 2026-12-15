@@ -39,15 +39,11 @@ pub(super) fn collect_use_tree(
                 escape_locations,
             );
         }
-        UseTree::Name(name) => {
-            let path = join_path(prefix, &name.ident.to_string());
+        // A renamed import depends on the item it renames.
+        UseTree::Name(syn::UseName { ident }) | UseTree::Rename(syn::UseRename { ident, .. }) => {
+            let path = join_path(prefix, &ident.to_string());
             dependencies.push(path.clone());
-            push_dependency_reference(dependency_references, path, name.ident.span());
-        }
-        UseTree::Rename(rename) => {
-            let path = join_path(prefix, &rename.ident.to_string());
-            dependencies.push(path.clone());
-            push_dependency_reference(dependency_references, path, rename.ident.span());
+            push_dependency_reference(dependency_references, path, ident.span());
         }
         UseTree::Glob(glob) => {
             dependencies.push(format!("{prefix}::*"));
@@ -257,25 +253,11 @@ pub(super) fn test_only_attrs(attrs: &[Attribute]) -> bool {
             .any(|attr| is_test_attribute(&path_to_string(attr.path())))
 }
 
-/// The outer attributes of an item.
+/// The outer attributes of an item, `extern crate` items included.
 pub(super) fn item_attributes(item: &Item) -> &[Attribute] {
     match item {
-        Item::Const(item) => &item.attrs,
-        Item::Enum(item) => &item.attrs,
         Item::ExternCrate(item) => &item.attrs,
-        Item::Fn(item) => &item.attrs,
-        Item::ForeignMod(item) => &item.attrs,
-        Item::Impl(item) => &item.attrs,
-        Item::Macro(item) => &item.attrs,
-        Item::Mod(item) => &item.attrs,
-        Item::Static(item) => &item.attrs,
-        Item::Struct(item) => &item.attrs,
-        Item::Trait(item) => &item.attrs,
-        Item::TraitAlias(item) => &item.attrs,
-        Item::Type(item) => &item.attrs,
-        Item::Union(item) => &item.attrs,
-        Item::Use(item) => &item.attrs,
-        _ => &[],
+        _ => rust_quality_lens_helpers::documentation::item_metadata(item).0,
     }
 }
 

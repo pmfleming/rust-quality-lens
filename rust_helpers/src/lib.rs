@@ -45,6 +45,25 @@ pub fn qualify(module_stack: &[String], name: &str) -> String {
     }
 }
 
+/// The source paths listed in the one paths file named on the command line,
+/// or `None` when `--help` asked for `usage` instead.
+///
+/// # Errors
+/// Returns an error, after printing `usage`, unless exactly one argument is
+/// given, and an error when the paths file cannot be read.
+pub fn paths_argument(usage: &str) -> Result<Option<Vec<String>>, Box<dyn std::error::Error>> {
+    let args: Vec<String> = env::args().collect();
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        eprintln!("{usage}");
+        return Ok(None);
+    }
+    if args.len() != 2 {
+        eprintln!("{usage}");
+        return Err("expected exactly one paths file argument".into());
+    }
+    Ok(Some(read_paths_file(&args[1])?))
+}
+
 /// Reads the newline-delimited source paths passed to an extraction helper.
 ///
 /// # Errors

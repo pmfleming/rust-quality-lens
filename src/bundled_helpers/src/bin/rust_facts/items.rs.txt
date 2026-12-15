@@ -10,7 +10,7 @@ use proc_macro2::Span;
 use rust_quality_lens_helpers::documentation::Docs;
 use syn::spanned::Spanned;
 use syn::{
-    Attribute, Fields, ForeignItem, ImplItem, ImplItemFn, ItemEnum, ItemFn, ItemForeignMod,
+    Attribute, Fields, ForeignItem, Ident, ImplItem, ImplItemFn, ItemEnum, ItemFn, ItemForeignMod,
     ItemImpl, ItemStatic, ItemStruct, ItemUse, Type,
 };
 
@@ -55,8 +55,6 @@ impl FactVisitor {
     }
 
     pub(super) fn record_enum(&mut self, item: &ItemEnum) {
-        let line = span_start_line(item.enum_token.span);
-        let module_key = self.current_module_key();
         let variant_field_count = item
             .variants
             .iter()
@@ -66,21 +64,34 @@ impl FactVisitor {
                 Fields::Unit => 0,
             })
             .sum();
-        self.types.push(TypeFact {
-            type_name: item.ident.to_string(),
-            qualified_name: self
-                .lexical
-                .declaration_name(&module_key, &item.ident.to_string()),
-            module_key,
-            path: self.path.clone(),
-            line,
-            kind: "enum".to_string(),
-            shape: "enum".to_string(),
+        let fact = TypeFact {
             field_count: variant_field_count,
             variant_count: item.variants.len(),
             variant_field_count,
-            declaration_span: span_line_span(item.span()),
-        });
+            ..self.type_fact(&item.ident, item.enum_token.span, item.span(), "enum")
+        };
+        self.types.push(fact);
+    }
+
+    /// A type declared as `name` by the `kind` keyword at `keyword`, with no
+    /// fields or variants counted yet; its shape is its kind.
+    fn type_fact(&self, name: &Ident, keyword: Span, item: Span, kind: &str) -> TypeFact {
+        let module_key = self.current_module_key();
+        TypeFact {
+            type_name: name.to_string(),
+            qualified_name: self
+                .lexical
+                .declaration_name(&module_key, &name.to_string()),
+            module_key,
+            path: self.path.clone(),
+            line: span_start_line(keyword),
+            kind: kind.to_string(),
+            shape: kind.to_string(),
+            field_count: 0,
+            variant_count: 0,
+            variant_field_count: 0,
+            declaration_span: span_line_span(item),
+        }
     }
 
     pub(super) fn record_fn(&mut self, item: &ItemFn) {
@@ -364,23 +375,12 @@ impl FactVisitor {
             Fields::Unnamed(fields) => ("tuple", fields.unnamed.len()),
             Fields::Unit => ("unit", 0),
         };
-        let line = span_start_line(item.struct_token.span);
-        let module_key = self.current_module_key();
-        self.types.push(TypeFact {
-            type_name: item.ident.to_string(),
-            qualified_name: self
-                .lexical
-                .declaration_name(&module_key, &item.ident.to_string()),
-            module_key,
-            path: self.path.clone(),
-            line,
-            kind: "struct".to_string(),
+        let fact = TypeFact {
             shape: shape.to_string(),
             field_count,
-            variant_count: 0,
-            variant_field_count: 0,
-            declaration_span: span_line_span(item.span()),
-        });
+            ..self.type_fact(&item.ident, item.struct_token.span, item.span(), "struct")
+        };
+        self.types.push(fact);
     }
 
     pub(super) fn record_use(&mut self, item: &ItemUse) {
