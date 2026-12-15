@@ -74,10 +74,9 @@ pub(crate) fn evaluate(
         }
     });
     let partial_artifacts = inputs.partial();
-    let test_failures = test_failures(&evidence);
+    let test_failures = inputs::test_failures(&evidence);
     let operational_failures = crate::telemetry::breaches(&evidence);
-    let map_nodes = evidence.rows::<crate::schema::MapNode>("map")?;
-    let threshold_violations = threshold_violations(&map_nodes, max_total_score);
+    let threshold_violations = inputs::threshold_violations(&evidence, max_total_score)?;
     let failed_policies = failed_policies(
         fail_on,
         &PolicyEvidence {
@@ -374,25 +373,6 @@ impl FailPolicy {
     }
 }
 
-fn test_failures(evidence: &Evidence) -> Vec<Value> {
-    let Some(run) = evidence
-        .rows::<crate::schema::TestRun>("correctness-run")
-        .ok()
-        .and_then(|mut rows| rows.pop())
-    else {
-        return vec![json!({"reason": "correctness-run has not been measured"})];
-    };
-    if run.failed > 0 || run.run_failed || run.compile_failed {
-        vec![json!({
-            "failed_tests": run.failed,
-            "run_failed": run.run_failed,
-            "compile_failed": run.compile_failed,
-        })]
-    } else {
-        Vec::new()
-    }
-}
-
 struct FindingClassification {
     active: Vec<Finding>,
     errors: Vec<Finding>,
@@ -480,17 +460,6 @@ fn evaluate_policy_rules<'a>(
                     "passed"
                 },
             })
-        })
-        .collect()
-}
-
-fn threshold_violations(nodes: &[crate::schema::MapNode], maximum: f64) -> Vec<Value> {
-    nodes
-        .iter()
-        .filter_map(|node| {
-            let score = node.total_score?;
-            (score > maximum)
-                .then(|| json!({"module": node.id, "score": score, "maximum": maximum}))
         })
         .collect()
 }

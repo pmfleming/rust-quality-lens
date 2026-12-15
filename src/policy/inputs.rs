@@ -1,3 +1,4 @@
+use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -211,4 +212,38 @@ fn rule_evidence_gap(rule: &str, tool: &str, evidence: &Evidence) -> Option<Stri
         "The practice check is absent, disabled, unavailable or has an unknown execution status"
             .into()
     })
+}
+
+/// Why `--fail-on test-failure` fails: the latest correctness run failed,
+/// or none was measured.
+pub(super) fn test_failures(evidence: &Evidence) -> Vec<Value> {
+    let Some(run) = evidence
+        .rows::<crate::schema::TestRun>("correctness-run")
+        .ok()
+        .and_then(|mut rows| rows.pop())
+    else {
+        return vec![json!({"reason": "correctness-run has not been measured"})];
+    };
+    if run.failed > 0 || run.run_failed || run.compile_failed {
+        vec![json!({
+            "failed_tests": run.failed,
+            "run_failed": run.run_failed,
+            "compile_failed": run.compile_failed,
+        })]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Map modules whose total score exceeds `maximum` (`--fail-on threshold`).
+pub(super) fn threshold_violations(evidence: &Evidence, maximum: f64) -> Result<Vec<Value>> {
+    Ok(evidence
+        .rows::<crate::schema::MapNode>("map")?
+        .iter()
+        .filter_map(|node| {
+            let score = node.total_score?;
+            (score > maximum)
+                .then(|| json!({"module": node.id, "score": score, "maximum": maximum}))
+        })
+        .collect())
 }
