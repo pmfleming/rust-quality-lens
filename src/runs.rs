@@ -203,7 +203,10 @@ pub(crate) fn published(
         return;
     }
     let _capturing = phase("history-capture");
-    send(match capture(transaction, config, snapshot, tool) {
+    let source_digest = snapshot.fingerprint["source_digest"]
+        .as_str()
+        .map(str::to_string);
+    send(match capture(transaction, config, source_digest, tool) {
         Ok(staged) => Message::Staged(Box::new(staged)),
         Err(error) => Message::Problem(format!("capturing {tool} for run history: {error:#}")),
     });

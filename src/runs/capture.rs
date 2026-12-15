@@ -8,7 +8,6 @@ use turso::Value;
 use super::lifecycle::Seen;
 use super::schema::{Outcome, RunCapability, RunModule};
 use crate::config::LensConfig;
-use crate::measurement::InputSnapshot;
 use crate::schema::{
     AdoptionCapability, Artifact, ArtifactGap, CoverageMetric, Finding, ModuleHotspot,
     RepositoryOutcome,
@@ -175,11 +174,12 @@ const METRICS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Reads what run history keeps about `tool`'s rows just inserted.
+/// Reads what run history keeps about `tool`'s rows just inserted, measured
+/// from sources whose digest is `source_digest`.
 pub(super) fn capture(
     transaction: &Transaction<'_>,
     config: &LensConfig,
-    snapshot: &InputSnapshot,
+    source_digest: Option<String>,
     tool: &str,
 ) -> Result<Staged> {
     let artifact = transaction.rows::<Artifact>(tool)?.into_iter().next();
@@ -195,9 +195,7 @@ pub(super) fn capture(
             .map(|artifact| artifact.input_digest.clone()),
         config_digest: Some(settings_digest(config)),
         rustc_version: artifact.and_then(|artifact| artifact.rustc_version),
-        source_digest: snapshot.fingerprint["source_digest"]
-            .as_str()
-            .map(str::to_string),
+        source_digest,
         row_count,
         rows_digest,
         gaps: gaps(transaction, config, tool)?,
