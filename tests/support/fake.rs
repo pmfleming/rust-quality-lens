@@ -11,11 +11,13 @@ use super::project::Project;
 /// Stands in for Cargo. Writes `src/added.rs` when a call starts with
 /// `$FAKE_TRIGGER`. `cargo test` prints `$FAKE_TESTS` (a file of libtest
 /// output) and exits with `$FAKE_TEST_EXIT`; `cargo llvm-cov` with
-/// `$FAKE_COVERAGE` set to a file copies it as its export and prints
-/// `$FAKE_TESTS`, or fails when it is `fail`, and else writes nothing.
+/// `$FAKE_COVERAGE` set to a file (with or without `--no-clean`) copies it as
+/// its export and prints `$FAKE_TESTS`, or fails when it is `fail`, and else
+/// writes nothing.
 /// `cargo --version` answers `$FAKE_CARGO_VERSION` when it is set.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_LOG"
+if [ "$1 $2" = "llvm-cov --no-clean" ]; then shift 2; set -- llvm-cov "$@"; fi
 case "$*" in
   "$FAKE_TRIGGER"*) printf 'pub fn added() {}\n' > "$FAKE_WRITE" ;;
 esac

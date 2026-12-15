@@ -24,7 +24,8 @@ pub(crate) const INSTRUMENTED: &str = "instrumented";
 /// and the instrumented coverage run's outcome once coverage offers it.
 #[derive(Default)]
 pub(crate) struct TestSources {
-    /// Reuse a stored observation of an earlier command (`--no-reuse` off).
+    /// Reuse what earlier commands left: a stored observation, the
+    /// coverage build (`--no-reuse` off).
     reuse_stored: bool,
     /// Let `correctness-run` take its statuses from this run's coverage run
     /// (`--no-coverage-tests` off, and no plain run follows in this run).
@@ -107,6 +108,12 @@ impl RunContext {
     pub(crate) fn allow_test_sources(&mut self, reuse_stored: bool, from_coverage: bool) {
         self.tests.reuse_stored = reuse_stored;
         self.tests.from_coverage = from_coverage;
+    }
+
+    /// Whether this run may reuse what earlier commands left (`--no-reuse`
+    /// off), such as the coverage build.
+    pub(crate) fn reuse_allowed(&self) -> bool {
+        self.tests.reuse_stored
     }
 
     /// How `tool` observed the tests in this run, if it did.

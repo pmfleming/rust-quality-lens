@@ -177,6 +177,14 @@ and `test_case`). A failed or unreadable coverage run, practices in the same
 run, or `--no-coverage-tests` (on `measure` and `enforce`) make it run the
 plain `cargo test` instead. Doc-tests stay with practices.
 
+Coverage keeps its instrumented build between runs when the previous run
+completed for the same manifests, lockfile, toolchain, arguments, build
+environment and targets and nothing else wrote to the build since: it removes
+only the old profiles (`cargo llvm-cov clean --profraw-only`) and runs
+`cargo llvm-cov --no-clean`, so an unchanged or slightly changed project is not
+compiled again. Otherwise, and with `--no-reuse`, it cleans as before. See
+[Evidence Pipeline](docs/evidence-pipeline.md#keeping-the-coverage-build).
+
 For trusted projects with environment-dependent ignored fixtures, opt in explicitly:
 
 ```toml

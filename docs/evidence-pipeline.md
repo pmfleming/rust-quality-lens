@@ -192,6 +192,48 @@ flaky test (`rust.tests.flaky-repeat`, `summary.flaky_test_count` above 0),
 no observation is stored or reused, since a single pass of a suite known to
 be flaky stands for nothing.
 
+### Keeping the coverage build
+
+`cargo llvm-cov` removes the workspace's instrumented build before each run,
+so every coverage run compiled the workspace and its test executables again.
+Coverage now keeps the build of its previous run when that is safe: it runs
+`cargo llvm-cov clean --profraw-only`, which removes the profiles of earlier
+runs, then `cargo llvm-cov --no-clean`, so Cargo rebuilds only what changed
+and the export reads only this run's profiles. (`--no-clean` alone would
+merge old profiles into the counts.) What a kept build could still carry is
+a test executable of a target that no longer exists, or one built for other
+settings, which the export would read. So the build is kept only when a
+stamp beside it (`rqlens-coverage-build.json` in cargo-llvm-cov's target
+directory) records:
+
+- the same key: the content of every manifest and lockfile the input
+  snapshot read, the toolchain (`rustc -vV`, `cargo --version`), the
+  cargo-llvm-cov version, the scope, feature and harness arguments, the
+  fingerprint's configuration digest (lens settings, Cargo's build
+  environment and configuration files), the `LLVM*` and `CARGO_LLVM_COV*`
+  environment, and every workspace package's targets and features;
+- that the run which wrote it completed: the stamp is marked incomplete
+  before every run and complete only after a passed one;
+- the files that run left in the build's `debug` and `release` profile
+  directories (name, size, modification time), equal to those there now, so
+  a build another program made in the same directory is never kept.
+
+Anything else, a stamp that cannot be read or written, an unknown part of
+the key, a failed profile clean, and `--no-reuse` clean the build as before.
+The coverage evidence says which happened in
+`observed_inputs.instrumented_build` (`kept` or `rebuilt`).
+
+Before this was built, both methods were compared on copies of this
+repository, dutch-flashcards and tursobench (`docs/performance-ideas.md`,
+stage 8): an unchanged second run, a run after a source edit, after a test
+target was renamed and after one was removed (with a source edit). The rows
+coverage publishes were identical wherever the project's own coverage is
+deterministic; tursobench's covered counts differ between any two runs of
+the same method, and there the exports had the same structure (files,
+counts, regions and functions) except after the removed target, whose stale
+executable the kept build still exported: the case the target set in the key
+excludes.
+
 Each checkpoint, the initial capture) and every re-check, computes the
 fingerprint once and re-reads every input file's content; size and
 modification time are never trusted. Consumers inside a run take the

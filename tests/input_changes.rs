@@ -54,7 +54,7 @@ fn a_change_before_coverage_stops_the_run_before_cargo_llvm_cov_starts() -> Resu
         !faked
             .calls
             .iter()
-            .any(|call| call.starts_with("llvm-cov --json")),
+            .any(|call| call.starts_with("llvm-cov") && call.contains("--json")),
         "{:?}",
         faked.calls
     );

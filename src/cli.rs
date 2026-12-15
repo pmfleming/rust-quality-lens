@@ -135,8 +135,8 @@ pub(crate) struct EnforceArgs {
     #[arg(long)]
     pub(crate) practices_only: bool,
     /// Produce every static tool again, even when its evidence is current,
-    /// and execute the tests even when an earlier command observed them
-    /// passing on the same inputs.
+    /// execute the tests even when an earlier command observed them passing
+    /// on the same inputs, and rebuild coverage from a clean build.
     #[arg(long)]
     pub(crate) no_reuse: bool,
     /// Run the plain `cargo test` for correctness-run instead of taking its
@@ -158,7 +158,9 @@ pub(crate) struct MeasureArgs {
     /// is complete and was produced from the same inputs, rqlens build and
     /// evidence of other tools is reused, not measured again, and a passed
     /// test run an earlier command observed on the same inputs stands for
-    /// executing the tests (shown with its original time and run).
+    /// executing the tests (shown with its original time and run); coverage
+    /// keeps its previous instrumented build when it was made for the same
+    /// inputs.
     #[arg(long)]
     pub(crate) no_reuse: bool,
     /// Run the plain `cargo test` for correctness-run instead of taking its

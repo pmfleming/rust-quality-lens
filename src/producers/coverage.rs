@@ -12,6 +12,8 @@ use crate::measurement::{Produced, Rows, module_for_path};
 use crate::schema::{CoverageLine, CoverageMetric};
 use crate::util::{project_relative_path, round2};
 
+mod build;
+
 const METRICS: [&str; 4] = ["lines", "regions", "functions", "branches"];
 
 pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produced> {
@@ -23,19 +25,20 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
             "unsupported_pattern",
         ));
     }
-    if let Err(reason) = require_coverage_tool(config) {
-        return Ok(unavailable(&reason, "missing_input"));
-    }
+    let version = match require_coverage_tool(config) {
+        Ok(version) => version,
+        Err(reason) => return Ok(unavailable(&reason, "missing_input")),
+    };
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("coverage.json");
     let executed =
         context
             .snapshot
             .around(config, ["before coverage", "after coverage"], || {
-                execute_coverage(config, &path)
+                execute_coverage(config, context, &path, &version)
             })?;
-    let produced = executed.and_then(|outcome| {
-        let produced = project_coverage(config, &context.source_facts, &path)?;
+    let produced = executed.and_then(|(outcome, kept)| {
+        let produced = project_coverage(config, &context.source_facts, &path, kept)?;
         // The same run observed the tests: correctness-run may use it.
         context.tests.offer_instrumented(outcome);
         Ok(produced)
@@ -43,13 +46,14 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
     Ok(produced.unwrap_or_else(|reason| unavailable(&reason, "unsupported_pattern")))
 }
 
-fn require_coverage_tool(config: &LensConfig) -> std::result::Result<(), String> {
+/// The installed cargo-llvm-cov's version line.
+fn require_coverage_tool(config: &LensConfig) -> std::result::Result<String, String> {
     let arguments = ["llvm-cov", "--version"].map(str::to_string);
     let mut request = CommandRequest::new("cargo", &arguments, &config.project_root);
     request.timeout = Duration::from_secs(30);
     let outcome = run_command(request);
     if outcome.status == CommandStatus::Passed {
-        Ok(())
+        Ok(outcome.stdout.trim().to_string())
     } else {
         Err(outcome
             .reason
@@ -57,10 +61,13 @@ fn require_coverage_tool(config: &LensConfig) -> std::result::Result<(), String>
     }
 }
 
+/// Rows from the export at `output_path`; `kept` says whether the run kept
+/// the previous run's instrumented build (`build`).
 fn project_coverage(
     config: &LensConfig,
     facts: &[FileFacts],
     output_path: &std::path::Path,
+    kept: bool,
 ) -> std::result::Result<Produced, String> {
     let data = read_coverage_data(output_path)?;
     let mut metrics = Vec::new();
@@ -92,7 +99,8 @@ fn project_coverage(
             "partial": false,
             "confidence_scope": "dynamic_coverage",
             "required_inputs": ["cargo_llvm_cov", "successful_test_run"],
-            "observed_inputs": {"cargo_llvm_cov": true, "covered_rust_files": file_count, "line_model": LINE_MODEL},
+            "observed_inputs": {"cargo_llvm_cov": true, "covered_rust_files": file_count, "line_model": LINE_MODEL,
+                "instrumented_build": if kept { "kept" } else { "rebuilt" }},
             "missing_input": [],
             "stale_input": [],
             "unsupported_pattern": [],
@@ -100,30 +108,49 @@ fn project_coverage(
     ))
 }
 
+/// Runs `cargo llvm-cov` into `output_path`, keeping the previous run's
+/// instrumented build when [`build::Build::keep`] allows it and reuse is
+/// allowed; returns the outcome and whether the build was kept.
 fn execute_coverage(
     config: &LensConfig,
+    context: &RunContext,
     output_path: &std::path::Path,
-) -> std::result::Result<CommandOutcome, String> {
-    let mut arguments = vec![
-        "llvm-cov".to_string(),
-        "--json".to_string(),
-        "--output-path".to_string(),
-        output_path.to_string_lossy().to_string(),
-    ];
-    arguments.extend(config.verification.cargo_scope_arguments(true));
+    version: &str,
+) -> std::result::Result<(CommandOutcome, bool), String> {
+    let mut selection = config.verification.cargo_scope_arguments(true);
     config
         .verification
-        .append_test_harness_arguments(&mut arguments);
+        .append_test_harness_arguments(&mut selection);
+    let build = build::Build::new(config, context, &selection, version);
+    let kept = context.reuse_allowed() && build.keep() && clean_profiles(config);
+    build.start();
+    let mut arguments = vec!["llvm-cov".to_string()];
+    if kept {
+        arguments.push("--no-clean".to_string());
+    }
+    arguments.extend(["--json", "--output-path"].map(str::to_string));
+    arguments.push(output_path.to_string_lossy().to_string());
+    arguments.extend(selection);
     let request = CommandRequest::in_project(config, "cargo", &arguments);
     let outcome = run_command(request);
     if outcome.status == CommandStatus::Passed {
-        Ok(outcome)
+        build.complete();
+        Ok((outcome, kept))
     } else {
         Err(format!(
             "cargo llvm-cov failed: {} {}",
             outcome.stdout_tail, outcome.stderr_tail
         ))
     }
+}
+
+/// Removes the profiles earlier runs left (`cargo llvm-cov clean
+/// --profraw-only`), keeping the build; false when that failed.
+fn clean_profiles(config: &LensConfig) -> bool {
+    let arguments = ["llvm-cov", "clean", "--profraw-only"].map(str::to_string);
+    let request = CommandRequest::in_project(config, "cargo", &arguments);
+    let outcome = run_command(request);
+    outcome.status == CommandStatus::Passed && outcome.completed()
 }
 
 fn read_coverage_data(output_path: &std::path::Path) -> std::result::Result<Value, String> {
@@ -340,7 +367,7 @@ mod tests {
         fact.module_id = "demo::demo::domain".to_string();
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("report.json");
-        let project = || project_coverage(&config, std::slice::from_ref(&fact), &path);
+        let project = || project_coverage(&config, std::slice::from_ref(&fact), &path, false);
         let mut document = report();
         for (contents, problem) in [
             (None, "missing report"),

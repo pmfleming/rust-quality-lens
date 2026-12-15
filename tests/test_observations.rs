@@ -162,10 +162,23 @@ fn a_passed_test_run_stands_for_the_next_command_on_the_same_inputs() -> Result<
     assert!(executed["observed_run"].is_string(), "{executed}");
 
     // Nothing changed: the observation stands, with its time and run.
-    let second = verify(&fixture, &[], &[])?;
+    assert_reused(&fixture, &executed)?;
+
+    // Each of these executes the tests again; a changed argument vector is
+    // covered by the key's unit test.
+    for case in ["forced", "source edit", "fixture edit", "toolchain"] {
+        assert_executes_again(&fixture, case)?;
+    }
+    Ok(())
+}
+
+/// A second `verify` and a `measure correctness-run` use the observation
+/// `executed` describes, with its time and run, and execute nothing.
+fn assert_reused(fixture: &Fixture, executed: &Value) -> Result<()> {
+    let second = verify(fixture, &[], &[])?;
     second.succeeded()?;
     assert_eq!(second.test_runs(), 0, "{:?}", second.calls);
-    let reused = practice_observation(&fixture)?;
+    let reused = practice_observation(fixture)?;
     assert_eq!(reused["observation"], "reused");
     assert_eq!(reused["observed_at"], executed["observed_at"]);
     assert_eq!(reused["observed_run"], executed["observed_run"]);
@@ -189,33 +202,33 @@ fn a_passed_test_run_stands_for_the_next_command_on_the_same_inputs() -> Result<
     assert_eq!(run["observation"], "reused");
     assert_eq!(run["test_build"], "plain");
     assert_eq!(run["observed_at"], executed["observed_at"]);
+    Ok(())
+}
 
-    // Each of these executes the tests again; a changed argument vector is
-    // covered by the key's unit test.
-    for case in ["forced", "source edit", "fixture edit", "toolchain"] {
-        let mut args = Vec::new();
-        let mut environment = Vec::new();
-        match case {
-            "forced" => args.push("--no-reuse"),
-            "source edit" => {
-                project.write("src/lib.rs", &SOURCE.replace("{ 1 }", "{ 1 + 0 }"))?;
-            }
-            "fixture edit" => {
-                project.write("tests/data.txt", "read by a test\n")?;
-            }
-            _ => environment.push(("FAKE_CARGO_VERSION", "cargo 0.0.1 (fake)")),
+/// After `case` the next `verify` executes the tests, and the one after it
+/// does not.
+fn assert_executes_again(fixture: &Fixture, case: &str) -> Result<()> {
+    let mut args = Vec::new();
+    let mut environment = Vec::new();
+    match case {
+        "forced" => args.push("--no-reuse"),
+        "source edit" => {
+            let source = SOURCE.replace("{ 1 }", "{ 1 + 0 }");
+            fixture.project.write("src/lib.rs", &source)?;
         }
-        let again = verify(&fixture, &args, &environment)?;
-        again.succeeded()?;
-        assert_eq!(again.test_runs(), 1, "{case}: {:?}", again.calls);
-        let unchanged = verify(&fixture, &[], &environment)?;
-        assert_eq!(
-            unchanged.test_runs(),
-            0,
-            "{case}, repeated: {:?}",
-            unchanged.calls
-        );
+        "fixture edit" => {
+            fixture
+                .project
+                .write("tests/data.txt", "read by a test\n")?;
+        }
+        _ => environment.push(("FAKE_CARGO_VERSION", "cargo 0.0.1 (fake)")),
     }
+    let again = verify(fixture, &args, &environment)?;
+    again.succeeded()?;
+    assert_eq!(again.test_runs(), 1, "{case}: {:?}", again.calls);
+    let unchanged = verify(fixture, &[], &environment)?;
+    let repeated = unchanged.test_runs();
+    assert_eq!(repeated, 0, "{case}, repeated: {:?}", unchanged.calls);
     Ok(())
 }
 
