@@ -34,7 +34,7 @@ pub(crate) struct FileFacts {
     pub(crate) target_name: String,
     #[serde(default)]
     pub(crate) identity_backend: String,
-    #[serde(default = "default_target_kind")]
+    #[serde(default)]
     pub(crate) target_kind: String,
     #[serde(default)]
     pub(crate) entrypoint_kind: Option<String>,
@@ -106,10 +106,6 @@ impl FileFacts {
             code_class: CodeClass::Project,
         }
     }
-}
-
-fn default_target_kind() -> String {
-    "module".to_string()
 }
 
 fn default_true() -> bool {

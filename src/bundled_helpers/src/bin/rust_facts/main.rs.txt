@@ -54,7 +54,6 @@ struct ImplFact {
     qualified_type_name: String,
     module_key: String,
     path: String,
-    line: usize,
     method_count: usize,
 }
 
@@ -64,7 +63,6 @@ struct TestFact {
     qualified_name: String,
     path: String,
     line: usize,
-    attribute: String,
     module_key: String,
     assertion_count: usize,
     sut_call_count: usize,
@@ -99,7 +97,6 @@ struct DependencyReferenceFact {
 struct ModuleFileFact {
     module_key: String,
     path: String,
-    line: usize,
     test_code: bool,
     /// Declared where only test builds compile it (`#[cfg(test)] mod x;`, or
     /// inside a test-only item or file).
@@ -135,9 +132,6 @@ struct QualityFinding {
 struct FactVisitor {
     path: String,
     module_key: String,
-    target_kind: String,
-    entrypoint_kind: Option<String>,
-    is_entrypoint: bool,
     parse_status: String,
     syntax_backend: String,
     syntax_error_count: usize,
@@ -157,7 +151,6 @@ struct FactVisitor {
     #[serde(skip)]
     module_stack: Vec<String>,
     public_api_count: usize,
-    documented_public_api_count: usize,
     documentation_public_api_count: usize,
     documentation_documented_public_api_count: usize,
     documentation_production_public_api_count: usize,
@@ -170,7 +163,6 @@ struct FactVisitor {
     crate_documentation_unknown: bool,
     documentation_limitations: Vec<String>,
     safety_limitations: Vec<String>,
-    has_inline_tests: bool,
     /// The whole file compiles only in test builds (`#![cfg(test)]`).
     test_only_file: bool,
     /// Outermost items that compile only in test builds, in line order.

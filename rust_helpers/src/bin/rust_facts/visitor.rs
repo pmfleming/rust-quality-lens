@@ -2,8 +2,7 @@
 //! and per-function metrics.
 use super::complexity::{FunctionComplexity, StandardComplexity, test_body_quality};
 use super::syntax::{
-    entrypoint_kind_for_path, is_linkage_attribute, is_public, is_test_attribute, path_to_string,
-    span_start_line, target_kind_for_path,
+    is_linkage_attribute, is_public, is_test_attribute, path_to_string, span_start_line,
 };
 use super::{
     DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, LineSpan, LocationFact,
@@ -46,9 +45,6 @@ impl FactVisitor {
     }
 
     pub(super) fn into_facts_with_status(mut self, parse_status: String) -> FileFacts {
-        self.target_kind = target_kind_for_path(&self.path).to_string();
-        self.entrypoint_kind = entrypoint_kind_for_path(&self.path).map(str::to_string);
-        self.is_entrypoint = self.entrypoint_kind.is_some();
         self.dependencies.sort();
         self.dependencies.dedup();
         self.dependency_references.sort_by(|left, right| {
@@ -139,23 +135,21 @@ impl FactVisitor {
     // Preserve the v4 risk/clone model's item-only, visibility-based input.
     // Documentation v2 has a different denominator and must not recalibrate it.
     pub(super) fn record_structural_public_api(&mut self, item: &Item) {
-        let (vis, attrs) = match item {
-            Item::Const(i) => (&i.vis, &i.attrs),
-            Item::Enum(i) => (&i.vis, &i.attrs),
-            Item::Fn(i) => (&i.vis, &i.attrs),
-            Item::Mod(i) => (&i.vis, &i.attrs),
-            Item::Static(i) => (&i.vis, &i.attrs),
-            Item::Struct(i) => (&i.vis, &i.attrs),
-            Item::Trait(i) => (&i.vis, &i.attrs),
-            Item::Type(i) => (&i.vis, &i.attrs),
-            Item::Union(i) => (&i.vis, &i.attrs),
-            Item::Use(i) => (&i.vis, &i.attrs),
+        let vis = match item {
+            Item::Const(i) => &i.vis,
+            Item::Enum(i) => &i.vis,
+            Item::Fn(i) => &i.vis,
+            Item::Mod(i) => &i.vis,
+            Item::Static(i) => &i.vis,
+            Item::Struct(i) => &i.vis,
+            Item::Trait(i) => &i.vis,
+            Item::Type(i) => &i.vis,
+            Item::Union(i) => &i.vis,
+            Item::Use(i) => &i.vis,
             _ => return,
         };
         if is_public(vis) {
             self.public_api_count += 1;
-            self.documented_public_api_count +=
-                usize::from(attrs.iter().any(|a| a.path().is_ident("doc")));
         }
     }
 
@@ -281,7 +275,6 @@ impl FactVisitor {
             };
             self.bump_escape(kind, attr.span());
         }
-        self.has_inline_tests |= path == "cfg" && tokens.contains("test");
     }
 
     pub(super) fn maybe_record_test(&mut self, func: &ItemFn) {
@@ -294,7 +287,6 @@ impl FactVisitor {
                     qualified_name: self.qualified_test_name(&func.sig.ident.to_string()),
                     path: self.path.clone(),
                     line: span_start_line(attr.span()),
-                    attribute: path,
                     module_key: self.current_module_key(),
                     assertion_count: quality.assertion_count,
                     sut_call_count: quality.sut_call_count,
@@ -303,7 +295,6 @@ impl FactVisitor {
                         .iter()
                         .any(|attribute| path_to_string(attribute.path()) == "ignore"),
                 });
-                self.has_inline_tests = true;
                 return;
             }
         }

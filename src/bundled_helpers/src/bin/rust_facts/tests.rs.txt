@@ -108,10 +108,10 @@ fn glob_navigation_points_to_the_module_but_escape_evidence_points_to_the_star()
 fn public_reexports_contribute_to_api_surface() {
     let undocumented = facts("pub use crate::service::run;");
     assert_eq!(undocumented.public_api_count, 1);
-    assert_eq!(undocumented.documented_public_api_count, 0);
+    assert_eq!(undocumented.documentation_documented_public_api_count, 0);
 
     let documented = facts("/// Runs the service.\npub use crate::service::run;");
-    assert_eq!(documented.documented_public_api_count, 1);
+    assert_eq!(documented.documentation_documented_public_api_count, 1);
 }
 
 #[test]

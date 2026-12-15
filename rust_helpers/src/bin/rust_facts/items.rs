@@ -195,7 +195,6 @@ impl FactVisitor {
             qualified_type_name,
             module_key: self.current_module_key(),
             path: self.path.clone(),
-            line: span_start_line(item.impl_token.span),
             method_count,
         });
     }
@@ -321,9 +320,6 @@ impl FactVisitor {
             let fact = self.module_file_fact(item, module_key, path);
             self.module_files.push(fact);
         }
-        if item.ident == "tests" {
-            self.has_inline_tests = true;
-        }
     }
 
     /// A declaration of `item`, mounting `path`, in the current scope.
@@ -336,7 +332,6 @@ impl FactVisitor {
         ModuleFileFact {
             module_key,
             path,
-            line: span_start_line(item.mod_token.span),
             documentation_scope_unknown: self.documentation_scope_unknown
                 || self.documentation_unknown_depth > 0
                 || rust_quality_lens_helpers::documentation::scope_unknown(&item.attrs),

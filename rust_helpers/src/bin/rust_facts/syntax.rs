@@ -15,32 +15,6 @@ pub(super) fn failed_record(path: &str, parse_status: String) -> FileFacts {
     facts
 }
 
-pub(super) fn target_kind_for_path(path: &str) -> &'static str {
-    let path = normalize_path(path);
-    let relative = path.split("/src/").nth(1).map(|rest| format!("src/{rest}"));
-    let path = relative.as_deref().unwrap_or(&path);
-    let parts = path.split('/').collect::<Vec<_>>();
-    match parts.as_slice() {
-        ["src", "lib.rs"] => "lib",
-        ["src", "main.rs"] => "bin",
-        ["src", "bin", ..] => "bin",
-        ["tests", file] if file.ends_with(".rs") => "test",
-        ["benches", file] if file.ends_with(".rs") => "bench",
-        ["examples", file] if file.ends_with(".rs") => "example",
-        _ => "module",
-    }
-}
-
-pub(super) fn entrypoint_kind_for_path(path: &str) -> Option<&'static str> {
-    match target_kind_for_path(path) {
-        "bin" => Some("bin"),
-        "test" => Some("test"),
-        "bench" => Some("bench"),
-        "example" => Some("example"),
-        _ => None,
-    }
-}
-
 pub(super) fn collect_use_tree(
     prefix: (&str, Option<Span>),
     tree: &UseTree,
