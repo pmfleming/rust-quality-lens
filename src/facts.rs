@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 mod graph;
 mod helpers;
+pub(crate) mod test_observation;
 mod test_runner;
 mod type_identity;
 pub(crate) use type_identity::TypeImplIndex;
@@ -17,7 +18,9 @@ pub(crate) use type_identity::TypeImplIndex;
 pub(crate) use graph::module_graph;
 pub(crate) use graph::{ModuleGraph, ModuleInfo, resolve_dependency};
 pub(crate) use helpers::ast_clone_facts_for_files;
-pub(crate) use test_runner::{TestStatus, correctness_candidates, correctness_paths, run_tests};
+pub(crate) use test_runner::{
+    TestStatus, correctness_candidates, correctness_paths, test_statuses,
+};
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct FileFacts {
@@ -324,6 +327,8 @@ pub(crate) struct RunContext {
     pub(crate) identity_resolution: IdentityResolutionSummary,
     /// The tools whose inputs were prepared.
     prepared: Vec<MeasureTool>,
+    /// Where this run may take test observations from besides executing.
+    pub(crate) tests: test_observation::TestSources,
 }
 
 impl RunContext {
@@ -452,6 +457,7 @@ impl RunContext {
             correctness_paths: correctness.paths,
             identity_resolution,
             prepared: tools.to_vec(),
+            tests: Default::default(),
         })
     }
 }

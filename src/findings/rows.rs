@@ -162,6 +162,9 @@ impl PracticeCheck {
             duration_ms: evidence["duration_ms"].as_i64(),
             reason: text(&evidence["reason"]).or_else(|| text(&check["reason"])),
             lint_profile: lint_identity(&check["lint_profile"]["identity"]),
+            observation: text(&check["observation"]["origin"]),
+            observed_at: text(&check["observation"]["observed_at"]),
+            observed_run: text(&check["observation"]["run"]),
         }
     }
 

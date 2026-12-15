@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::config::LensConfig;
 use crate::contracts::InputStatus;
 use crate::evidence::coverage;
-use crate::facts::{FileFacts, RunContext, TestFact, TestStatus, resolve_dependency, run_tests};
+use crate::facts::{
+    FileFacts, RunContext, TestFact, TestStatus, resolve_dependency, test_statuses,
+};
 use crate::measurement::{
     Produced, RULESET_ID, RULESET_VERSION, Rows, classify_path, module_for_path,
     test_kind_for_path, title_from_name,
@@ -22,11 +24,15 @@ pub(super) fn produce(
     run: bool,
 ) -> Result<Produced> {
     let mut confidence = context.correctness_confidence();
-    let statuses = if run {
-        run_tests(config, &context.snapshot)?
+    let (statuses, observation) = if run {
+        let checkpoints = ["before the test run", "after the test run"];
+        let tool = "correctness-run";
+        let observation = context.observe_tests(config, tool, checkpoints, true)?;
+        (test_statuses(&observation.outcome), Some(observation))
     } else {
-        HashMap::new()
+        (HashMap::new(), None)
     };
+    let build = observation.as_ref().map(|observation| observation.build);
     let coverage = coverage::state(evidence, &context.snapshot.fingerprint);
     if coverage.status == InputStatus::Stale {
         mark_stale_coverage(&mut confidence);
@@ -59,9 +65,22 @@ pub(super) fn produce(
         .iter()
         .filter(|fact| fact.parse_status == "ok")
         .flat_map(|fact| file_tests(config, context, fact, &statuses, &covered_modules))
+        .map(|mut test| {
+            test.test_build = build
+                .filter(|_| test.last_status != "unknown")
+                .map(str::to_string);
+            test
+        })
         .collect::<Vec<_>>();
     let layers = layer_rows(&tests);
-    let summary = run_summary(&tests, layers.len(), &statuses, covered.len());
+    let mut summary = run_summary(&tests, layers.len(), &statuses, covered.len());
+    if let Some(observation) = &observation {
+        summary.test_build = Some(observation.build.to_string());
+        summary.observation = Some(observation.origin.to_string());
+        summary.observed_at = Some(observation.observed_at.clone());
+        summary.observed_run = observation.run.clone();
+        summary.doc_tests_observed = observation.doc_tests_observed(config);
+    }
     let mut rows = Rows::default();
     rows.add(tests).add(layers).add(vec![summary]);
     Ok(Produced::rows_with_confidence(rows, confidence))
@@ -165,6 +184,7 @@ fn test_row(
         kind: test_kind_for_path(&path).to_string(),
         last_status: status.map_or_else(|| "unknown".to_string(), |status| status.status.clone()),
         last_duration: status.and_then(|status| status.duration),
+        test_build: None,
         command: format!(
             "cargo test --package {} {} -- --exact",
             fact.package_name, test.qualified_name
@@ -309,6 +329,11 @@ fn run_summary(
         stderr_tail: run.and_then(|status| status.stderr_tail.clone()),
         coverage_module_count,
         layer_ruleset: format!("{RULESET_ID}@{RULESET_VERSION}"),
+        test_build: None,
+        observation: None,
+        observed_at: None,
+        observed_run: None,
+        doc_tests_observed: false,
     }
 }
 

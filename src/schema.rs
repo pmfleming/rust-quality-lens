@@ -191,6 +191,12 @@ pub(crate) struct PracticeCheck {
     pub(crate) duration_ms: Option<i64>,
     pub(crate) reason: Option<String>,
     pub(crate) lint_profile: Option<String>,
+    /// For the test check: `executed`, `shared` or `reused` (as
+    /// `test_run.observation`), when the observed execution started and its
+    /// run in run history.
+    pub(crate) observation: Option<String>,
+    pub(crate) observed_at: Option<String>,
+    pub(crate) observed_run: Option<String>,
 }
 
 impl Table for PracticeCheck {

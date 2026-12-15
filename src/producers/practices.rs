@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run, run_shared};
+use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run};
 use crate::config::LensConfig;
 mod project;
 use project::{project_evidence, skipped_check};
@@ -28,9 +28,15 @@ fn behavior_confidence(scope: &str, reasons: &[String]) -> Value {
     )
 }
 
-/// The fast tier, run by every `verify` and `enforce`.
-pub(super) fn produce(config: &LensConfig, context: &crate::facts::RunContext) -> Result<Value> {
-    let mut checks = official_checks(config, context)?;
+/// The fast tier, run by every `verify` and `enforce`. `tests` observes the
+/// test suite between the two checks it is given, returning the outcome and
+/// how it was observed.
+pub(super) fn produce(
+    config: &LensConfig,
+    context: &crate::facts::RunContext,
+    tests: impl FnOnce([&'static str; 2]) -> Result<(CommandOutcome, Value)>,
+) -> Result<Value> {
+    let mut checks = official_checks(config, context, tests)?;
     checks.extend(supply_chain_checks(config));
     checks.extend([
         unused_dependencies_check(config),
@@ -168,7 +174,11 @@ fn distinct_diagnostics(checks: &[Value]) -> usize {
         .len()
 }
 
-fn official_checks(config: &LensConfig, context: &crate::facts::RunContext) -> Result<Vec<Value>> {
+fn official_checks(
+    config: &LensConfig,
+    context: &crate::facts::RunContext,
+    tests: impl FnOnce([&'static str; 2]) -> Result<(CommandOutcome, Value)>,
+) -> Result<Vec<Value>> {
     let mut check_args = scoped_args(config, "check", true, false);
     check_args.push("--message-format=json".to_string());
     let mut clippy_args = scoped_args(config, "clippy", true, false);
@@ -210,20 +220,17 @@ fn official_checks(config: &LensConfig, context: &crate::facts::RunContext) -> R
         "before the practices test run",
         "after the practices test run",
     ];
-    // The correctness run executes the same command; one process shares it.
-    let arguments = config.verification.cargo_test_arguments();
-    let request = CommandRequest::in_project(config, "cargo", &arguments);
-    checks.push(outcome_check(
+    // The correctness run executes the same command; one process shares it,
+    // and a passed observation of an earlier command may stand for it.
+    let (outcome, observation) = tests(checkpoints)?;
+    let mut tests = outcome_check(
         "rust.official.tests",
         "Cargo tests pass for all configured targets",
         "https://doc.rust-lang.org/cargo/commands/cargo-test.html",
-        run_shared(
-            request,
-            context.snapshot.complete_digest(),
-            checkpoints,
-            |checkpoint| context.snapshot.ensure_unchanged(config, checkpoint),
-        )?,
-    ));
+        outcome,
+    );
+    tests["observation"] = observation;
+    checks.push(tests);
     checks.extend([
         cargo_check(
             config,

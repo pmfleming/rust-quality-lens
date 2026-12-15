@@ -11,7 +11,10 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
     use crate::policy::FailPolicy;
     use crate::tool::MeasureTool;
     let config = LensConfig::load(args.config)?;
-    let reuse = !args.no_reuse;
+    let options = measure::Options {
+        reuse: !args.no_reuse,
+        coverage_tests: !args.no_coverage_tests,
+    };
     let (tool, gates) = if args.practices_only {
         (MeasureTool::Practices, vec![FailPolicy::PracticeFailure])
     } else {
@@ -29,9 +32,9 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
     };
     if !args.practices_only {
         // `all` deliberately excludes expensive practice verification.
-        measure::run(&[MeasureTool::Practices], config.clone(), reuse)?;
+        measure::run(&[MeasureTool::Practices], config.clone(), options)?;
     }
-    measure::run(&[tool], config.clone(), reuse)?;
+    measure::run(&[tool], config.clone(), options)?;
     policy::run_check(&config, &gates, 600.0)
 }
 
@@ -40,9 +43,13 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
 /// Child check failures are evidence, not a verify failure.
 fn verify(config: &LensConfig, slow: bool) -> Result<()> {
     use crate::tool::MeasureTool;
-    let mut measured = measure::run(&[MeasureTool::Practices], config.clone(), true)?;
+    let options = measure::Options {
+        reuse: true,
+        coverage_tests: true,
+    };
+    let mut measured = measure::run(&[MeasureTool::Practices], config.clone(), options)?;
     if slow {
-        measured = measure::run(&[MeasureTool::SlowPractices], config.clone(), true)?;
+        measured = measure::run(&[MeasureTool::SlowPractices], config.clone(), options)?;
     }
     let snapshot = measured.snapshot;
     // Evidence is judged against the last measurement's snapshot; publishing
@@ -72,7 +79,11 @@ fn verify(config: &LensConfig, slow: bool) -> Result<()> {
 pub(super) fn run(command: Commands) -> Result<()> {
     match command {
         Commands::Measure(args) => {
-            measure::run(&args.tools, LensConfig::load(args.config)?, !args.no_reuse).map(drop)
+            let options = measure::Options {
+                reuse: !args.no_reuse,
+                coverage_tests: !args.no_coverage_tests,
+            };
+            measure::run(&args.tools, LensConfig::load(args.config)?, options).map(drop)
         }
         Commands::Verify(args) => verify(&LensConfig::load(args.config)?, args.slow),
         Commands::Enforce(args) => enforce(args),

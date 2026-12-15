@@ -67,6 +67,11 @@ fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()>
         stderr_tail: None,
         coverage_module_count: 0,
         layer_ruleset: "rqlens.generic_layers@1".into(),
+        test_build: Some("plain".into()),
+        observation: Some("executed".into()),
+        observed_at: None,
+        observed_run: None,
+        doc_tests_observed: false,
     };
     let publish_run = |run: crate::schema::TestRun, complete: bool| {
         let mut rows = crate::measurement::Rows::default();

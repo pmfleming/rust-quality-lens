@@ -98,6 +98,37 @@ until every use. `enforce`, which measures practices and then `all`, and
 reports the observation in its own way; run history records the command once
 and an `observation-reused` phase for the tool that reused it.
 
+When a run produces both coverage and `correctness-run` and no plain test
+run is available, `correctness-run` takes its per-test statuses from the
+`cargo llvm-cov` run of coverage instead of starting `cargo test`: that run
+executes the same test selection (`cargo llvm-cov` passes the same scope,
+feature and harness arguments to `cargo test`), and its standard output
+carries the same libtest lines. Only a coverage run that passed, completed
+with untruncated output, produced an export coverage could read and was
+bracketed by passing input checks is used; a failed, timed-out, incomplete
+or unreadable coverage run is never a source of statuses, and
+`correctness-run` runs the plain suite instead. It also runs the plain suite
+when practices is part of the same run (practices runs the plain suite
+anyway and shares it), and with `--no-coverage-tests` on `measure` and
+`enforce`. Every test observation is published with how it was made:
+`test_run` and the practices test check in `practice_check` record
+`observation` (`executed` by the tool, or `shared` with an earlier tool of
+the run), `observed_at` and `observed_run` (when the execution started and
+its run in run history), and `measure` ends the line of `correctness-run`
+and practices with the same, such as `tests: plain build, executed`. An
+observation from the coverage run is labelled: `test_run.test_build` and
+every observed `test_case.test_build` say `instrumented` (otherwise
+`plain`), `test_run.observation` says `shared`, and the output says
+`tests: instrumented build of this run's coverage run, doc-tests not
+observed`. The instrumented build takes `cfg(coverage)`
+branches and runs slower, so a test that behaves differently there is
+reported as it behaved there. Doc-tests are not part of the coverage run:
+`test_run.doc_tests_observed` is false (it is true only for a plain
+`cargo test` without `--all-targets`, the only run that executes them), no
+test case is ever published for a doc-test, and practices keeps checking
+them with its own `cargo test --doc`. Run history records an
+`observation-from-coverage` phase and no `cargo test` command.
+
 Each checkpoint, the initial capture) and every re-check, computes the
 fingerprint once and re-reads every input file's content; size and
 modification time are never trusted. Consumers inside a run take the

@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-use crate::command_runner::{CommandRequest, CommandStatus, run as run_command};
+use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run as run_command};
 use crate::config::LensConfig;
 use crate::evidence::coverage::LINE_MODEL;
 use crate::facts::{FileFacts, RunContext};
@@ -34,9 +34,13 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
             .around(config, ["before coverage", "after coverage"], || {
                 execute_coverage(config, &path)
             })?;
-    Ok(executed
-        .and_then(|()| project_coverage(config, &context.source_facts, &path))
-        .unwrap_or_else(|reason| unavailable(&reason, "unsupported_pattern")))
+    let produced = executed.and_then(|outcome| {
+        let produced = project_coverage(config, &context.source_facts, &path)?;
+        // The same run observed the tests: correctness-run may use it.
+        context.tests.offer_instrumented(outcome);
+        Ok(produced)
+    });
+    Ok(produced.unwrap_or_else(|reason| unavailable(&reason, "unsupported_pattern")))
 }
 
 fn require_coverage_tool(config: &LensConfig) -> std::result::Result<(), String> {
@@ -99,7 +103,7 @@ fn project_coverage(
 fn execute_coverage(
     config: &LensConfig,
     output_path: &std::path::Path,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<CommandOutcome, String> {
     let mut arguments = vec![
         "llvm-cov".to_string(),
         "--json".to_string(),
@@ -113,7 +117,7 @@ fn execute_coverage(
     let request = CommandRequest::in_project(config, "cargo", &arguments);
     let outcome = run_command(request);
     if outcome.status == CommandStatus::Passed {
-        Ok(())
+        Ok(outcome)
     } else {
         Err(format!(
             "cargo llvm-cov failed: {} {}",

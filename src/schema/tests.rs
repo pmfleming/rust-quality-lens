@@ -25,6 +25,9 @@ pub(crate) struct TestCase {
     /// `passed`, `failed`, `skipped`, `ignored` or `unknown` (not run).
     pub(crate) last_status: String,
     pub(crate) last_duration: Option<f64>,
+    /// The build the status was observed in: `plain` (`cargo test`) or
+    /// `instrumented` (the coverage run); null when it was not observed.
+    pub(crate) test_build: Option<String>,
     pub(crate) command: String,
 }
 
@@ -83,6 +86,19 @@ pub(crate) struct TestRun {
     pub(crate) stderr_tail: Option<String>,
     pub(crate) coverage_module_count: usize,
     pub(crate) layer_ruleset: String,
+    /// The build the tests ran in: `plain` (`cargo test`) or `instrumented`
+    /// (the `cargo llvm-cov` run of coverage); null when not executed.
+    pub(crate) test_build: Option<String>,
+    /// How this tool came by the observation: `executed` (it started the
+    /// tests), `shared` (another tool of the same run started them) or
+    /// `reused` (an earlier command did; nothing was executed now).
+    pub(crate) observation: Option<String>,
+    /// When the observed execution started, and its run in run history.
+    pub(crate) observed_at: Option<String>,
+    pub(crate) observed_run: Option<String>,
+    /// Whether doc-tests were part of the observed execution: only a plain
+    /// `cargo test` without `--all-targets` runs them.
+    pub(crate) doc_tests_observed: bool,
 }
 
 impl Table for TestRun {

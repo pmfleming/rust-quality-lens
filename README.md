@@ -168,6 +168,15 @@ practices and other producers that execute the project are always measured.
 `--no-reuse` measures every producer again. See
 [Evidence Pipeline](docs/evidence-pipeline.md#reusing-current-evidence).
 
+When a run measures coverage and `correctness-run` together, as `measure all`
+does, the tests are executed once: `correctness-run` takes its per-test
+statuses from the passed `cargo llvm-cov` run of coverage and says so
+(`correctness-run: complete; tests: instrumented build of this run's coverage
+run, doc-tests not observed`; `test_build = 'instrumented'` in `test_run`
+and `test_case`). A failed or unreadable coverage run, practices in the same
+run, or `--no-coverage-tests` (on `measure` and `enforce`) make it run the
+plain `cargo test` instead. Doc-tests stay with practices.
+
 For trusted projects with environment-dependent ignored fixtures, opt in explicitly:
 
 ```toml

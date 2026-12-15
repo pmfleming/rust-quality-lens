@@ -5,10 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::command_runner::{CommandRequest, CommandStatus, run_shared};
+use crate::command_runner::{CommandOutcome, CommandStatus};
 use crate::config::LensConfig;
 use crate::facts::FileFacts;
-use crate::measurement::InputSnapshot;
 use crate::util::{dedupe, resolve_project_path};
 
 #[derive(Clone)]
@@ -150,18 +149,9 @@ fn target_paths(value: &toml::Value, target: &str, project_root: &Path) -> Vec<S
         .collect()
 }
 
-/// Per-test statuses from `cargo test`, between checks that the inputs still
-/// match `snapshot`. The practices test check runs the same command, and one
-/// process runs it once ([`run_shared`]).
-pub(crate) fn run_tests(
-    config: &LensConfig,
-    snapshot: &InputSnapshot,
-) -> Result<HashMap<String, TestStatus>> {
-    let arguments = config.verification.cargo_test_arguments();
-    let request = CommandRequest::in_project(config, "cargo", &arguments);
-    let checkpoints = ["before the test run", "after the test run"];
-    let check = |checkpoint| snapshot.ensure_unchanged(config, checkpoint);
-    let outcome = run_shared(request, snapshot.complete_digest(), checkpoints, check)?;
+/// Per-test statuses of an observation of the test suite
+/// ([`crate::facts::RunContext::observe_tests`]), with the run's own under `__run__`.
+pub(crate) fn test_statuses(outcome: &CommandOutcome) -> HashMap<String, TestStatus> {
     let mut statuses = parse_cargo_test_statuses(&outcome.stdout);
     let status = match outcome.status {
         CommandStatus::Passed if !outcome.completed() => "incomplete".to_string(),
@@ -175,11 +165,11 @@ pub(crate) fn run_tests(
         TestStatus {
             status,
             duration: Some(outcome.duration_ms as f64 / 1000.0),
-            stdout_tail: Some(outcome.stdout_tail),
-            stderr_tail: Some(outcome.stderr_tail),
+            stdout_tail: Some(outcome.stdout_tail.clone()),
+            stderr_tail: Some(outcome.stderr_tail.clone()),
         },
     );
-    Ok(statuses)
+    statuses
 }
 
 fn run_status(success: bool, stdout: &str, stderr: &str) -> String {
@@ -267,7 +257,8 @@ fn test_status(status: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        correctness_candidates, correctness_paths, parse_cargo_test_statuses, run_status, run_tests,
+        correctness_candidates, correctness_paths, parse_cargo_test_statuses, run_status,
+        test_statuses,
     };
     use crate::config::LensConfig;
     use crate::facts::{FileFacts, ModuleFileFact};
@@ -364,11 +355,18 @@ path = "tests/integration.rs"
             .status()?;
         anyhow::ensure!(locked.success(), "cargo generate-lockfile");
         let mut config = LensConfig::test_config("ignored", root.path());
-        let default = run_tests(&config, &super::InputSnapshot::capture(&config))?;
+        let run = |config: &LensConfig| -> anyhow::Result<_> {
+            let snapshot = crate::measurement::InputSnapshot::capture(config);
+            let context = crate::facts::RunContext::prepare(config, snapshot, &[])?;
+            let checkpoints = ["before", "after"];
+            let observation = context.observe_tests(config, "test", checkpoints, false)?;
+            Ok(test_statuses(&observation.outcome))
+        };
+        let default = run(&config)?;
         assert_eq!(default["gated"].status, "skipped");
         assert_eq!(default["__run__"].status, "passed");
         config.verification.include_ignored = true;
-        let included = run_tests(&config, &super::InputSnapshot::capture(&config))?;
+        let included = run(&config)?;
         assert_eq!(included["gated"].status, "failed");
         assert_eq!(included["__run__"].status, "failed");
         Ok(())

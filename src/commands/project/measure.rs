@@ -7,19 +7,28 @@ use crate::producers;
 use crate::store::{Store, Transaction};
 use crate::tool::MeasureTool;
 
+/// What a `measure` may use instead of producing or executing again.
+#[derive(Clone, Copy)]
+pub(super) struct Options {
+    /// Current static evidence and stored passed test runs (`--no-reuse`).
+    pub(super) reuse: bool,
+    /// The coverage run's tests for correctness-run (`--no-coverage-tests`).
+    pub(super) coverage_tests: bool,
+}
+
 /// Measures the tools `requested` selects ([`MeasureTool::selection`]) from
 /// one input snapshot, publishing them group by group as each passes its
-/// check and reusing current evidence with `reuse` ([`measure`]). Returns
-/// the run's context, whose snapshot the last check found current.
+/// check and reusing what `options` allows ([`measure`]). Returns the run's
+/// context, whose snapshot the last check found current.
 pub(super) fn run(
     requested: &[MeasureTool],
     config: LensConfig,
-    reuse: bool,
+    options: Options,
 ) -> Result<RunContext> {
     let tools = MeasureTool::selection(requested);
     let store = Store::open(&config.output_dir)?;
     let snapshot = InputSnapshot::capture(&config);
-    let context = measure(&store, &config, snapshot, &tools, reuse)?;
+    let context = measure(&store, &config, snapshot, &tools, options)?;
     println!("Evidence written to {}", store.path().display());
     Ok(context)
 }
@@ -36,27 +45,23 @@ fn measure(
     config: &LensConfig,
     snapshot: InputSnapshot,
     tools: &[MeasureTool],
-    reuse: bool,
+    options: Options,
 ) -> Result<RunContext> {
-    let reuse = Reuse::new(config, &snapshot, reuse);
+    let reuse = Reuse::new(config, &snapshot, options.reuse);
     let needed = store.transaction(|transaction| reuse.needed(transaction, tools))?;
-    let context = RunContext::prepare(config, snapshot, &needed)?;
+    let mut context = RunContext::prepare(config, snapshot, &needed)?;
+    // When practices runs the plain tests later in this run, correctness-run
+    // runs them first and practices shares that observation.
+    let plain_follows = tools.contains(&MeasureTool::Practices);
+    context.allow_tests_from_coverage(options.coverage_tests && !plain_follows);
     let mut checked = false;
     for group in groups(config, tools) {
         let reused = store.transaction(|transaction| {
-            let reused = group
-                .iter()
-                .map(|tool| measure_tool(transaction, config, &context, tool, &reuse))
-                .collect::<Result<Vec<_>>>()?;
-            if reused.iter().any(Option::is_none) {
-                let names = group.iter().map(MeasureTool::name).collect::<Vec<_>>();
-                let checkpoint = format!("before publishing {}", names.join(", "));
-                context.snapshot.ensure_unchanged(config, &checkpoint)?;
-            }
-            Ok(reused)
+            publish_group(transaction, config, &context, group, &reuse)
         })?;
         for (tool, reused) in group.iter().zip(&reused) {
-            report(store, tool, reused.as_deref())?;
+            let note = context.test_note(&tool.name());
+            report(store, tool, reused.as_deref(), note)?;
         }
         checked = reused.iter().any(Option::is_none);
     }
@@ -68,6 +73,28 @@ fn measure(
             .ensure_unchanged(config, "before publishing")?;
     }
     Ok(context)
+}
+
+/// Produces the tools of `group` inside `transaction` and, when any was
+/// produced rather than reused, checks the inputs before the group is
+/// committed. Returns when each reused tool's evidence was measured.
+fn publish_group(
+    transaction: &Transaction<'_>,
+    config: &LensConfig,
+    context: &RunContext,
+    group: &[MeasureTool],
+    reuse: &Reuse<'_>,
+) -> Result<Vec<Option<String>>> {
+    let reused = group
+        .iter()
+        .map(|tool| measure_tool(transaction, config, context, tool, reuse))
+        .collect::<Result<Vec<_>>>()?;
+    if reused.iter().any(Option::is_none) {
+        let names = group.iter().map(MeasureTool::name).collect::<Vec<_>>();
+        let checkpoint = format!("before publishing {}", names.join(", "));
+        context.snapshot.ensure_unchanged(config, &checkpoint)?;
+    }
+    Ok(reused)
 }
 
 /// The run's publication groups, in order: each tool that executes the
@@ -82,14 +109,20 @@ fn groups<'a>(
     tools.chunk_by(|first, second| is_static(config, first) && is_static(config, second))
 }
 
-/// Prints how `tool`'s evidence stands, and when it was measured if it was
-/// `reused`.
-fn report(store: &Store, tool: &MeasureTool, reused: Option<&str>) -> Result<()> {
+/// Prints how `tool`'s evidence stands, when it was measured if it was
+/// `reused`, and how it observed the tests (`note`).
+fn report(
+    store: &Store,
+    tool: &MeasureTool,
+    reused: Option<&str>,
+    note: Option<String>,
+) -> Result<()> {
     let name = tool.name();
     let status = status(store, &name)?;
-    match reused {
-        Some(at) => println!("{name}: {status}, reused: measured {at} from the same inputs"),
-        None => println!("{name}: {status}"),
+    match (reused, note) {
+        (Some(at), _) => println!("{name}: {status}, reused: measured {at} from the same inputs"),
+        (None, Some(note)) => println!("{name}: {status}; {note}"),
+        (None, None) => println!("{name}: {status}"),
     }
     Ok(())
 }

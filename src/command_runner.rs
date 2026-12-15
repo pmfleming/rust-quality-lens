@@ -73,6 +73,12 @@ pub(crate) struct CommandOutcome {
     pub(crate) stdout: String,
     #[serde(skip)]
     pub(crate) stderr: String,
+    /// When the command started (RFC 3339).
+    #[serde(skip)]
+    pub(crate) started_at: String,
+    /// The run-history run that started it, when one was recorded.
+    #[serde(skip)]
+    pub(crate) run: Option<String>,
 }
 
 impl CommandOutcome {
@@ -255,27 +261,48 @@ fn share_observation(key: ObservationKey, outcome: &CommandOutcome) {
     }
 }
 
+/// Where [`run_shared`] took its outcome from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Source {
+    /// It started the command.
+    Executed,
+    /// An identical command an earlier caller in this process ran on the
+    /// same inputs.
+    Shared,
+    /// The caller's fallback, such as a stored observation.
+    Fallback,
+}
+
+/// An outcome of [`run_shared`] and where it came from.
+pub(crate) struct Observed {
+    pub(crate) outcome: CommandOutcome,
+    pub(crate) source: Source,
+}
+
 /// Runs `request` between `check(before)` and `check(after)`, the checks
 /// that the inputs `inputs` identifies are unchanged, where `checkpoints`
 /// names the two. When an identical request (program, arguments, added
 /// environment, working directory, timeout and output bounds) already ran in
 /// this process on the same complete inputs, and the check after it passed,
 /// its observation is returned as it is, failed or not, instead of starting
-/// the command again; both checks still run, so the inputs are proved
-/// unchanged from that execution until this use. Without `inputs` (they are
-/// not completely known) nothing is shared.
+/// the command again; otherwise `fallback` may supply an outcome that stands
+/// for the command's, which is never shared. Both checks still run, so the
+/// inputs are proved unchanged from that execution until this use. Without
+/// `inputs` (they are not completely known) nothing is shared.
 pub(crate) fn run_shared(
     request: CommandRequest<'_>,
     inputs: Option<&str>,
     checkpoints: [&'static str; 2],
     check: impl Fn(&'static str) -> anyhow::Result<()>,
-) -> anyhow::Result<CommandOutcome> {
+    fallback: impl FnOnce() -> Option<CommandOutcome>,
+) -> anyhow::Result<Observed> {
     run_shared_as(
         request,
         &ChildContext::current(),
         inputs,
         checkpoints,
         check,
+        fallback,
     )
 }
 
@@ -287,23 +314,25 @@ fn run_shared_as(
     inputs: Option<&str>,
     checkpoints: [&'static str; 2],
     check: impl Fn(&'static str) -> anyhow::Result<()>,
-) -> anyhow::Result<CommandOutcome> {
+    fallback: impl FnOnce() -> Option<CommandOutcome>,
+) -> anyhow::Result<Observed> {
     let [before, after] = checkpoints;
     check(before)?;
     let key = inputs.map(|inputs| ObservationKey::new(&request, inputs, child));
-    if let Some(outcome) = key.as_ref().and_then(shared_observation) {
+    let (outcome, source) = if let Some(outcome) = key.as_ref().and_then(shared_observation) {
         let mut reusing = crate::runs::phase("observation-reused");
         reusing.detail(outcome.command.join(" "));
-        drop(reusing);
-        check(after)?;
-        return Ok(outcome);
-    }
-    let outcome = run_as(request, child);
+        (outcome, Source::Shared)
+    } else if let Some(outcome) = fallback() {
+        (outcome, Source::Fallback)
+    } else {
+        (run_as(request, child), Source::Executed)
+    };
     check(after)?;
-    if let Some(key) = key {
+    if let (Some(key), Source::Executed) = (key, source) {
         share_observation(key, &outcome);
     }
-    Ok(outcome)
+    Ok(Observed { outcome, source })
 }
 
 // For finite commands that cannot use partial output. Preserve native paths and
@@ -334,7 +363,8 @@ fn execute(
     tail_lines: usize,
 ) -> CommandOutcome {
     child.apply(command);
-    let outcome = execute_unrecorded(command, timeout, limit, tail_lines);
+    let mut outcome = execute_unrecorded(command, timeout, limit, tail_lines);
+    outcome.run = child.run.map(str::to_string);
     crate::runs::record_command(&outcome);
     outcome
 }
@@ -347,6 +377,7 @@ fn execute_unrecorded(
 ) -> CommandOutcome {
     let started = Instant::now();
     let mut outcome = CommandOutcome {
+        started_at: crate::clock::now_rfc3339(),
         command: std::iter::once(command.get_program())
             .chain(command.get_args())
             .map(|arg| arg.to_string_lossy().into_owned())

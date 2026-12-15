@@ -133,6 +133,10 @@ pub(crate) struct EnforceArgs {
     /// Produce every static tool again, even when its evidence is current.
     #[arg(long)]
     pub(crate) no_reuse: bool,
+    /// Run the plain `cargo test` for correctness-run instead of taking its
+    /// statuses from the instrumented coverage run.
+    #[arg(long)]
+    pub(crate) no_coverage_tests: bool,
 }
 
 #[derive(Args)]
@@ -149,6 +153,11 @@ pub(crate) struct MeasureArgs {
     /// evidence of other tools is reused, not measured again.
     #[arg(long)]
     pub(crate) no_reuse: bool,
+    /// Run the plain `cargo test` for correctness-run instead of taking its
+    /// per-test statuses from the instrumented coverage run of the same
+    /// measurement.
+    #[arg(long)]
+    pub(crate) no_coverage_tests: bool,
 }
 
 #[derive(Args)]

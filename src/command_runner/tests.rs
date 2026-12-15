@@ -158,7 +158,9 @@ impl Counted {
             snapshot.complete_digest(),
             Self::CHECKS,
             check,
+            || None,
         )
+        .map(|observed| observed.outcome)
     }
 
     fn started(&self) -> anyhow::Result<usize> {
