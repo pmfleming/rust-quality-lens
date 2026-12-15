@@ -111,22 +111,51 @@ three processes per checkpoint; the `rustc` and `cargo` version probes run
 once per process and directory, so a toolchain replaced while rqlens runs
 without a change to a toolchain file goes unnoticed until the next command.
 
-## Staged publication)
+## Publication
 
-`ArtifactBatch` seeds a temporary output directory with existing standard
-artifacts so focused measurements can still read their dependencies. Each
-producer writes into this directory. Dependent producers can consume earlier
-results in the same batch, subject to the usual schema/confidence checks.
+Evidence lives in `lens.db` (`src/store.rs`). Publishing a tool replaces all
+of its rows in one transaction; readers see either the previous rows or the
+new ones. Every tool's artifact row records the input fingerprint it was
+produced from.
 
-Before publication, the initial fingerprint is compared with current inputs.
-Producer errors and detected input changes leave previous artifacts untouched.
-Successful artifacts are then individually atomically replaced. This is not a
-multi-file transactional filesystem commit: an I/O failure during publication
-can still leave some old and some new files. Every standard artifact records its
-input fingerprint, and writers share the output lock.
+`measure` publishes its tools group by group, in the order of the run. Each
+tool that executes the project or reads files outside the fingerprint
+(coverage, correctness-run, practices, practices-slow, semantic-api,
+source-expansion, type-health with the rustdoc inventory, balance-risk) is a
+group of its own; consecutive static tools form one group. A group's
+transaction starts when its first tool does: for each tool it decides whether
+the evidence is current (below) and produces the tool, reading earlier tools'
+rows as they stand in the store; then it checks that the inputs still match
+the snapshot, and only then commits the group's rows. Every published tool is
+thereby produced between two passing checks: the capture or the previous
+group's check before it, its group's check after it. A changed input fails
+the check with the error naming the changed files; the group in progress and
+every later one are not published, while the groups published before it stay
+as they are. They are correct for the fingerprint they record, which is the
+snapshot's, not the changed tree's. A producer error likewise stops the run and
+discards its group. Coverage and test runs are thus never lost to a change
+found after they were published, and a change during static tools discards
+at most the static tools since the last executing one, seconds of work. One
+check per static tool was measured at 14 checks and 0.53 s more for
+`measure static` on this repository (1.5 s), which is why static tools share
+one. The store's write lock is held while one group is produced and
+published, not for the whole run, so another process may publish between two
+groups; what a tool reads is read inside its own group's transaction.
 
-Review and benchmark commands also validate their snapshot before writing their
-final output. Calibration uses the same batch mechanism.
+A run stopped part way leaves some tools new and some as an earlier run left
+them. Nothing takes that for one current measurement: `check`, `enforce` and
+`verify` judge each tool's evidence on its own, by the fingerprint it records
+against the current inputs. A tool left from earlier inputs is stale (or
+missing), whether the tree keeps the change or returns to what the new tools
+saw, so `--fail-on partial` fails; only a tool whose recorded inputs equal
+the current ones counts as current, as for any single-tool `measure`. The
+next `measure` on unchanged inputs reuses the static tools the stopped run
+published and produces the rest.
+
+Other publications (`adoption`, review, calibration, imported evidence) keep
+one transaction for everything they publish and check the inputs once before
+committing. The transaction is not a filesystem lock: a change that occurs and
+is completely reverted between two checks cannot be detected.
 
 ## Reusing current evidence
 
@@ -172,9 +201,13 @@ Preparation follows the decision: the run first finds the tools it must
 produce (those not current, and those reading evidence an earlier tool of the
 run produces), then builds source facts, correctness facts, Cargo targets and
 semantic identity only for them. A run whose static tools are all current
-extracts no facts at all. The decision is made inside the evidence
-transaction, so no other process publishes between deciding and publishing,
-and the check before publishing still compares the inputs with the snapshot.
+extracts no facts at all. Each tool's decision is made again inside its group's
+transaction, so no other process publishes between deciding and publishing
+that tool, and the group's check before publishing still compares the inputs
+with the snapshot. A tool found current when the run started but no longer at its turn
+(another process replaced evidence it reads in between) was not prepared for:
+the run stops with an error asking to measure again, keeping the tools
+published before it.
 
 `--no-reuse` produces every tool again. Determinism comparisons, which
 compare two productions, use it.

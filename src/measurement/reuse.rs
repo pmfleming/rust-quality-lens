@@ -63,7 +63,7 @@ impl<'a> Reuse<'a> {
         transaction: &Transaction<'_>,
         tool: &MeasureTool,
     ) -> Result<Option<String>> {
-        if !self.enabled || !reusable(self.config, tool) {
+        if !self.enabled || !is_static(self.config, tool) {
             return Ok(None);
         }
         let name = tool.name();
@@ -136,7 +136,7 @@ impl<'a> Reuse<'a> {
             reusable: known
                 && build != "unknown"
                 && environment_digest.is_some()
-                && reusable(self.config, tool),
+                && is_static(self.config, tool),
             environment_digest,
         };
         transaction.insert_provenance(&name, &[basis])?;
@@ -155,7 +155,7 @@ impl<'a> Reuse<'a> {
 /// Cargo checks, rustdoc or macro expansion observe programs whose answers
 /// the fingerprint does not fix, and are always produced; so is
 /// `balance-risk`, which reads files its configuration names.
-fn reusable(config: &LensConfig, tool: &MeasureTool) -> bool {
+pub(crate) fn is_static(config: &LensConfig, tool: &MeasureTool) -> bool {
     use MeasureTool::*;
     match tool {
         Hotspots | Clones | EscapeHatches | Reliability | ArchitectureRules | ApiHealth

@@ -146,10 +146,16 @@ rqlens measure locality leverage map
 rqlens measure static
 ```
 
-Several producers in one command share one input snapshot, one source fact
-pass and one evidence transaction, so they cost less than one command each.
-They run in the order `all` uses, whatever order they are given in, and each
-runs once.
+Several producers in one command share one input snapshot and one source
+fact pass, so they cost less than one command each. They run in the order
+`all` uses, whatever order they are given in, and each runs once. Producers
+are published as the run goes, once they have been produced and the inputs
+still match the snapshot: each one that executes the project (coverage,
+`correctness-run`) on its own, consecutive static ones together. When an input
+changes during the run, the error names the changed files, the producers in
+progress are discarded and those published before stay, recorded with the
+inputs they were measured from (`check` reports them stale while the inputs
+differ from those).
 
 A static producer whose published evidence is current is not run again: when
 its evidence is complete and was produced from the same inputs (the full input

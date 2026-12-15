@@ -85,7 +85,7 @@ phase, tool or child command covered.
 |---|---|---|
 | `config` | | loading the configuration, including Cargo metadata |
 | `fingerprint` | | the input snapshot a measurement starts from |
-| `fingerprint-recheck` | who asked | every later fingerprint computation: `before publishing` (the mandatory check), `before coverage` and `after coverage`, `before the test run` and `after the test run` (correctness-run), `before the practices test run` and `after the practices test run`, `evidence` (reading current evidence in `check`, `enforce` and `sarif`; `verify` and `adoption` judge it against their snapshot instead), `testing policy subject`, `semantic cache write, sources only` (a semantic identity miss, before storing its result) |
+| `fingerprint-recheck` | who asked | every later fingerprint computation: `before publishing <tools>` (the mandatory check before `measure` publishes a group of tools: each tool that executes the project alone, consecutive static tools together), `before publishing` (the check that ends a `measure` whose last tool was reused, and the one check of other publications), `before coverage` and `after coverage`, `before the test run` and `after the test run` (correctness-run), `before the practices test run` and `after the practices test run`, `evidence` (reading current evidence in `check`, `enforce` and `sarif`; `verify` and `adoption` judge it against their snapshot instead), `testing policy subject`, `semantic cache write, sources only` (a semantic identity miss, before storing its result) |
 | `helper-stamp` | helper: `current` or `build` | whether a bundled helper's stamp shows it built from its current inputs, so Cargo need not be asked |
 | `helper-build` | helper | `cargo build` of a fact helper whose stamp is missing or stale, or of a configured `rust.helper_manifest` |
 | `source-facts` | files | the source fact pass: helper processes, decoding, annotation |
@@ -98,7 +98,7 @@ phase, tool or child command covered.
 | `semantic-queries` | requests sent, how many timed out, how many were skipped at the deadline | the definition requests, up to 64 waiting for their responses at once |
 | `publish` | rows | writing one tool's rows, separate from producing them |
 | `history-capture` | | reading back what a publication wrote, for run history |
-| `evidence-lock-wait`, `evidence-commit` | | waiting for and committing the evidence transaction |
+| `evidence-lock-wait`, `evidence-commit` | | waiting for and committing an evidence transaction; `measure` has one per publication group, plus one to decide which tools to produce |
 | `evidence-read` | how many reads (`N steps`) | every read of current evidence (`check`, `enforce`, `verify`, `adoption`, `sarif`), summed into one phase per tool; it has no single start |
 | `history-write` | | the wait at exit for run history to be written; it follows the run's duration |
 

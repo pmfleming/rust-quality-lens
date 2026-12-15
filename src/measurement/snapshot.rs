@@ -86,11 +86,7 @@ impl InputSnapshot {
     /// Fails unless the inputs still match the snapshot, naming the files
     /// that were added, removed or modified. `checkpoint` says where the run
     /// is, such as `before publishing`.
-    pub(crate) fn ensure_unchanged(
-        &self,
-        config: &LensConfig,
-        checkpoint: &'static str,
-    ) -> Result<()> {
+    pub(crate) fn ensure_unchanged(&self, config: &LensConfig, checkpoint: &str) -> Result<()> {
         let mut computing = crate::runs::phase("fingerprint-recheck");
         computing.detail(checkpoint);
         let toolchain = crate::toolchain::snapshot(&config.project_root);

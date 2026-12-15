@@ -4,7 +4,7 @@ mod publish;
 pub(crate) use output::{Produced, Rows};
 pub(crate) use publish::{Publication, publish, publish_in, status};
 mod reuse;
-pub(crate) use reuse::Reuse;
+pub(crate) use reuse::{Reuse, is_static};
 mod confidence;
 mod paths;
 mod scoring;

@@ -2,21 +2,15 @@ use anyhow::Result;
 
 use crate::config::LensConfig;
 use crate::facts::RunContext;
-use crate::measurement::{InputSnapshot, Publication, Reuse, publish_in, status};
+use crate::measurement::{InputSnapshot, Publication, Reuse, is_static, publish_in, status};
 use crate::producers;
 use crate::store::{Store, Transaction};
 use crate::tool::MeasureTool;
 
-/// A tool `measure` left as it was, and when its evidence was measured.
-pub(crate) struct Reused {
-    pub(crate) tool: String,
-    pub(crate) measured_at: String,
-}
-
 /// Measures the tools `requested` selects ([`MeasureTool::selection`]) from
-/// one input snapshot and publishes them in one transaction, reusing current
-/// evidence with `reuse` ([`measure`]). Returns the run's context, whose
-/// snapshot the check before publishing found current.
+/// one input snapshot, publishing them group by group as each passes its
+/// check and reusing current evidence with `reuse` ([`measure`]). Returns
+/// the run's context, whose snapshot the last check found current.
 pub(super) fn run(
     requested: &[MeasureTool],
     config: LensConfig,
@@ -25,48 +19,84 @@ pub(super) fn run(
     let tools = MeasureTool::selection(requested);
     let store = Store::open(&config.output_dir)?;
     let snapshot = InputSnapshot::capture(&config);
-    let (context, reused) = measure(&store, &config, snapshot, &tools, reuse)?;
-    for tool in tools {
-        let name = tool.name();
-        let status = status(&store, &name)?;
-        match reused.iter().find(|reused| reused.tool == name) {
-            Some(reused) => println!(
-                "{name}: {status}, reused: measured {} from the same inputs",
-                reused.measured_at
-            ),
-            None => println!("{name}: {status}"),
-        }
-    }
+    let context = measure(&store, &config, snapshot, &tools, reuse)?;
     println!("Evidence written to {}", store.path().display());
     Ok(context)
 }
 
-/// Measures `tools` on the inputs of `snapshot` into `store` in one
-/// transaction. With `reuse`, a tool whose evidence is current is left as it
-/// is ([`Reuse`]) and returned, and only what the other tools read is
-/// prepared.
+/// Measures `tools` on the inputs of `snapshot` into `store`, one
+/// transaction per publication group ([`groups`]): a group is published
+/// once its tools have been produced and the inputs still match the
+/// snapshot, so a change found later discards only the group in progress.
+/// With `reuse`, a tool whose evidence is current is left as it is
+/// ([`Reuse`]), and only what the other tools read is prepared. A tool's
+/// line is printed once its group has been published.
 fn measure(
     store: &Store,
     config: &LensConfig,
     snapshot: InputSnapshot,
     tools: &[MeasureTool],
     reuse: bool,
-) -> Result<(RunContext, Vec<Reused>)> {
-    store.transaction(|transaction| {
-        let reuse = Reuse::new(config, &snapshot, reuse);
-        let needed = reuse.needed(transaction, tools)?;
-        let context = RunContext::prepare(config, snapshot, &needed)?;
-        let reused = measure_into(transaction, config, &context, tools, &reuse)?;
+) -> Result<RunContext> {
+    let reuse = Reuse::new(config, &snapshot, reuse);
+    let needed = store.transaction(|transaction| reuse.needed(transaction, tools))?;
+    let context = RunContext::prepare(config, snapshot, &needed)?;
+    let mut checked = false;
+    for group in groups(config, tools) {
+        let reused = store.transaction(|transaction| {
+            let reused = group
+                .iter()
+                .map(|tool| measure_tool(transaction, config, &context, tool, &reuse))
+                .collect::<Result<Vec<_>>>()?;
+            if reused.iter().any(Option::is_none) {
+                let names = group.iter().map(MeasureTool::name).collect::<Vec<_>>();
+                let checkpoint = format!("before publishing {}", names.join(", "));
+                context.snapshot.ensure_unchanged(config, &checkpoint)?;
+            }
+            Ok(reused)
+        })?;
+        for (tool, reused) in group.iter().zip(&reused) {
+            report(store, tool, reused.as_deref())?;
+        }
+        checked = reused.iter().any(Option::is_none);
+    }
+    // Callers judge evidence against this snapshot: prove it current even
+    // when the last group published nothing.
+    if !checked {
         context
             .snapshot
             .ensure_unchanged(config, "before publishing")?;
-        Ok((context, reused))
-    })
+    }
+    Ok(context)
 }
 
-/// Produces and publishes every tool of `tools` in order inside
-/// `transaction`, reusing none, for callers that prepared `context` for all
-/// of them.
+/// The run's publication groups, in order: each tool that executes the
+/// project or reads files outside the fingerprint on its own, and each run
+/// of consecutive static tools together. A late change thus never discards
+/// a published coverage or test run, while static tools, which take
+/// seconds, share one check of the inputs.
+fn groups<'a>(
+    config: &LensConfig,
+    tools: &'a [MeasureTool],
+) -> impl Iterator<Item = &'a [MeasureTool]> {
+    tools.chunk_by(|first, second| is_static(config, first) && is_static(config, second))
+}
+
+/// Prints how `tool`'s evidence stands, and when it was measured if it was
+/// `reused`.
+fn report(store: &Store, tool: &MeasureTool, reused: Option<&str>) -> Result<()> {
+    let name = tool.name();
+    let status = status(store, &name)?;
+    match reused {
+        Some(at) => println!("{name}: {status}, reused: measured {at} from the same inputs"),
+        None => println!("{name}: {status}"),
+    }
+    Ok(())
+}
+
+/// Produces and publishes every tool of `tools` in order inside one
+/// `transaction`, reusing none and without checking the inputs, for callers
+/// that prepared `context` for all of them and check before committing.
 pub(crate) fn produce_into(
     transaction: &Transaction<'_>,
     config: &LensConfig,
@@ -74,44 +104,43 @@ pub(crate) fn produce_into(
     tools: &[MeasureTool],
 ) -> Result<()> {
     let reuse = Reuse::new(config, &context.snapshot, false);
-    measure_into(transaction, config, context, tools, &reuse).map(drop)
+    for tool in tools {
+        measure_tool(transaction, config, context, tool, &reuse)?;
+    }
+    Ok(())
 }
 
-/// Produces and publishes each tool in order inside `transaction`, so later
-/// tools read the rows earlier tools wrote in the same run, except the tools
-/// whose evidence `reuse` finds current, which are returned.
-fn measure_into(
+/// Produces `tool` and publishes it inside `transaction`, where later tools
+/// read it, unless `reuse` finds its evidence current: then it is left as
+/// it is and the time it was measured is returned.
+fn measure_tool(
     transaction: &Transaction<'_>,
     config: &LensConfig,
     context: &RunContext,
-    tools: &[MeasureTool],
+    tool: &MeasureTool,
     reuse: &Reuse<'_>,
-) -> Result<Vec<Reused>> {
-    let mut reused = Vec::new();
-    for tool in tools {
-        let started = std::time::Instant::now();
-        let name = tool.name();
-        crate::runs::tool_started(&name);
-        if let Some(measured_at) = reuse.current(transaction, tool)? {
-            crate::runs::phase("evidence-reused").detail(format!("measured {measured_at}"));
-            crate::runs::tool_timed(&name, started.elapsed());
-            reused.push(Reused {
-                tool: name,
-                measured_at,
-            });
-            continue;
-        }
-        anyhow::ensure!(
-            context.prepared_for(tool),
-            "{name} must be measured, but its inputs were not prepared"
-        );
-        transaction.take_reads();
-        let produced = producers::produce_measurement(tool, config, context, transaction)?;
-        let reads = transaction.take_reads();
-        let publication = Publication::from_produced(tool, config, context, produced)?;
-        publish_in(transaction, config, &context.snapshot, &publication)?;
-        reuse.record(transaction, tool, reads)?;
-        crate::runs::tool_timed(&publication.tool, started.elapsed());
+) -> Result<Option<String>> {
+    let started = std::time::Instant::now();
+    let name = tool.name();
+    crate::runs::tool_started(&name);
+    if let Some(measured_at) = reuse.current(transaction, tool)? {
+        crate::runs::phase("evidence-reused").detail(format!("measured {measured_at}"));
+        crate::runs::tool_timed(&name, started.elapsed());
+        return Ok(Some(measured_at));
     }
-    Ok(reused)
+    // A tool found current when the run started is produced only if
+    // another process replaced what it reads in the meantime.
+    anyhow::ensure!(
+        context.prepared_for(tool),
+        "{name} must be measured, but its inputs were not prepared: evidence it reads changed \
+         after this run started; measure again"
+    );
+    transaction.take_reads();
+    let produced = producers::produce_measurement(tool, config, context, transaction)?;
+    let reads = transaction.take_reads();
+    let publication = Publication::from_produced(tool, config, context, produced)?;
+    publish_in(transaction, config, &context.snapshot, &publication)?;
+    reuse.record(transaction, tool, reads)?;
+    crate::runs::tool_timed(&publication.tool, started.elapsed());
+    Ok(None)
 }
