@@ -141,7 +141,7 @@ fn summary(rows: &[Value], profile_count: usize, failed: usize) -> ProfileSummar
 /// Profile-set confidence, with the Git revision adoption ages it by.
 fn confidence_with_revision(config: &LensConfig, reasons: &[String]) -> Value {
     let mut confidence = confidence("declared_quality_profiles", reasons);
-    if let Some(revision) = crate::adoption::git_revision(&config.project_root) {
+    if let Some(revision) = crate::command_runner::git_revision(&config.project_root) {
         confidence["observed_inputs"]["git_revision"] = json!(revision);
     }
     confidence

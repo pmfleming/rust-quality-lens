@@ -67,7 +67,7 @@ pub(super) fn produce_slow(
         context,
         checks,
         "verified_slow_practices",
-        crate::adoption::git_revision(&config.project_root),
+        crate::command_runner::git_revision(&config.project_root),
     )
 }
 

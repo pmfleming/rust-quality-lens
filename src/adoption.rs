@@ -201,19 +201,6 @@ fn rust_files(config: &LensConfig) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-/// The checked-out commit, when the project is a Git work tree.
-pub(crate) fn git_revision(root: &Path) -> Option<String> {
-    crate::command_runner::checked_output(
-        Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(root),
-        Duration::from_secs(10),
-    )
-    .ok()
-    .map(|output| output.stdout.trim().to_string())
-    .filter(|revision| !revision.is_empty())
-}
-
 /// Rust lines added or removed since `revision`, including uncommitted and
 /// untracked work.
 fn changed_rust_lines(root: &Path, revision: &str) -> Option<u64> {

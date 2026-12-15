@@ -354,6 +354,19 @@ pub(crate) fn checked_output(
     Ok(outcome)
 }
 
+/// The checked-out commit, when `root` is in a Git work tree.
+pub(crate) fn git_revision(root: &Path) -> Option<String> {
+    checked_output(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(root),
+        Duration::from_secs(10),
+    )
+    .ok()
+    .map(|output| output.stdout.trim().to_string())
+    .filter(|revision| !revision.is_empty())
+}
+
 /// Runs `command` and records it in run history.
 fn execute(
     command: &mut Command,
