@@ -197,11 +197,11 @@ impl CommitAccumulator {
         let Some(rest) = line.strip_prefix("commit:") else {
             return Self::default();
         };
-        let parts = rest.splitn(3, '\t').collect::<Vec<_>>();
+        let [hash, author, subject] = crate::util::tab_fields(rest);
         Self {
-            hash: parts.first().copied().unwrap_or_default().to_string(),
-            author: parts.get(1).copied().unwrap_or_default().to_string(),
-            subject: parts.get(2).copied().unwrap_or_default().to_string(),
+            hash,
+            author,
+            subject,
             modules: BTreeSet::new(),
         }
     }

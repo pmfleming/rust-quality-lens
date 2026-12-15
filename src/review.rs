@@ -55,8 +55,7 @@ pub(crate) fn run_review(
     // Include non-Rust policy/requirement changes in the scope as well.
     let changed_keys = changed_files.iter().map(path_key).collect::<HashSet<_>>();
     let mut scope_rows = scope_rows(&config, &context, &scope, &changed_files, &changed_keys);
-    let store = crate::store::Store::open(&config.output_dir)?;
-    store.transaction(|transaction| {
+    crate::store::Store::write_in(&config.output_dir, |transaction| {
         let measured = measure_tools(transaction, &config, &context, &changed_keys)?;
         context
             .snapshot
@@ -88,8 +87,7 @@ pub(crate) fn run_review(
             .try_for_each(|publication| {
                 publish_in(transaction, &config, &context.snapshot, &publication)
             })
-    })?;
-    Ok(store.path().to_path_buf())
+    })
 }
 
 /// Changed files, line ranges and entrypoints.

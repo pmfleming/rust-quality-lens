@@ -118,20 +118,13 @@ fn arguments(config: &LensConfig, profile: &CompatibilityProfile) -> Vec<String>
     scope.no_default_features = profile.no_default_features;
     scope.all_features = profile.all_features;
     scope.features = profile.features.clone();
-    let mut args = scope.cargo_arguments(
-        if profile.operation == Operation::Check {
-            "check"
-        } else {
-            "test"
-        },
-        true,
-        false,
-    );
-    if let Some(target) = &profile.target {
-        args.extend(["--target".into(), target.clone()]);
-    }
-    args.push("--message-format=json".into());
-    args
+    let operation = if profile.operation == Operation::Check {
+        "check"
+    } else {
+        "test"
+    };
+    let args = scope.cargo_arguments(operation, true, false);
+    super::json_messages_for(profile.target.as_ref(), args)
 }
 
 fn invoke(

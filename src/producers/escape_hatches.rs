@@ -147,21 +147,21 @@ struct GroupedCounts {
 }
 
 fn grouped_counts(counts: &BTreeMap<String, usize>) -> GroupedCounts {
+    let total = |keys: &[&str]| keys.iter().map(|key| count(counts, key)).sum();
     GroupedCounts {
-        unsafe_count: count(counts, "unsafe_block")
-            + count(counts, "unsafe_fn")
-            + count(counts, "unsafe_impl")
-            + count(counts, "unsafe_trait"),
-        ffi_count: count(counts, "extern_block") + count(counts, "extern_fn"),
-        raw_memory_count: count(counts, "union")
-            + count(counts, "raw_borrow")
-            + count(counts, "asm_macro")
-            + count(counts, "transmute")
-            + count(counts, "maybe_uninit")
-            + count(counts, "unsafe_api"),
-        deref_count: count(counts, "deref_impl") + count(counts, "deref_mut_impl"),
-        layout_linkage_count: count(counts, "repr_escape") + count(counts, "linkage_escape"),
-        allow_count: count(counts, "lint_suppression") + count(counts, "clippy_suppression"),
+        unsafe_count: total(&["unsafe_block", "unsafe_fn", "unsafe_impl", "unsafe_trait"]),
+        ffi_count: total(&["extern_block", "extern_fn"]),
+        raw_memory_count: total(&[
+            "union",
+            "raw_borrow",
+            "asm_macro",
+            "transmute",
+            "maybe_uninit",
+            "unsafe_api",
+        ]),
+        deref_count: total(&["deref_impl", "deref_mut_impl"]),
+        layout_linkage_count: total(&["repr_escape", "linkage_escape"]),
+        allow_count: total(&["lint_suppression", "clippy_suppression"]),
     }
 }
 

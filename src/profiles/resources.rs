@@ -187,11 +187,7 @@ fn command(config: &LensConfig, profile: &ResourceProfile) -> Vec<String> {
     if profile.release {
         args.push("--release".into());
     }
-    if let Some(target) = &profile.target {
-        args.extend(["--target".into(), target.clone()]);
-    }
-    args.push("--message-format=json".into());
-    args
+    super::json_messages_for(profile.target.as_ref(), args)
 }
 
 fn profiler(config: &LensConfig) -> Result<String> {

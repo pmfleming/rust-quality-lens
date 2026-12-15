@@ -1,5 +1,5 @@
 use super::{Message, ProjectRef, Run, RunStore, SCHEMA, Staged, State, Status, Step};
-use crate::runs::schema::{RunCommand, RunInputChange, RunPhase};
+use crate::runs::schema::{RunCommand, RunInputChange, RunPhase, RunTool};
 use anyhow::Result;
 use std::path::Path;
 use std::time::Instant;
@@ -7,20 +7,21 @@ use std::time::Instant;
 fn staged(transaction: u64, tool: &str, root: &Path) -> Box<Staged> {
     Box::new(Staged {
         transaction,
-        tool: tool.into(),
         project: ProjectRef {
             root: root.to_path_buf(),
             name: "fixture".into(),
             record: true,
         },
-        store: "target/analysis".into(),
-        complete: Some(false),
-        input_digest: Some("input".into()),
-        config_digest: Some("config".into()),
-        rustc_version: None,
-        source_digest: None,
-        row_count: 3,
-        rows_digest: "digest".into(),
+        row: RunTool {
+            tool: tool.into(),
+            store: "target/analysis".into(),
+            complete: Some(false),
+            row_count: 3,
+            rows_digest: "digest".into(),
+            input_digest: Some("input".into()),
+            config_digest: Some("config".into()),
+            ..RunTool::default()
+        },
         gaps: vec![("missing".into(), "coverage".into())],
         metrics: vec![("sloc".into(), 29.0)],
         modules: Vec::new(),
@@ -28,7 +29,6 @@ fn staged(transaction: u64, tool: &str, root: &Path) -> Box<Staged> {
         findings: Vec::new(),
         capabilities: Vec::new(),
         outcomes: Vec::new(),
-        duration_ms: None,
     })
 }
 

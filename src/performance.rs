@@ -30,9 +30,7 @@ pub(crate) fn run_benchmarks(config: &LensConfig, no_run: bool) -> Result<PathBu
         benchmark_count: records.len() as u64,
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        host: hostname::get()
-            .ok()
-            .map(|host| host.to_string_lossy().into_owned()),
+        host: crate::util::host_name(),
     };
     let mut rows = Rows::default();
     rows.add(vec![run]).add(records);

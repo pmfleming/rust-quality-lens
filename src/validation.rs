@@ -24,12 +24,7 @@ pub(crate) fn run(
     }
     let mut table = Rows::default();
     table.add(rows);
-    let store = Store::open(&output_dir)?;
-    store.transaction(|transaction| {
-        transaction.clear("validation")?;
-        table.insert(transaction, "validation")
-    })?;
-    Ok(store.path().to_path_buf())
+    table.replace(&output_dir, "validation")
 }
 
 fn validate_project(name: &str, path: &Path, include_inferred: bool) -> Result<ValidationProject> {

@@ -5,17 +5,8 @@ use crate::schema::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
 use crate::util::{normalize_slashes, round2};
 
 pub(super) fn produce(context: &RunContext) -> Produced {
-    let mut modules = Vec::new();
-    let mut functions = Vec::new();
-    let mut components = Vec::new();
-    let mut halstead = Vec::new();
+    let mut sink = Sink::default();
     for fact in context.source_facts.iter() {
-        let mut sink = Sink {
-            modules: &mut modules,
-            functions: &mut functions,
-            components: &mut components,
-            halstead: &mut halstead,
-        };
         hotspot_rows(fact, &mut sink);
     }
     let by_score = |left: Option<f64>, right: Option<f64>| {
@@ -23,24 +14,27 @@ pub(super) fn produce(context: &RunContext) -> Produced {
             .unwrap_or(f64::NEG_INFINITY)
             .total_cmp(&left.unwrap_or(f64::NEG_INFINITY))
     };
-    modules.sort_by(|left, right| by_score(left.score, right.score));
-    functions.sort_by(|left, right| by_score(left.score, right.score));
+    sink.modules
+        .sort_by(|left, right| by_score(left.score, right.score));
+    sink.functions
+        .sort_by(|left, right| by_score(left.score, right.score));
     let mut rows = Rows::default();
-    rows.add(modules)
-        .add(functions)
-        .add(components)
-        .add(halstead);
+    rows.add(sink.modules)
+        .add(sink.functions)
+        .add(sink.components)
+        .add(sink.halstead);
     Produced::rows(rows)
 }
 
-struct Sink<'a> {
-    modules: &'a mut Vec<ModuleHotspot>,
-    functions: &'a mut Vec<FunctionHotspot>,
-    components: &'a mut Vec<ScoreComponent>,
-    halstead: &'a mut Vec<Halstead>,
+#[derive(Default)]
+struct Sink {
+    modules: Vec<ModuleHotspot>,
+    functions: Vec<FunctionHotspot>,
+    components: Vec<ScoreComponent>,
+    halstead: Vec<Halstead>,
 }
 
-fn hotspot_rows(fact: &FileFacts, sink: &mut Sink<'_>) {
+fn hotspot_rows(fact: &FileFacts, sink: &mut Sink) {
     if fact.parse_status != "ok" {
         if !fact.source_metrics_available {
             return;

@@ -23,6 +23,10 @@ pub(crate) struct InputSnapshot {
 impl InputSnapshot {
     pub(crate) fn capture(config: &LensConfig) -> Self {
         let _fingerprinting = crate::runs::phase("fingerprint");
+        Self::observe(config)
+    }
+
+    fn observe(config: &LensConfig) -> Self {
         let toolchain = crate::toolchain::snapshot(&config.project_root);
         let mut files = InputFiles::new();
         let observed =
@@ -91,22 +95,18 @@ impl InputSnapshot {
     pub(crate) fn ensure_unchanged(&self, config: &LensConfig, checkpoint: &str) -> Result<()> {
         let mut computing = crate::runs::phase("fingerprint-recheck");
         computing.detail(checkpoint);
-        let toolchain = crate::toolchain::snapshot(&config.project_root);
-        let mut files = InputFiles::new();
-        let current =
-            crate::fingerprint::project_with_toolchain(config, &toolchain, Some(&mut files))
-                .fingerprint;
+        let current = Self::observe(config);
         drop(computing);
         // Stable incomplete inputs are still useful partial evidence. A change
         // in either contents or observability must never be certified instead.
-        if current == self.fingerprint {
+        if current.fingerprint == self.fingerprint {
             return Ok(());
         }
-        let changes = FileChanges::between(&self.files, &files, &config.project_root);
+        let changes = FileChanges::between(&self.files, &current.files, &config.project_root);
         crate::runs::inputs_changed(checkpoint, changes.listed());
         bail!(
             "quality inputs changed during measurement; results were not published, rerun against stable inputs; detected {checkpoint}; changed components: {}{}",
-            changed_components(&self.fingerprint, &current),
+            changed_components(&self.fingerprint, &current.fingerprint),
             changes.describe()
         )
     }

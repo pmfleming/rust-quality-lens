@@ -88,13 +88,13 @@ fn record(root: &Path, context: &RunContext, fact: &FileFacts, hidden: &BTreeSet
 // Out-of-line modules inherit explicit hidden ancestry, even when configured as
 // separate source files. This is a syntax/file join, not external reachability.
 fn hidden_files(facts: &[FileFacts]) -> BTreeSet<String> {
-    let mut hidden = facts
+    let roots = facts
         .iter()
         .filter(|fact| fact.graph.documentation_hidden)
         .map(|fact| fact.path.clone())
         .collect::<BTreeSet<_>>();
-    loop {
-        let discovered = facts
+    crate::util::closure(roots, |hidden| {
+        facts
             .iter()
             .flat_map(|fact| {
                 fact.graph
@@ -103,11 +103,6 @@ fn hidden_files(facts: &[FileFacts]) -> BTreeSet<String> {
                     .filter(|child| child.documentation_hidden || hidden.contains(&fact.path))
                     .map(|child| child.path.clone())
             })
-            .collect::<BTreeSet<_>>();
-        let additions = discovered.difference(&hidden).cloned().collect::<Vec<_>>();
-        if additions.is_empty() {
-            return hidden;
-        }
-        hidden.extend(additions);
-    }
+            .collect()
+    })
 }

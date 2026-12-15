@@ -134,7 +134,7 @@ impl Counted {
         })
     }
 
-    fn request(&self) -> super::CommandRequest<'_> {
+    fn request(&self) -> super::CommandRequest {
         super::CommandRequest::new("sh", &self.script, self.root.path())
     }
 
@@ -147,7 +147,7 @@ impl Counted {
     /// evidence stores, and a child started while one is written is told so.
     fn run_as(
         &self,
-        request: super::CommandRequest<'_>,
+        request: super::CommandRequest,
         child: &super::ChildContext,
         snapshot: &InputSnapshot,
     ) -> anyhow::Result<super::CommandOutcome> {

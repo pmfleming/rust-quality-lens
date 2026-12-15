@@ -100,14 +100,12 @@ struct OutcomeCommit {
 
 impl OutcomeCommit {
     fn from_header(line: &str) -> Self {
-        let values = line
-            .trim_start_matches("commit:")
-            .splitn(3, '\t')
-            .collect::<Vec<_>>();
+        let [commit, timestamp, subject] =
+            crate::util::tab_fields(line.trim_start_matches("commit:"));
         Self {
-            commit: values.first().copied().unwrap_or_default().to_string(),
-            timestamp: values.get(1).copied().unwrap_or_default().to_string(),
-            subject: values.get(2).copied().unwrap_or_default().to_string(),
+            commit,
+            timestamp,
+            subject,
             paths: BTreeSet::new(),
         }
     }

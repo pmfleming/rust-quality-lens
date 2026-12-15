@@ -93,22 +93,26 @@ impl CommandOutcome {
     }
 }
 
-pub(crate) struct CommandRequest<'a> {
-    pub(crate) program: &'a str,
-    pub(crate) args: &'a [String],
-    pub(crate) current_dir: &'a Path,
+/// A command and how it is bounded: program, arguments, working directory,
+/// added environment, timeout and output bounds. These decide what the
+/// command observes, so an identical request names the same observation.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct CommandRequest {
+    pub(crate) program: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) current_dir: PathBuf,
     pub(crate) environment: BTreeMap<String, String>,
     pub(crate) timeout: Duration,
     pub(crate) tail_lines: usize,
     pub(crate) max_output_bytes: u64,
 }
 
-impl<'a> CommandRequest<'a> {
-    pub(crate) fn new(program: &'a str, args: &'a [String], current_dir: &'a Path) -> Self {
+impl CommandRequest {
+    pub(crate) fn new(program: &str, args: &[String], current_dir: &Path) -> Self {
         Self {
-            program,
-            args,
-            current_dir,
+            program: program.to_string(),
+            args: args.to_vec(),
+            current_dir: current_dir.to_path_buf(),
             environment: BTreeMap::new(),
             timeout: Duration::from_mins(10),
             tail_lines: 40,
@@ -118,9 +122,9 @@ impl<'a> CommandRequest<'a> {
 
     /// A command run in the project root within its verification timeout.
     pub(crate) fn in_project(
-        config: &'a crate::config::LensConfig,
-        program: &'a str,
-        args: &'a [String],
+        config: &crate::config::LensConfig,
+        program: &str,
+        args: &[String],
     ) -> Self {
         let mut request = Self::new(program, args, &config.project_root);
         request.timeout = Duration::from_secs(config.verification.timeout_seconds);
@@ -128,16 +132,16 @@ impl<'a> CommandRequest<'a> {
     }
 }
 
-pub(crate) fn run(request: CommandRequest<'_>) -> CommandOutcome {
+pub(crate) fn run(request: CommandRequest) -> CommandOutcome {
     run_as(request, &ChildContext::current())
 }
 
 /// Runs `request` with `child` added to its environment.
-fn run_as(request: CommandRequest<'_>, child: &ChildContext) -> CommandOutcome {
-    let mut command = Command::new(request.program);
+fn run_as(request: CommandRequest, child: &ChildContext) -> CommandOutcome {
+    let mut command = Command::new(&request.program);
     command
-        .args(request.args)
-        .current_dir(request.current_dir)
+        .args(&request.args)
+        .current_dir(&request.current_dir)
         .envs(&request.environment);
     execute(
         &mut command,
@@ -175,42 +179,14 @@ impl ChildContext {
     }
 }
 
-/// Everything about a request that decides what its command observes and
-/// how it is bounded: program, arguments, working directory, added
-/// environment, timeout and output bounds.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct RequestKey {
-    program: String,
-    args: Vec<String>,
-    current_dir: PathBuf,
-    environment: BTreeMap<String, String>,
-    timeout: Duration,
-    tail_lines: usize,
-    max_output_bytes: u64,
-}
-
-impl RequestKey {
-    fn of(request: &CommandRequest<'_>) -> Self {
-        Self {
-            program: request.program.to_string(),
-            args: request.args.to_vec(),
-            current_dir: request.current_dir.to_path_buf(),
-            environment: request.environment.clone(),
-            timeout: request.timeout,
-            tail_lines: request.tail_lines,
-            max_output_bytes: request.max_output_bytes,
-        }
-    }
-}
-
 /// Runs `request` once per process: a later identical request gets the
 /// first outcome, without starting the command again. Only for probes whose
 /// answer rqlens takes to be fixed while it runs, such as the toolchain's
 /// version.
-pub(crate) fn run_once(request: CommandRequest<'_>) -> CommandOutcome {
-    static SEEN: OnceLock<Mutex<BTreeMap<RequestKey, CommandOutcome>>> = OnceLock::new();
+pub(crate) fn run_once(request: CommandRequest) -> CommandOutcome {
+    static SEEN: OnceLock<Mutex<BTreeMap<CommandRequest, CommandOutcome>>> = OnceLock::new();
     let seen = SEEN.get_or_init(Mutex::default);
-    let key = RequestKey::of(&request);
+    let key = request.clone();
     if let Some(outcome) = seen.lock().ok().and_then(|seen| seen.get(&key).cloned()) {
         return outcome;
     }
@@ -226,15 +202,15 @@ pub(crate) fn run_once(request: CommandRequest<'_>) -> CommandOutcome {
 /// [`execute`] adds to the environment of every child.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct ObservationKey {
-    request: RequestKey,
+    request: CommandRequest,
     inputs: String,
     child: ChildContext,
 }
 
 impl ObservationKey {
-    fn new(request: &CommandRequest<'_>, inputs: &str, child: &ChildContext) -> Self {
+    fn new(request: &CommandRequest, inputs: &str, child: &ChildContext) -> Self {
         Self {
-            request: RequestKey::of(request),
+            request: request.clone(),
             inputs: inputs.to_string(),
             child: child.clone(),
         }
@@ -290,7 +266,7 @@ pub(crate) struct Observed {
 /// inputs are proved unchanged from that execution until this use. Without
 /// `inputs` (they are not completely known) nothing is shared.
 pub(crate) fn run_shared(
-    request: CommandRequest<'_>,
+    request: CommandRequest,
     inputs: Option<&str>,
     checkpoints: [&'static str; 2],
     check: impl Fn(&'static str) -> anyhow::Result<()>,
@@ -309,7 +285,7 @@ pub(crate) fn run_shared(
 /// [`run_shared`] for a child given `child`: the same context names the
 /// observation and is what the command receives if it starts.
 fn run_shared_as(
-    request: CommandRequest<'_>,
+    request: CommandRequest,
     child: &ChildContext,
     inputs: Option<&str>,
     checkpoints: [&'static str; 2],

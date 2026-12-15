@@ -9,7 +9,7 @@ use std::time::Instant;
 use anyhow::Result;
 use turso::Value;
 
-use super::capture::{ProjectRef, Staged, deterministic};
+use super::capture::{ProjectRef, Staged};
 use super::lifecycle::{Scope, Seen, Sighting, follow};
 use super::project::{Identity, identify};
 use super::schema::{
@@ -199,9 +199,9 @@ impl State {
             .pending
             .iter_mut()
             .rev()
-            .find(|staged| staged.tool == tool && staged.duration_ms.is_none())
+            .find(|staged| staged.row.tool == tool && staged.row.duration_ms.is_none())
         {
-            staged.duration_ms = Some(duration_ms);
+            staged.row.duration_ms = Some(duration_ms);
         }
         Ok(())
     }
@@ -340,7 +340,7 @@ impl State {
             ordinal: self.ordinal,
         };
         let tool = keys.tool(&staged, published);
-        let scope = Scope::of(staged.complete, &staged.gaps);
+        let scope = Scope::of(staged.row.complete, &staged.gaps);
         let gaps = std::mem::take(&mut staged.gaps)
             .into_iter()
             .zip(0..)
@@ -369,11 +369,19 @@ impl State {
         })
     }
 
-    fn policy(&mut self, project: &ProjectRef, policy: RunPolicy) -> Result<()> {
+    /// The run and project ids that key `project`'s rows, or `None` when
+    /// this run or this project is not recorded.
+    fn recorded(&mut self, project: &ProjectRef) -> Result<Option<(String, String)>> {
         let Some(run_id) = self.run_id().filter(|_| project.record) else {
+            return Ok(None);
+        };
+        Ok(Some((run_id, self.ensure_project(project)?.project_id)))
+    }
+
+    fn policy(&mut self, project: &ProjectRef, policy: RunPolicy) -> Result<()> {
+        let Some((run_id, project_id)) = self.recorded(project)? else {
             return Ok(());
         };
-        let project_id = self.ensure_project(project)?.project_id;
         self.store.upsert(
             &[RunPolicy {
                 run_id,
@@ -385,10 +393,9 @@ impl State {
     }
 
     fn limits(&mut self, project: &ProjectRef, limits: Vec<RunLimit>) -> Result<()> {
-        let Some(run_id) = self.run_id().filter(|_| project.record) else {
+        let Some((run_id, project_id)) = self.recorded(project)? else {
             return Ok(());
         };
-        let project_id = self.ensure_project(project)?.project_id;
         let rows = limits.into_iter().map(|row| RunLimit {
             run_id: run_id.clone(),
             project_id: project_id.clone(),
@@ -443,19 +450,9 @@ impl Keys {
         RunTool {
             run_id: self.run_id.clone(),
             ordinal: self.ordinal,
-            tool: staged.tool.clone(),
             project_id: Some(self.project_id.clone()),
-            store: staged.store.clone(),
             published,
-            complete: staged.complete,
-            deterministic: deterministic(&staged.tool),
-            duration_ms: staged.duration_ms,
-            row_count: staged.row_count,
-            rows_digest: staged.rows_digest.clone(),
-            input_digest: staged.input_digest.clone(),
-            config_digest: staged.config_digest.clone(),
-            rustc_version: staged.rustc_version.clone(),
-            source_digest: staged.source_digest.clone(),
+            ..staged.row.clone()
         }
     }
 
@@ -511,6 +508,11 @@ impl Keys {
     }
 }
 
+/// Each staged row with its publication's keys.
+fn keyed<T, U>(rows: Vec<T>, key: impl FnMut(T) -> U) -> Vec<U> {
+    rows.into_iter().map(key).collect()
+}
+
 /// What a committed publication says about the project.
 struct ProjectState {
     metrics: Vec<RunMetric>,
@@ -526,26 +528,10 @@ impl ProjectState {
     fn of(keys: &Keys, identity: &Identity, staged: Staged) -> Self {
         let (outcomes, outcome_files) = outcome_rows(identity, &keys.run_id, staged.outcomes);
         Self {
-            metrics: staged
-                .metrics
-                .into_iter()
-                .map(|row| keys.metric(row))
-                .collect(),
-            modules: staged
-                .modules
-                .into_iter()
-                .map(|row| keys.hotspot(row))
-                .collect(),
-            coverage: staged
-                .coverage
-                .into_iter()
-                .map(|row| keys.coverage(row))
-                .collect(),
-            capabilities: staged
-                .capabilities
-                .into_iter()
-                .map(|row| keys.capability(row))
-                .collect(),
+            metrics: keyed(staged.metrics, |row| keys.metric(row)),
+            modules: keyed(staged.modules, |row| keys.hotspot(row)),
+            coverage: keyed(staged.coverage, |row| keys.coverage(row)),
+            capabilities: keyed(staged.capabilities, |row| keys.capability(row)),
             outcomes,
             outcome_files,
             findings: staged.findings,

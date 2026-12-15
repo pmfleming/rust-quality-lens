@@ -88,7 +88,7 @@ const RUN_TOOL: Parent = Parent {
 
 /// One tool's publication within a run. `published` is false when the
 /// evidence transaction rolled back, so the rows never reached `lens.db`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RunTool {
     pub(crate) run_id: String,
     /// Publication order within the run.

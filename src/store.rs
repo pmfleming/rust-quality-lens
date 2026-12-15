@@ -139,6 +139,17 @@ pub(crate) struct Store {
 }
 
 impl Store {
+    /// Opens the store in `output_dir` and runs `write` in one transaction of
+    /// it. Returns the store's path.
+    pub(crate) fn write_in(
+        output_dir: &Path,
+        write: impl FnOnce(&Transaction<'_>) -> Result<()>,
+    ) -> Result<PathBuf> {
+        let store = Self::open(output_dir)?;
+        store.transaction(write)?;
+        Ok(store.path.clone())
+    }
+
     /// Opens `lens.db` in `output_dir`, creating it, or recreating it when the
     /// file is not a current-schema RQL database.
     pub(crate) fn open(output_dir: &Path) -> Result<Self> {

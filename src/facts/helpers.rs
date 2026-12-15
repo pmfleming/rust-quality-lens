@@ -277,13 +277,13 @@ fn documentation_paths<'a>(
     root: fn(&FileFacts) -> bool,
     link: fn(&crate::facts::ModuleFileFact) -> bool,
 ) -> BTreeSet<&'a str> {
-    let mut found = paths
+    let roots = paths
         .mounts(facts)
         .filter(|(fact, _, _)| root(fact))
         .map(|(_, path, _)| path)
         .collect::<BTreeSet<_>>();
-    loop {
-        let discovered = paths
+    crate::util::closure(roots, |found| {
+        paths
             .mounts(facts)
             .flat_map(|(fact, path, modules)| {
                 let parent = found.contains(path);
@@ -292,13 +292,8 @@ fn documentation_paths<'a>(
                     .filter(move |(module, _)| parent || link(module))
                     .map(|(_, module_path)| module_path.as_str())
             })
-            .collect::<BTreeSet<_>>();
-        let additions = discovered.difference(&found).copied().collect::<Vec<_>>();
-        if additions.is_empty() {
-            return found;
-        }
-        found.extend(additions);
-    }
+            .collect()
+    })
 }
 
 /// Marks the quality findings of files in a test module of their package, or

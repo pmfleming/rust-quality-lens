@@ -148,9 +148,7 @@ pub(crate) fn start(command: &str) {
         rqlens_build: crate::util::build_identity().to_string(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        host: hostname::get()
-            .ok()
-            .map(|host| host.to_string_lossy().into_owned()),
+        host: crate::util::host_name(),
         pid: i64::from(std::process::id()),
         ..Run::default()
     };

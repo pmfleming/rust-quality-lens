@@ -51,7 +51,7 @@ impl Key {
 /// bookkeeping, the evidence store children are told about, OS and
 /// architecture.
 pub(super) fn key_material(
-    request: &CommandRequest<'_>,
+    request: &CommandRequest,
     sources: &str,
     toolchain: &Value,
     configuration: &str,

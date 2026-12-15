@@ -4,11 +4,12 @@
 //! previous evidence with a partial run.
 use anyhow::Result;
 use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
 
 use super::InputSnapshot;
 use crate::config::LensConfig;
 use crate::schema::Header;
-use crate::store::{Table, Transaction};
+use crate::store::{Store, Table, Transaction};
 
 mod produced;
 
@@ -54,6 +55,16 @@ impl Rows {
         self.0
             .iter()
             .try_for_each(|batch| batch.insert(transaction, tool))
+    }
+
+    /// Replaces `tool`'s rows in the evidence store in `output_dir` with
+    /// these, for evidence published without a header. Returns the store's
+    /// path.
+    pub(crate) fn replace(&self, output_dir: &Path, tool: &str) -> Result<PathBuf> {
+        Store::write_in(output_dir, |transaction| {
+            transaction.clear(tool)?;
+            self.insert(transaction, tool)
+        })
     }
 
     /// Keeps only rows whose JSON form satisfies `keep`.
@@ -181,7 +192,7 @@ pub(crate) fn publish_in(
 }
 
 /// `complete`, or `partial (N gaps)`: how `tool`'s evidence in `store` stands.
-pub(crate) fn status(store: &crate::store::Store, tool: &str) -> Result<String> {
+pub(crate) fn status(store: &Store, tool: &str) -> Result<String> {
     let gaps = store.rows::<crate::schema::ArtifactGap>(tool)?;
     let gaps = gaps.iter().filter(|gap| gap.kind != "required").count();
     let artifacts = store.rows::<crate::schema::Artifact>(tool)?;
@@ -200,15 +211,13 @@ pub(crate) fn publish(
     config: &LensConfig,
     snapshot: &InputSnapshot,
     publications: &[Publication],
-) -> Result<std::path::PathBuf> {
-    let store = crate::store::Store::open(&config.output_dir)?;
-    store.transaction(|transaction| {
+) -> Result<PathBuf> {
+    Store::write_in(&config.output_dir, |transaction| {
         snapshot.ensure_unchanged(config, "before publishing")?;
         publications
             .iter()
             .try_for_each(|publication| publish_in(transaction, config, snapshot, publication))
-    })?;
-    Ok(store.path().to_path_buf())
+    })
 }
 
 /// Publishes one tool's rows judged against a snapshot that is not rechecked,
@@ -217,10 +226,10 @@ pub(crate) fn publish_recorded(
     config: &LensConfig,
     snapshot: &InputSnapshot,
     publication: &Publication,
-) -> Result<std::path::PathBuf> {
-    let store = crate::store::Store::open(&config.output_dir)?;
-    store.transaction(|transaction| publish_in(transaction, config, snapshot, publication))?;
-    Ok(store.path().to_path_buf())
+) -> Result<PathBuf> {
+    Store::write_in(&config.output_dir, |transaction| {
+        publish_in(transaction, config, snapshot, publication)
+    })
 }
 
 /// Publishes one tool's rows, judged against the inputs as they are now:
@@ -230,7 +239,7 @@ pub(crate) fn publish_now(
     tool: &str,
     confidence: Value,
     rows: Rows,
-) -> Result<std::path::PathBuf> {
+) -> Result<PathBuf> {
     let publication = Publication::rows(tool.into(), confidence, rows);
     publish(config, &InputSnapshot::capture(config), &[publication])
 }

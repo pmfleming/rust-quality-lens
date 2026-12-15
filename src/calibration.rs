@@ -41,12 +41,7 @@ pub(crate) fn run(project_specs: &[String], output_dir: PathBuf) -> Result<PathB
         )?);
     }
     let rows = pool.rows();
-    let store = crate::store::Store::open(&output_dir)?;
-    store.transaction(|transaction| {
-        transaction.clear("calibration")?;
-        rows.insert(transaction, "calibration")
-    })?;
-    Ok(store.path().to_path_buf())
+    rows.replace(&output_dir, "calibration")
 }
 
 struct ProjectCalibration {

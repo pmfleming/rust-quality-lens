@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use turso::Value;
 
 use super::lifecycle::Seen;
-use super::schema::{Outcome, RunCapability, RunModule};
+use super::schema::{Outcome, RunCapability, RunModule, RunTool};
 use crate::config::LensConfig;
 use crate::schema::{
     AdoptionCapability, Artifact, ArtifactGap, CoverageMetric, Finding, ModuleHotspot,
@@ -17,16 +17,9 @@ use crate::store::{Table, Transaction};
 /// One tool's publication, awaiting its transaction's outcome.
 pub(super) struct Staged {
     pub(super) transaction: u64,
-    pub(super) tool: String,
     pub(super) project: ProjectRef,
-    pub(super) store: String,
-    pub(super) complete: Option<bool>,
-    pub(super) input_digest: Option<String>,
-    pub(super) config_digest: Option<String>,
-    pub(super) rustc_version: Option<String>,
-    pub(super) source_digest: Option<String>,
-    pub(super) row_count: i64,
-    pub(super) rows_digest: String,
+    /// The tool's row, not yet keyed to a run and project.
+    pub(super) row: RunTool,
     pub(super) gaps: Vec<(String, String)>,
     pub(super) metrics: Vec<(String, f64)>,
     /// Hotspot rows as run modules, not yet keyed to a run and project.
@@ -37,7 +30,6 @@ pub(super) struct Staged {
     pub(super) capabilities: Vec<RunCapability>,
     /// Outcome commits, not yet keyed, each with the paths it touched.
     pub(super) outcomes: Vec<(Outcome, String)>,
-    pub(super) duration_ms: Option<i64>,
 }
 
 /// The project a publication measured.
@@ -60,7 +52,7 @@ impl ProjectRef {
 
 /// Tools whose evidence is static re-analysis: for unchanged inputs their
 /// rows must not change (`contracts/determinism.md`).
-pub(super) fn deterministic(tool: &str) -> bool {
+fn deterministic(tool: &str) -> bool {
     matches!(
         tool,
         "hotspots"
@@ -186,18 +178,22 @@ pub(super) fn capture(
     let (row_count, rows_digest) = transaction.digest(tool);
     Ok(Staged {
         transaction: transaction.id(),
-        tool: tool.to_string(),
         project: ProjectRef::of(config),
-        store: crate::util::normalize_slashes(&config.output_dir),
-        complete: artifact.as_ref().map(|artifact| artifact.complete),
-        input_digest: artifact
-            .as_ref()
-            .map(|artifact| artifact.input_digest.clone()),
-        config_digest: Some(settings_digest(config)),
-        rustc_version: artifact.and_then(|artifact| artifact.rustc_version),
-        source_digest,
-        row_count,
-        rows_digest,
+        row: RunTool {
+            tool: tool.to_string(),
+            store: crate::util::normalize_slashes(&config.output_dir),
+            complete: artifact.as_ref().map(|artifact| artifact.complete),
+            deterministic: deterministic(tool),
+            row_count,
+            rows_digest,
+            input_digest: artifact
+                .as_ref()
+                .map(|artifact| artifact.input_digest.clone()),
+            config_digest: Some(settings_digest(config)),
+            rustc_version: artifact.and_then(|artifact| artifact.rustc_version),
+            source_digest,
+            ..RunTool::default()
+        },
         gaps: gaps(transaction, config, tool)?,
         metrics: metrics(transaction, tool)?,
         modules: owned_rows::<ModuleHotspot>(transaction, tool, "hotspots")?
@@ -214,7 +210,6 @@ pub(super) fn capture(
             .into_iter()
             .map(run_outcome)
             .collect(),
-        duration_ms: None,
     })
 }
 

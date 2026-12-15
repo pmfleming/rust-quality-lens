@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -263,6 +263,35 @@ pub(crate) const FNV_SEED: u64 = 1469598103934665603;
 
 pub(crate) fn stable_hash(value: &str) -> String {
     format!("{:016x}", fnv1a(FNV_SEED, value.as_bytes()))
+}
+
+/// `set` grown by what `discover` finds from it, until it finds nothing new.
+pub(crate) fn closure<T: Ord + Clone>(
+    mut set: BTreeSet<T>,
+    discover: impl Fn(&BTreeSet<T>) -> BTreeSet<T>,
+) -> BTreeSet<T> {
+    loop {
+        let found = discover(&set);
+        let additions = found.difference(&set).cloned().collect::<Vec<_>>();
+        if additions.is_empty() {
+            return set;
+        }
+        set.extend(additions);
+    }
+}
+
+/// The first `N` tab-separated fields of `text`, the last one holding the
+/// rest; fields `text` lacks are empty.
+pub(crate) fn tab_fields<const N: usize>(text: &str) -> [String; N] {
+    let mut fields = text.splitn(N, '\t');
+    std::array::from_fn(|_| fields.next().unwrap_or_default().to_string())
+}
+
+/// This machine's host name, when the system reports one.
+pub(crate) fn host_name() -> Option<String> {
+    hostname::get()
+        .ok()
+        .map(|host| host.to_string_lossy().into_owned())
 }
 
 /// Tells builds of one rqlens version apart by the executable's size and

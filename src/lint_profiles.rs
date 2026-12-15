@@ -161,17 +161,7 @@ pub(crate) fn digest() -> String {
 
 pub(crate) fn execution_context(root: &std::path::Path) -> Value {
     let environment = inherited_environment();
-    let mut files = BTreeMap::new();
-    let mut errors = Vec::new();
-    for path in configuration_paths(root, &environment) {
-        match std::fs::read_to_string(&path) {
-            Ok(contents) => {
-                files.insert(path.to_string_lossy().into_owned(), digest_text(&contents));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => errors.push(format!("{}: {error}", path.display())),
-        }
-    }
+    let (files, errors) = digest_files(configuration_paths(root, &environment));
     json!({"registry_digest": digest(), "environment": environment, "configuration_files": files, "read_errors": errors})
 }
 /// What Cargo reads besides manifests when it builds from `root`: the
@@ -181,21 +171,15 @@ pub(crate) fn execution_context(root: &std::path::Path) -> Value {
 pub(crate) fn cargo_build_context(root: &std::path::Path) -> Option<Value> {
     let mut environment = inherited_environment();
     environment.remove("PATH");
-    let mut files = BTreeMap::new();
     let cargo_configuration = configuration_paths(root, &environment)
         .into_iter()
         .filter(|path| {
             path.file_name()
                 .is_some_and(|name| name == "config" || name == "config.toml")
         });
-    for path in cargo_configuration {
-        match std::fs::read_to_string(&path) {
-            Ok(contents) => {
-                files.insert(path.to_string_lossy().into_owned(), digest_text(&contents));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return None,
-        }
+    let (files, errors) = digest_files(cargo_configuration);
+    if !errors.is_empty() {
+        return None;
     }
     Some(json!({"environment": environment, "configuration_files": files}))
 }
@@ -234,8 +218,24 @@ fn configuration_paths(
     paths
 }
 
-fn digest_text(text: &str) -> String {
-    crate::util::stable_hash(text)
+/// Digests of the files at `paths` by path, skipping files that do not
+/// exist, and the errors of those that could not be read.
+fn digest_files(
+    paths: impl IntoIterator<Item = std::path::PathBuf>,
+) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut files = BTreeMap::new();
+    let mut errors = Vec::new();
+    for path in paths {
+        match std::fs::read_to_string(&path) {
+            Ok(contents) => {
+                let digest = crate::util::stable_hash(&contents);
+                files.insert(path.to_string_lossy().into_owned(), digest);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => errors.push(format!("{}: {error}", path.display())),
+        }
+    }
+    (files, errors)
 }
 
 fn inherited_environment() -> BTreeMap<String, String> {

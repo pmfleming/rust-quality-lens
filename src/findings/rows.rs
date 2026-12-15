@@ -299,15 +299,6 @@ fn api_coverage_file(file: &Value) -> ApiCoverageFile {
 
 fn api_documentation(record: &Value) -> ApiDocumentation {
     let text = |key: &str| record[key].as_str().unwrap_or_default().to_string();
-    let list = |key: &str, separator: &str| {
-        record[key]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(separator)
-    };
     ApiDocumentation {
         path: text("path"),
         module_key: text("module_key"),
@@ -323,9 +314,21 @@ fn api_documentation(record: &Value) -> ApiDocumentation {
         observed_public_item_count: record["observed_public_item_count"].as_u64(),
         observed_documented_public_item_count: record["observed_documented_public_item_count"]
             .as_u64(),
-        signals: list("signals", ","),
-        limitations: list("documentation_limitations", "; "),
+        signals: strings(&record["signals"], ","),
+        limitations: strings(&record["documentation_limitations"], "; "),
     }
+}
+
+/// The string elements of an array field joined by `separator`; other
+/// elements are left out.
+fn strings(value: &Value, separator: &str) -> String {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(separator)
 }
 
 /// Numeric leaves of a check's metrics, named by their dotted path.
@@ -452,13 +455,7 @@ fn lint_rows(checks: &[Value], rows: &mut Rows) {
                     line: record["line"].as_u64().unwrap_or_default(),
                     column: record["column"].as_u64().unwrap_or_default(),
                     level: record["level"].as_str().unwrap_or_default().into(),
-                    lints: record["lints"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(","),
+                    lints: strings(&record["lints"], ","),
                     reason: record["reason"].as_str().map(str::to_string),
                     conditional: record["conditional"] == true,
                 }),

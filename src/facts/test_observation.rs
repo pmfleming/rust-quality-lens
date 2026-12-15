@@ -124,7 +124,7 @@ impl RunContext {
     /// The key material of the plain test `request` on this run's inputs
     /// ([`stored::key_material`]); `None` when the sources or the toolchain
     /// are not completely known.
-    fn test_key_material(&self, request: &CommandRequest<'_>) -> Option<String> {
+    fn test_key_material(&self, request: &CommandRequest) -> Option<String> {
         let snapshot = &self.snapshot;
         snapshot.toolchain.rustc_version.as_ref()?;
         snapshot.toolchain.cargo_version.as_ref()?;

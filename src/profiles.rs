@@ -129,9 +129,7 @@ fn summary(rows: &[Value], profile_count: usize, failed: usize) -> ProfileSummar
             .then(|| round2(100.0 * tests_passed as f64 / tests_declared as f64)),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        host: hostname::get()
-            .ok()
-            .map(|host| host.to_string_lossy().into_owned()),
+        host: crate::util::host_name(),
         compiler_environment: json!(compiler_environment()).to_string(),
     }
 }
@@ -143,6 +141,16 @@ fn confidence_with_revision(config: &LensConfig, reasons: &[String]) -> Value {
         confidence["observed_inputs"]["git_revision"] = json!(revision);
     }
     confidence
+}
+
+/// Ends a profile's Cargo arguments: its target, if it names one, and JSON
+/// messages for the parser.
+fn json_messages_for(target: Option<&String>, mut args: Vec<String>) -> Vec<String> {
+    if let Some(target) = target {
+        args.extend(["--target".into(), target.clone()]);
+    }
+    args.push("--message-format=json".into());
+    args
 }
 
 fn confidence(scope: &str, reasons: &[String]) -> Value {
