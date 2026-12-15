@@ -21,13 +21,6 @@ corresponding optional tools. Opt-in resource peak-RSS profiles require GNU time
 on Linux; compatibility profiles may require installed rustup toolchains. Missing tools are reported explicitly and never
 count as passing.
 
-For opt-in compiler-expanded type inventory, build the separately pinned
-`rustc-dev` adapter and configure `rust.compiler_inventory_driver`;
-see [compiler inventory](docs/compiler-inventory.md). This handles macro/derive,
-attribute, cfg, and resolved-ownership evidence for type-health, without claiming
-complete body-level analysis. For separately opted-in post-expansion static
-architecture rules, see [compiler architecture](docs/compiler-architecture.md).
-
 ## What RQLens measures
 
 RQLens keeps three kinds of evidence separate:
@@ -253,18 +246,8 @@ Useful policy modes include:
 
 ```bash
 rqlens check --fail-on partial --fail-on test-failure
-rqlens check \
-  --baseline baseline/analysis \
-  --fail-on regression \
-  --max-regression 5
+rqlens check --fail-on limits
 ```
-
-Regression tolerance is measured in risk-score points, line-coverage percentage
-points, or benchmark percentage increase, depending on the evidence. Baseline
-artifacts must have compatible schemas and complete evidence. When current
-coverage or benchmark evidence exists, its baseline counterpart is required;
-unmatched benchmark IDs are reported as incomparable and fail regression policy.
-Historical fingerprints need not match the current source.
 
 Every project inherits the rqlens standard metric limits: per-function
 hotspot score, complexity and Halstead effort, per-file source lines,
@@ -305,8 +288,8 @@ owner = "project-maintainers"
 expires = "2026-12-31"
 ```
 
-Waivable findings accepted by active waivers remain visible in `policy_report.json`
-and in SARIF as accepted suppressions. Expired waivers no longer suppress findings.
+Waivable findings accepted by active waivers remain visible in the policy report
+`check` prints and in SARIF as accepted suppressions. Expired waivers no longer suppress findings.
 
 ### Enforce supported API obligations
 
@@ -366,8 +349,7 @@ Run `rqlens measure correctness-run` followed by `rqlens measure test-quality`
 execution, distinct-risk supporting tests and reviewed consolidation candidates.
 It never deletes tests or counts mocks as coverage of replaced implementations.
 Explicit required-owner gates and imported fault evidence are optional. See the
-[testing policy and configuration](docs/testing-policy.md) and
-[self-pilot results](docs/testing-policy-implementation.md).
+[testing policy and configuration](docs/testing-policy.md).
 
 ### Export SARIF
 
@@ -393,7 +375,6 @@ are rejected rather than silently sanitized into another report's filename.
 | Review changed Rust files | `rqlens review --changed-since main` |
 | Read an existing diff | `rqlens review --diff-file pr.diff` |
 | Capture Criterion results | `rqlens performance` |
-| Compare benchmark results | `rqlens performance --baseline baseline/analysis` |
 | Execute declared compatibility/resource profiles | `rqlens profiles --require-complete` |
 | Collect repository outcomes | `rqlens outcomes` |
 | Import reviewed outcome labels | `rqlens outcomes --labels reviewed-outcomes.json` |
@@ -423,10 +404,6 @@ operational policy consumes the evidence.
 
 See [extended metrics](docs/extended-metrics.md) for structured mutation/flakiness,
 maintenance history, structural cohesion, and opt-in compatibility/resource profiles.
-The [latest self-review](docs/self-refactoring-5.md) records comparable before/after
-measurements, measurement fixes, and remaining quality-gate failures.
-The subsequent [strict-gate checkpoints](docs/strict-gates.md) document which
-ceilings now pass and which evidence/size requirements remain open.
 
 Use `<command> --help` for input contracts and command-specific options.
 
@@ -539,7 +516,7 @@ Missing syntax yields `null`, not zero. This metric does not change risk scores
 or predict developer hours; see [Halstead measurement](docs/halstead.md) for
 counting rules, aggregation, research references, and historical compatibility.
 
-`clones.json` distinguishes four engines:
+The `clones` evidence distinguishes four engines:
 
 - `token`: normalized token-window repeats within extracted function spans;
 - `ast`: repeated function or method structure;

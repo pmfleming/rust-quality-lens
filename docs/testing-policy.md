@@ -86,7 +86,7 @@ tests = [{package = "shop", target = "checkout", path = "tests/checkout.rs", nam
 Use exact `package_name`, `target_name`, `relative_path`, and `qualified_name` values
 from `test-quality` evidence as selector `package`, `target`, `path`, and `name`.
 Catalog names can be source-local rather than full native libtest module paths.
-The [independent pilot](self-review-7.md) found that a suggested `--exact` command
+An independent pilot found that a suggested `--exact` command
 can consequently select zero tests. Until command generation is corrected, use
 the native full path for manual execution and verify that the intended test ran;
 exit 0 alone is not execution evidence. Do not substitute that native name into
@@ -116,7 +116,7 @@ The manifest and `evidence_inputs` are automatically fingerprinted. Paths must b
 project-relative, without `..`; references in prose are not automatically fetched.
 
 Schemas are exposed by `config-schema` (including the `testing_policy` property's
-`x-manifest-schema`) and `artifact-schema`.
+`x-manifest-schema`) and `schema` (the evidence tables).
 
 ## Consolidation and compatibility review
 
@@ -215,5 +215,3 @@ Required behaviors without bounded detection evidence receive non-blocking advic
 to try a representative controlled failure where practical. Existing cargo-mutants
 results are linked through `practices` evidence / `rust.tests.mutation`; aggregate
 results are never automatically credited to a particular owner.
-
-See [the implementation plan](testing-policy-plan.md) for acceptance criteria.

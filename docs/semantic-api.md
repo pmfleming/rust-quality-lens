@@ -76,5 +76,4 @@ contents and arbitrary external inputs are not hermetic or cryptographically
 attested.
 
 The producer does not change existing policy-rule meanings or establish whole
-Rust-guide compliance. See the [self-pilot](style-step-5-lens.md) for actual
-compiler evidence and remaining limitations.
+Rust-guide compliance.

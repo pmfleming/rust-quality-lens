@@ -445,11 +445,6 @@ certify compiler-complete architecture. Separate lexical scope frames resolve
 unambiguous block-local type owners without promoting imports, aliases or generic
 shadowing into guessed joins.
 
-The separately opted-in [compiler architecture backend](compiler-architecture.md)
-can certify static module rules for completely captured selected contexts. Its
-confidence does not promote source metrics or type counts, and compiler failure
-never silently substitutes a syntax graph.
-
 ## Typed boundaries
 
 - `MeasurementConfidence` represents either complete or partial evidence. Its

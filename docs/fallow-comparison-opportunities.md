@@ -46,8 +46,8 @@ agent integrations.
 4. **Add typed output contracts — partially complete.**
 
    Review output and shared envelope surfaces have typed contract scaffolding,
-   and `rqlens artifact-schema` exposes machine-readable schemas for standard
-   producer artifacts. Some producer payloads are still assembled with
+   and `rqlens schema` prints the evidence tables that standard producers
+   fill. Some producer payloads are still assembled with
    `serde_json::json!`; fully typed payloads and schemas for auxiliary reports
    remain useful follow-up work.
 

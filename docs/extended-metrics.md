@@ -155,7 +155,6 @@ Profiles are deliberately opt-in and are **not** run by `measure all`:
 ```bash
 rqlens profiles --config rqlens.toml
 rqlens profiles --require-complete
-rqlens profiles --schema
 ```
 
 They write `quality_profiles.json`, a separate versioned artifact with the input

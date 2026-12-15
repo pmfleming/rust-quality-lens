@@ -3,17 +3,12 @@
 This implements expansion responses and bounded generated-syntax observations toward the required self-analysis scope,
 **not a completed compiler-backed fact pipeline or a T4 pass**.
 
-For authoritative, per-configuration type/impl counts, the separate opt-in
-[compiler inventory backend](compiler-inventory.md) now feeds ordinary type-health.
-It uses analyzed rustc definitions, not these expansion observations. Other
-source/body-level producers still require additional integration.
-
 ```sh
 rqlens measure source-expansion --config rqlens.toml
-rqlens artifact-schema source-expansion
+rqlens schema
 ```
 
-The focused command writes `source_expansion.json`. It is deliberately excluded
+The focused command stores its rows in `lens.db`. It is deliberately excluded
 from `measure all`. Ordinary measurements do not request these expansions.
 
 ## What is implemented
@@ -80,15 +75,11 @@ compiler ownership. Backend configuration is not proof of effective cfg values.
 
 ## Remaining integration for source/body-level producers
 
-The compiler inventory backend implements configuration, ownership, and attribution
-for its scoped type inventory. The following work still applies to the other
-producers; expansion observations alone do not satisfy it.
+The following work still applies to the source and body-level producers;
+expansion observations alone do not satisfy it.
 
 1. Integrate effective cfg and target/feature contexts, including test variants
    and build-script cfg; preserve inactive versus unsupported scope explicitly.
-   The [self compiler-profile experiment](self-compiler-profile.md) now captures
-   actual compiler cfg for 11 self compilation contexts, but is not a production
-   input or proof of complete source coverage.
 2. Extend bounded syntactic observations to compiler-backed hygiene and origin
    maps; handle recursive and currently declined expansions without treating
    pretty-printed text as an ordinary authored source file.
@@ -108,11 +99,7 @@ expansion text and claims of complete semantic inventory.
 ```sh
 cargo test --workspace --locked
 cargo test --locked --test source_expansion -- --ignored
-python3 acceptance/trust_campaign.py --output target/expansion-new --tools source-expansion
 ```
 
-The campaign keeps the original thirteen-tool default; this extra backend is
-opt-in. It preserves daemon configurations and source trees and removes only
-`generated_at`/`measured_at` when comparing repeated artifacts. Executed project
-macros can depend on external inputs; no universal determinism claim is made for
-arbitrary procedural macro/build-script workloads.
+Executed project macros can depend on external inputs; no universal determinism
+claim is made for arbitrary procedural macro/build-script workloads.

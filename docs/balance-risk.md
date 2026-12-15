@@ -35,7 +35,7 @@ for existing metrics are changed.
 ```sh
 rqlens measure balance-risk --config rqlens.toml
 rqlens sarif --config rqlens.toml
-rqlens artifact-schema balance-risk
+rqlens schema
 ```
 
 SARIF includes the three signal IDs below, preserving locations and the shared

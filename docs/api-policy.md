@@ -96,7 +96,6 @@ shared finding/policy/export path. Error-level incomplete rules block; a waiver
 cannot manufacture missing evidence. Practice execution failures remain separate
 from any individual API rule budget.
 
-See [native documentation](native-documentation.md), [lint profiles](lint-profiles.md)
-and the [implementation campaign](style-guide-implementation.md) for scope and
-pilot evidence. Semantic reachable-API joins and human design judgments are
+See [native documentation](native-documentation.md) and
+[lint profiles](lint-profiles.md) for scope. Semantic reachable-API joins and human design judgments are
 separate responsibilities, not inferred from these checks.
