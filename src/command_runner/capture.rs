@@ -54,13 +54,19 @@ fn read_stream(mut file: File, limit: u64, tail_lines: usize) -> io::Result<Capt
         file.seek(SeekFrom::Start(size - tail_bytes))?;
         bytes.clear();
         file.take(tail_bytes).read_to_end(&mut bytes)?;
-        crate::util::tail(&String::from_utf8_lossy(&bytes), tail_lines)
+        tail(&String::from_utf8_lossy(&bytes), tail_lines)
     } else {
-        crate::util::tail(&text, tail_lines)
+        tail(&text, tail_lines)
     };
     Ok(CapturedStream {
         text,
         tail,
         truncated,
     })
+}
+
+/// The last `lines` lines of `text`.
+fn tail(text: &str, lines: usize) -> String {
+    let all: Vec<&str> = text.lines().collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
 }

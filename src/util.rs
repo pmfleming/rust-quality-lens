@@ -258,10 +258,6 @@ pub(crate) fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-pub(crate) fn over_free(value: f64, free: f64, weight: f64, cap: f64) -> f64 {
-    ((value - free).max(0.0) * weight).min(cap)
-}
-
 /// Seed of every FNV-1a hash in rqlens.
 pub(crate) const FNV_SEED: u64 = 1469598103934665603;
 
@@ -429,19 +425,6 @@ fn is_quality_input(path: &Path) -> bool {
                 path.file_name().and_then(|name| name.to_str()),
                 Some("config" | "config.toml")
             ))
-}
-
-pub(crate) fn tail(text: &str, lines: usize) -> String {
-    let all: Vec<&str> = text.lines().collect();
-    all[all.len().saturating_sub(lines)..].join("\n")
-}
-
-pub(crate) fn dedupe(values: Vec<String>) -> Vec<String> {
-    let mut seen = HashSet::new();
-    values
-        .into_iter()
-        .filter(|value| seen.insert(value.clone()))
-        .collect()
 }
 
 pub(crate) fn iter_rust_files(paths: &[String]) -> Vec<PathBuf> {

@@ -8,13 +8,15 @@ use crate::facts::RunContext;
 use crate::measurement::{Produced, Rows};
 use crate::schema::Finding;
 
+mod rules;
+
 pub(super) fn produce(
     architecture: &ArchitectureConfig,
     root: &Path,
     context: &RunContext,
 ) -> Result<Produced> {
     let graph = context.module_graph();
-    let evaluation = crate::architecture::evaluate(architecture, graph);
+    let evaluation = rules::evaluate(architecture, graph);
     let mut confidence = context.semantic_confidence(context.source_confidence())?;
     if !architecture.rules.is_empty()
         && evaluation.unresolved_references > 0

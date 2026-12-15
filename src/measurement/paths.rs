@@ -2,6 +2,10 @@ use std::path::Path;
 
 use crate::util::normalize_slashes;
 
+/// The layer ruleset `classify_path` applies, named in test evidence.
+pub(crate) const RULESET_ID: &str = "rqlens.generic_layers";
+pub(crate) const RULESET_VERSION: u64 = 1;
+
 const LAYER_NEEDLES: &[(&str, &[&str])] = &[
     (
         "Interface",
@@ -77,18 +81,6 @@ pub(crate) fn classify_path(path: impl AsRef<str>) -> &'static str {
 
 pub(crate) fn classify_module(module: &str) -> &'static str {
     classify_path(module.replace("::", "/"))
-}
-
-pub(crate) fn layer_color(layer: &str) -> &'static str {
-    match layer {
-        "Entrypoint" => "#dcdcaa",
-        "Interface" => "#569cd6",
-        "Application" => "#d7ba7d",
-        "Domain" => "#4ec9b0",
-        "Infrastructure" => "#c586c0",
-        "Tests" => "#9cdcfe",
-        _ => "#808080",
-    }
 }
 
 pub(crate) fn module_for_path(path: &str) -> String {

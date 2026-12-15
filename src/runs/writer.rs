@@ -17,8 +17,10 @@ use super::schema::{
     RunModule, RunPolicy, RunTool, SCHEMA, Step,
 };
 use super::store::RunStore;
-use super::timing::Timing;
 use crate::schema::{AdoptionCapability, ModuleHotspot, RepositoryOutcome};
+use timing::Timing;
+
+mod timing;
 
 /// How a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

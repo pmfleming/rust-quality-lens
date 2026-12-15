@@ -4,8 +4,8 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::schema::{RunPhase, Step};
-use super::store::RunStore;
+use crate::runs::schema::{RunPhase, Step};
+use crate::runs::store::RunStore;
 
 /// One run's steps so far, the spans they covered and its summed phases;
 /// kept by the recorder thread.

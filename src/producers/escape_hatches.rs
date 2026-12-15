@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::facts::{FileFacts, RunContext};
-use crate::measurement::{Produced, Rows, escape_labels, escape_weights};
+use crate::measurement::{Produced, Rows};
 use crate::schema::{EscapeCount, EscapeHatch, EscapeLocation, ScoreComponent};
 use crate::util::{normalize_slashes, round2};
 
@@ -192,6 +192,45 @@ fn escape_signals(
 
 fn count(counts: &BTreeMap<String, usize>, key: &str) -> usize {
     counts.get(key).copied().unwrap_or(0)
+}
+
+const ESCAPE_CALIBRATIONS: &[(&str, &str, f64)] = &[
+    ("unsafe_block", "unsafe block", 10.0),
+    ("unsafe_fn", "unsafe fn", 10.0),
+    ("unsafe_impl", "unsafe impl", 10.0),
+    ("unsafe_trait", "unsafe trait", 10.0),
+    ("extern_block", "extern block", 8.0),
+    ("extern_fn", "extern fn", 7.0),
+    ("static_mut", "mutable static", 14.0),
+    ("union", "union", 12.0),
+    ("raw_borrow", "raw borrow", 6.0),
+    ("asm_macro", "inline assembly", 14.0),
+    ("transmute", "transmute", 12.0),
+    ("maybe_uninit", "MaybeUninit", 5.0),
+    ("deref_impl", "Deref impl", 4.0),
+    ("deref_mut_impl", "DerefMut impl", 5.0),
+    ("glob_import", "glob import", 2.0),
+    ("container_ref_return", "container ref return", 3.0),
+    ("repr_escape", "layout repr", 5.0),
+    ("linkage_escape", "linkage attribute", 8.0),
+    ("clippy_suppression", "Clippy suppression", 3.0),
+    ("lint_suppression", "lint suppression", 2.0),
+];
+
+fn escape_weights() -> BTreeMap<&'static str, f64> {
+    ESCAPE_CALIBRATIONS
+        .iter()
+        .map(|(key, _, weight)| (*key, *weight))
+        .collect()
+}
+
+fn escape_labels() -> BTreeMap<&'static str, &'static str> {
+    let mut labels = ESCAPE_CALIBRATIONS
+        .iter()
+        .map(|(key, label, _)| (*key, *label))
+        .collect::<BTreeMap<_, _>>();
+    labels.insert("unsafe_api", "raw-memory API (unscored)");
+    labels
 }
 
 #[cfg(test)]

@@ -6,8 +6,6 @@ use anyhow::Result;
 use clap::Parser;
 
 mod adoption;
-mod architecture;
-mod artifacts;
 mod balance_risk;
 mod calibration;
 mod catalog;

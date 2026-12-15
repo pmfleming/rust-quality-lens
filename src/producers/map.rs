@@ -2,13 +2,15 @@
 use anyhow::Result;
 use std::collections::BTreeSet;
 
-use crate::artifacts::{MapEvidence, module_metric};
 use crate::config::LensConfig;
 use crate::facts::{ModuleGraph, ModuleInfo, RunContext};
-use crate::measurement::{Produced, Rows, map_layer_color};
+use crate::measurement::{Produced, Rows};
 use crate::schema::{MapEdge, MapNode, ScoreComponent};
 use crate::store::Transaction;
 use crate::util::normalize_slashes;
+use artifacts::{MapEvidence, module_metric};
+
+mod artifacts;
 
 pub(super) fn produce(
     config: &LensConfig,
@@ -81,7 +83,7 @@ fn node(
         entrypoint_kind: module.entrypoint_kind.clone(),
         is_entrypoint: module.is_entrypoint,
         layer: layer.into(),
-        layer_color: map_layer_color(layer).into(),
+        layer_color: layer_color(layer).into(),
         sloc: module.source_nonblank_line_count,
         public_api_count: module.public_api_count,
         outbound_dependencies: outbound,
@@ -157,4 +159,16 @@ fn module_edges(graph: &ModuleGraph, module: &ModuleInfo, map: &MapEvidence) -> 
             symbol_identities: String::new(),
         });
     dependency_edges.chain(containment_edges).collect()
+}
+
+fn layer_color(layer: &str) -> &'static str {
+    match layer {
+        "Entrypoint" => "#dcdcaa",
+        "Interface" => "#569cd6",
+        "Application" => "#d7ba7d",
+        "Domain" => "#4ec9b0",
+        "Infrastructure" => "#c586c0",
+        "Tests" => "#9cdcfe",
+        _ => "#808080",
+    }
 }

@@ -5,7 +5,8 @@ the version 3 category formulas but changes architecture topology from
 syntax-only dependency matching to compiler-assisted definition resolution.
 Because this can discover more accurate edges, v3 and v4 totals are not directly
 comparable. The canonical formulas and emitted metadata live in
-`src/risk_model.rs` and `src/measurement/scoring.rs`; `map.json` records the
+`src/risk_model.rs`, with the type and escape-hatch calibrations in
+`src/producers/type_health.rs` and `src/producers/escape_hatches.rs`; `map.json` records the
 model ID, version, weights, tool calibrations, and classification bands used for
 each run.
 

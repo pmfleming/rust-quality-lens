@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::command_runner::{CommandOutcome, CommandStatus};
 use crate::config::LensConfig;
 use crate::facts::FileFacts;
-use crate::util::{dedupe, resolve_project_path};
+use crate::util::resolve_project_path;
 
 #[derive(Clone)]
 pub(crate) struct TestStatus {
@@ -45,7 +45,9 @@ pub(crate) fn correctness_paths(
             .map(|module| module.path.clone())
     }));
     paths.extend(candidates.iter().cloned());
-    dedupe(paths)
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|path| seen.insert(path.clone()));
+    paths
 }
 
 fn top_level_rust_files(path: &Path) -> Vec<String> {

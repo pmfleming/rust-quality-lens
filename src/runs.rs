@@ -17,7 +17,6 @@ mod recorder;
 mod review;
 mod schema;
 mod store;
-mod timing;
 mod writer;
 
 pub(crate) use cli::run as command;

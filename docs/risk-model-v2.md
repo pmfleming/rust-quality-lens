@@ -45,4 +45,4 @@ cognitive complexity, cyclomatic complexity, maintainability index, Halstead
 effort, or predicted defect counts.
 
 The canonical machine-readable weights remain emitted in map metadata from
-`src/measurement/scoring.rs`.
+`src/producers/type_health.rs` and `src/producers/escape_hatches.rs`.
