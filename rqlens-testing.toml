@@ -70,5 +70,5 @@ role = "integration"
 rationale = "The child CLI exercises active-store rejection, and an input mutation exercises rollback through the real database"
 tests = [
     {package = "rust-quality-lens", target = "cli", path = "tests/cli.rs", name = "a_nested_run_cannot_wait_on_the_store_its_parent_is_writing"},
-    {package = "rust-quality-lens", target = "rqlens", path = "src/measurement/publish.rs", name = "tests::changed_inputs_leave_previous_evidence_untouched"},
+    {package = "rust-quality-lens", target = "rqlens", path = "src/measurement/output.rs", name = "tests::changed_inputs_leave_previous_evidence_untouched"},
 ]
