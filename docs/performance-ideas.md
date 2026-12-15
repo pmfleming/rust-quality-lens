@@ -426,7 +426,23 @@ Each stage is one commit or a few, with the full checks in `CONTRIBUTING.md`.
      encoding, limits in SQL, history capture and compact coverage measured
      below a run's variation and were left; `check` time is mostly config
      and adoption evaluation (455 ms on scratchpad), not evidence reads.
-7. **Reuse across runs:** R2, then R4.
+7. **Reuse across runs:** R2, then R4. R4 done, R2 measured and not built;
+   evidence identical throughout; timings warm on copies:
+   - R2 not built: helper processes and decoding are 0.29 s of a 1.9 s
+     `measure static` here and 0.40 s of 4.6 s on scratchpad (8.7%); after
+     a one-file edit, the only case left once R4 reuses unchanged evidence,
+     they are 0.4 s of 19.5 s on scratchpad and 0.3 s of 6.3 s here, where
+     the semantic identity miss takes 15.5 s and 5 s. Only a focused tool
+     after an edit would gain (scratchpad `measure hotspots` 1.78 s, 0.32 s
+     of it facts). Revisit with a per-file surface key for R3's misses.
+   - Lazy preparation `d740a1d`: Cargo targets only for runs that extract
+     facts; 20 to 50 ms less unaccounted time for `measure semantic-api`.
+   - R4 `9afac3f`: current static evidence is reused (`--no-reuse` forces)
+     and only produced tools are prepared; unchanged tree, this repository
+     `measure static` 1.36-1.38 to 0.99-1.00 s, `measure hotspots`
+     0.76-0.79 to 0.41-0.42 s; bar-daemon and scratchpad unchanged, as
+     partial evidence (item macros, semantic gaps) is never reused; after a
+     one-file edit nothing is reused, as before.
 8. **After decisions D1 to D4:** R1 steps 2 and 3, E5 step 3, R5.
 
 Not planned: resident rust-analyzer, in-process helper, per-package test
