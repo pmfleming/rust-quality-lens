@@ -1,11 +1,11 @@
 //! The syntax walk that drives fact collection.
 use super::syntax::{
-    declares_types, has_test_attrs, is_raw_memory_api, item_attributes, path_ends_with,
+    declares_types, has_test_attrs, is_public, is_raw_memory_api, item_attributes, path_ends_with,
     path_to_string, test_only_attrs, type_dependency_string,
 };
 use super::{FactVisitor, LineSpan};
 use rust_quality_lens_helpers::{
-    documentation::{Docs, Inventory},
+    documentation::{Docs, Inventory, item_metadata},
     halstead,
 };
 use syn::spanned::Spanned;
@@ -294,5 +294,14 @@ impl FactVisitor {
         self.test_scope_depth = self
             .test_scope_depth
             .saturating_sub(usize::from(test_scope));
+    }
+
+    // Preserve the v4 risk/clone model's item-only, visibility-based input,
+    // which never counted trait aliases. Documentation v2 has a different
+    // denominator and must not recalibrate it.
+    fn record_structural_public_api(&mut self, item: &Item) {
+        if !matches!(item, Item::TraitAlias(_)) && item_metadata(item).1.is_some_and(is_public) {
+            self.public_api_count += 1;
+        }
     }
 }

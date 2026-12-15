@@ -1,9 +1,7 @@
 //! The fact visitor's bookkeeping: findings, escapes, dependencies, tests
 //! and per-function metrics.
 use super::complexity::{FunctionComplexity, StandardComplexity, test_body_quality};
-use super::syntax::{
-    is_linkage_attribute, is_public, is_test_attribute, path_to_string, span_start_line,
-};
+use super::syntax::{is_linkage_attribute, is_test_attribute, path_to_string, span_start_line};
 use super::{
     DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, LineSpan, LocationFact,
     QualityFinding, TestFact,
@@ -15,7 +13,7 @@ use rust_quality_lens_helpers::{
 };
 use syn::spanned::Spanned;
 use syn::visit::Visit;
-use syn::{Attribute, Item, ItemFn};
+use syn::{Attribute, ItemFn};
 
 impl FactVisitor {
     pub(super) fn new(path: &str, content: &str) -> Self {
@@ -130,27 +128,6 @@ impl FactVisitor {
                     .iter()
                     .any(|module| matches!(module.as_str(), "test" | "tests")),
         });
-    }
-
-    // Preserve the v4 risk/clone model's item-only, visibility-based input.
-    // Documentation v2 has a different denominator and must not recalibrate it.
-    pub(super) fn record_structural_public_api(&mut self, item: &Item) {
-        let vis = match item {
-            Item::Const(i) => &i.vis,
-            Item::Enum(i) => &i.vis,
-            Item::Fn(i) => &i.vis,
-            Item::Mod(i) => &i.vis,
-            Item::Static(i) => &i.vis,
-            Item::Struct(i) => &i.vis,
-            Item::Trait(i) => &i.vis,
-            Item::Type(i) => &i.vis,
-            Item::Union(i) => &i.vis,
-            Item::Use(i) => &i.vis,
-            _ => return,
-        };
-        if is_public(vis) {
-            self.public_api_count += 1;
-        }
     }
 
     pub(super) fn has_safety_rationale(&mut self, span: Span) -> bool {

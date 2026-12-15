@@ -519,7 +519,9 @@ fn requires_test(meta: &Meta) -> bool {
     }
 }
 
-fn item_metadata(item: &Item) -> (&[Attribute], Option<&Visibility>) {
+/// The outer attributes of an item and, for an item that has one, its
+/// visibility. `extern crate` items yield neither.
+pub fn item_metadata(item: &Item) -> (&[Attribute], Option<&Visibility>) {
     match item {
         Item::Const(i) => (&i.attrs, Some(&i.vis)),
         Item::Enum(i) => (&i.attrs, Some(&i.vis)),
