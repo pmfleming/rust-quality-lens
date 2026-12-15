@@ -1,8 +1,9 @@
-use crate::{config::LensConfig, tool::MeasureTool};
+use crate::tool::MeasureTool;
 use anyhow::Result;
 use serde_json::{Value, json};
+use std::path::Path;
 
-pub(super) fn print_catalog(config: &LensConfig) -> Result<()> {
+pub(super) fn print_catalog(project_name: &str, output_dir: &Path) -> Result<()> {
     let file = crate::store::FILE_NAME;
     let tasks: Vec<Value> = task_definitions()
         .into_iter()
@@ -15,7 +16,7 @@ pub(super) fn print_catalog(config: &LensConfig) -> Result<()> {
                 "description": task.description,
                 "commands": [["rqlens", "measure", task.tool.name()]],
                 "output_artifacts": [format!("target/analysis/{file}")],
-                "absolute_output_artifacts": [config.output_dir.join(file)],
+                "absolute_output_artifacts": [output_dir.join(file)],
                 "depends_on": task.dependencies(),
                 "expensive": task.expensive(),
                 "supports_individual_run": true,
@@ -29,8 +30,8 @@ pub(super) fn print_catalog(config: &LensConfig) -> Result<()> {
         "{}",
         serde_json::to_string_pretty(&json!({
             "version": 1,
-            "project_name": config.project_name,
-            "analysis_root": config.output_dir,
+            "project_name": project_name,
+            "analysis_root": output_dir,
             "categories": [
                 {"id": "quality", "title": "Quality Review"},
                 {"id": "correctness", "title": "Correctness Review"},

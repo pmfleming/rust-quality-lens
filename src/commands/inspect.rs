@@ -9,7 +9,10 @@ mod catalog;
 
 pub(super) fn run(command: Commands) -> Result<()> {
     match command {
-        Commands::Catalog(args) => print_catalog(&LensConfig::load(args.config)?),
+        Commands::Catalog(args) => {
+            let config = LensConfig::load(args.config)?;
+            print_catalog(&config.project_name, &config.output_dir)
+        }
         Commands::Init(args) => write_report(
             crate::adoption::starter::write_default_config(args.path, args.force, args.ci),
             "config",
