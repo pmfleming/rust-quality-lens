@@ -35,11 +35,12 @@ impl InputSnapshot {
     }
 
     /// A snapshot known only by its fingerprint, such as one an imported
-    /// report records; it cannot name changed files.
-    pub(crate) fn recorded(fingerprint: Value, toolchain: ToolchainSnapshot) -> Self {
+    /// report records, with the toolchain at `root` now; it cannot name
+    /// changed files.
+    pub(crate) fn recorded(fingerprint: Value, root: &Path) -> Self {
         Self {
             fingerprint,
-            toolchain,
+            toolchain: crate::toolchain::snapshot(root),
             sources: None,
             files: InputFiles::new(),
         }
