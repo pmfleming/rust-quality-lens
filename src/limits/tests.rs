@@ -1,5 +1,7 @@
+use super::Bound::{Max, Min};
+use super::Strength::{Soft, Strong};
 use super::previous::{compare, limits_from_toml};
-use super::{Bound, Config, Observed, Report, STANDARD, Status, Strength, find, judge, softenings};
+use super::{Config, Observed, Report, STANDARD, Status, find, judge, softenings};
 use crate::facts::CodeClass::{self, ExternalTests, InlineTests, Project};
 use anyhow::Result;
 use std::path::Path;
@@ -17,10 +19,6 @@ fn limit(id: &str) -> Result<&'static super::Limit> {
 #[test]
 fn the_standard_holds_the_agreed_limits() {
     let standard = |id| find(id).map(|limit| (limit.standard, limit.strength, limit.bound));
-    use {
-        Bound::{Max, Min},
-        Strength::{Soft, Strong},
-    };
     assert_eq!(
         standard("max_function_hotspot_score"),
         Some((70.0, Strong, Max))
