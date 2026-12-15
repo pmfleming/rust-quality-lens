@@ -17,7 +17,6 @@ use super::schema::{
     RunModule, RunPolicy, RunTool, SCHEMA, Step,
 };
 use super::store::RunStore;
-use crate::schema::{AdoptionCapability, ModuleHotspot, RepositoryOutcome};
 use timing::Timing;
 
 mod timing;
@@ -488,17 +487,11 @@ impl Keys {
         }
     }
 
-    fn hotspot(&self, module: ModuleHotspot) -> RunModule {
-        let count = |count: Option<usize>| count.and_then(|count| i64::try_from(count).ok());
+    fn hotspot(&self, module: RunModule) -> RunModule {
         RunModule {
-            module_key: Some(module.module_key),
-            sloc: count(Some(module.sloc)),
-            functions: count(module.function_count),
-            cyclomatic_max: count(module.cyclomatic_max),
-            cognitive_max: count(module.cognitive_max),
-            score: module.score,
-            risk_level: Some(module.risk_level),
-            ..self.module(module.path)
+            run_id: self.run_id.clone(),
+            project_id: self.project_id.clone(),
+            ..module
         }
     }
 
@@ -509,17 +502,11 @@ impl Keys {
         }
     }
 
-    fn capability(&self, capability: AdoptionCapability) -> RunCapability {
+    fn capability(&self, capability: RunCapability) -> RunCapability {
         RunCapability {
             run_id: self.run_id.clone(),
             project_id: self.project_id.clone(),
-            capability: capability.capability,
-            tier: capability.tier,
-            applicable: capability.applicable,
-            status: capability.status,
-            gate: capability.gate,
-            changed_percent: capability.changed_percent,
-            detail: capability.detail,
+            ..capability
         }
     }
 }
@@ -593,7 +580,7 @@ const HOTSPOT_COLUMNS: &[&str] = &[
 fn outcome_rows(
     identity: &Identity,
     run_id: &str,
-    outcomes: Vec<RepositoryOutcome>,
+    outcomes: Vec<(Outcome, String)>,
 ) -> (Vec<Outcome>, Vec<OutcomeFile>) {
     let project_id = identity.project_id.as_str();
     let prefix = identity
@@ -605,28 +592,23 @@ fn outcome_rows(
     let mut files = Vec::new();
     let outcomes = outcomes
         .into_iter()
-        .map(|outcome| {
+        .map(|(outcome, paths)| {
             files.extend(
-                outcome
-                    .paths
+                paths
                     .lines()
                     .filter(|path| path.ends_with(".rs"))
                     .filter_map(|path| path.strip_prefix(prefix.as_str()))
                     .map(|path| OutcomeFile {
                         project_id: project_id.into(),
-                        commit_hash: outcome.commit.clone(),
+                        commit_hash: outcome.commit_hash.clone(),
                         kind: outcome.kind.clone(),
                         path: path.into(),
                     }),
             );
             Outcome {
                 project_id: project_id.into(),
-                commit_hash: outcome.commit,
-                kind: outcome.kind,
-                timestamp: outcome.timestamp,
-                subject: outcome.subject,
-                evidence_class: outcome.evidence_class,
                 first_run_id: run_id.into(),
+                ..outcome
             }
         })
         .collect();

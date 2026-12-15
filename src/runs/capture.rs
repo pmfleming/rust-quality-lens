@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use turso::Value;
 
 use super::lifecycle::Seen;
+use super::schema::{Outcome, RunCapability, RunModule};
 use crate::config::LensConfig;
 use crate::measurement::InputSnapshot;
 use crate::schema::{
@@ -29,11 +30,14 @@ pub(super) struct Staged {
     pub(super) rows_digest: String,
     pub(super) gaps: Vec<(String, String)>,
     pub(super) metrics: Vec<(String, f64)>,
-    pub(super) modules: Vec<ModuleHotspot>,
+    /// Hotspot rows as run modules, not yet keyed to a run and project.
+    pub(super) modules: Vec<RunModule>,
     pub(super) coverage: Vec<(String, f64)>,
     pub(super) findings: Vec<Seen>,
-    pub(super) capabilities: Vec<AdoptionCapability>,
-    pub(super) outcomes: Vec<RepositoryOutcome>,
+    /// Capability rows, not yet keyed to a run and project.
+    pub(super) capabilities: Vec<RunCapability>,
+    /// Outcome commits, not yet keyed, each with the paths it touched.
+    pub(super) outcomes: Vec<(Outcome, String)>,
     pub(super) duration_ms: Option<i64>,
 }
 
@@ -200,17 +204,64 @@ pub(super) fn capture(
         metrics: metrics(transaction, tool)?,
         modules: owned_rows::<ModuleHotspot>(transaction, tool, "hotspots")?
             .into_iter()
-            .map(|module| ModuleHotspot {
-                path: relative(config, &module.path),
-                ..module
-            })
+            .map(|module| run_module(config, module))
             .collect(),
         coverage: coverage(transaction, config, tool)?,
         findings: findings(transaction, config, tool)?,
-        capabilities: owned_rows::<AdoptionCapability>(transaction, tool, "adoption")?,
-        outcomes: owned_rows::<RepositoryOutcome>(transaction, tool, "repository-outcomes")?,
+        capabilities: owned_rows::<AdoptionCapability>(transaction, tool, "adoption")?
+            .into_iter()
+            .map(run_capability)
+            .collect(),
+        outcomes: owned_rows::<RepositoryOutcome>(transaction, tool, "repository-outcomes")?
+            .into_iter()
+            .map(run_outcome)
+            .collect(),
         duration_ms: None,
     })
+}
+
+/// A hotspot row as the run module it records, with its path made relative.
+fn run_module(config: &LensConfig, module: ModuleHotspot) -> RunModule {
+    let count = |count: Option<usize>| count.and_then(|count| i64::try_from(count).ok());
+    RunModule {
+        path: relative(config, &module.path),
+        module_key: Some(module.module_key),
+        sloc: count(Some(module.sloc)),
+        functions: count(module.function_count),
+        cyclomatic_max: count(module.cyclomatic_max),
+        cognitive_max: count(module.cognitive_max),
+        score: module.score,
+        risk_level: Some(module.risk_level),
+        ..RunModule::default()
+    }
+}
+
+fn run_capability(capability: AdoptionCapability) -> RunCapability {
+    RunCapability {
+        run_id: String::new(),
+        project_id: String::new(),
+        capability: capability.capability,
+        tier: capability.tier,
+        applicable: capability.applicable,
+        status: capability.status,
+        gate: capability.gate,
+        changed_percent: capability.changed_percent,
+        detail: capability.detail,
+    }
+}
+
+/// An outcome commit and the paths it touched, one per line.
+fn run_outcome(outcome: RepositoryOutcome) -> (Outcome, String) {
+    let row = Outcome {
+        project_id: String::new(),
+        commit_hash: outcome.commit,
+        kind: outcome.kind,
+        timestamp: outcome.timestamp,
+        subject: outcome.subject,
+        evidence_class: outcome.evidence_class,
+        first_run_id: String::new(),
+    };
+    (row, outcome.paths)
 }
 
 /// Digest of the project's settings that ignores where it is checked out
