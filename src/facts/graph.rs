@@ -1,27 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
-use crate::facts::FileFacts;
+use crate::facts::{FileFacts, ModuleGraph, ModuleInfo};
 use crate::measurement::classify_module;
-
-#[derive(Clone)]
-pub(crate) struct ModuleInfo {
-    /// Collision-safe graph key. This is the Cargo-qualified module identity.
-    pub(crate) key: String,
-    /// Human-readable Rust module path within its package.
-    pub(crate) module_key: String,
-    pub(crate) package_name: String,
-    pub(crate) target_name: String,
-    pub(crate) identity_backend: String,
-    pub(crate) path: PathBuf,
-    pub(crate) target_kind: String,
-    pub(crate) entrypoint_kind: Option<String>,
-    pub(crate) is_entrypoint: bool,
-    pub(crate) public_api_count: usize,
-    pub(crate) source_nonblank_line_count: usize,
-    /// `project`, `inline_tests` or `external_tests`.
-    pub(crate) code_class: &'static str,
-}
 
 impl ModuleInfo {
     pub(crate) fn layer(&self) -> &'static str {
@@ -31,17 +12,6 @@ impl ModuleInfo {
             classify_module(&self.module_key)
         }
     }
-}
-
-#[derive(Default)]
-pub(crate) struct ModuleGraph {
-    pub(crate) unresolved_references: usize,
-    pub(crate) modules: BTreeMap<String, ModuleInfo>,
-    pub(crate) dependencies: HashMap<String, HashSet<String>>,
-    pub(crate) containment_dependencies: HashMap<String, HashSet<String>>,
-    pub(crate) reverse_dependencies: HashMap<String, HashSet<String>>,
-    pub(crate) dependency_provenance: HashMap<(String, String), BTreeSet<String>>,
-    pub(crate) dependency_symbols: HashMap<(String, String), BTreeSet<String>>,
 }
 
 impl ModuleGraph {
