@@ -342,16 +342,23 @@ in the history to 4.2 s, with no caching.
 
 ## Decisions for the owner
 
+All four were decided by the owner on 2026-12-15.
+
 - **D1.** May `correctness-run` take its per-test statuses from the
   instrumented coverage run, labelled as such, with doc-tests left to
-  practices?
+  practices? **Approved**, on condition that the evidence is labelled as
+  coming from the instrumented coverage run, doc-tests stay with practices,
+  and a flag forces the plain `cargo test` run.
 - **D2.** May a passed test observation be reused by a later command on
   unchanged inputs, shown with its original time, with a flag to force a new
-  run?
+  run? **Approved**, on condition that it is shown with its original time
+  and run, and a flag forces a new run.
 - **D3.** May `measure all` publish tools one by one, so a late change
-  discards only the tool in progress?
+  discards only the tool in progress? **Approved.**
 - **D4.** May coverage keep its build between runs, after an equality check on
-  real projects?
+  real projects? **Approved conditionally**: only after identical coverage
+  data is shown on real projects with both methods; if that check fails or
+  cannot be made convincingly, it is not built and the evidence is recorded.
 
 ## Order of work
 
@@ -443,7 +450,35 @@ Each stage is one commit or a few, with the full checks in `CONTRIBUTING.md`.
      0.76-0.79 to 0.41-0.42 s; bar-daemon and scratchpad unchanged, as
      partial evidence (item macros, semantic gaps) is never reused; after a
      one-file edit nothing is reused, as before.
-8. **After decisions D1 to D4:** R1 steps 2 and 3, E5 step 3, R5.
+8. **After decisions D1 to D4:** R1 steps 2 and 3, E5 step 3, R5. Done;
+   static evidence identical throughout (measure static, every table):
+   - E5 step 3 `d66fa6a`: tools published in groups (each executing tool
+     alone, consecutive static tools together); a change during the test run
+     keeps coverage and the static tools before it, and a stopped run's mix
+     is stale for `check` (tested). One check per static tool would have cost
+     0.53 s of a 1.5 s `measure static`; groups cost two extra checks (40 to
+     50 ms each).
+   - R1 step 2 `c237e7a`: `correctness-run` takes its statuses from the
+     passed coverage run (labelled `instrumented`; `--no-coverage-tests`);
+     statuses identical test by test on a fixture (3) and this repository
+     (272: 268 passed, 4 skipped); `measure all` runs the suite once, not
+     twice (here its plain run took 251 s).
+   - R1 step 3 `e92483e`: a passed plain run is stored and reused on the
+     same inputs (original time and run shown; `--no-reuse`); a second
+     `verify` on a copy of this repository 392 to 40 s (cargo test 244 s not
+     executed).
+   - R5 `d9469cc`: built after the proof: published coverage rows identical
+     on this repository and dutch-flashcards for unchanged, edited, renamed
+     and removed targets (allowing for the old method's own run-to-run
+     variation); tursobench varies between any two runs, structure equal
+     except a removed target's stale executable, excluded by the key. An
+     unchanged coverage run 223 to 142 s here, 13.5 to 2.5 s on
+     dutch-flashcards' core, 80 to 22 s on tursobench; after an edit 224 to
+     184 s here.
+   - Suite executions (instrumented or plain, doc-tests aside), first run and
+     repeat on unchanged inputs, before and after: `measure all` 2 and 2,
+     now 1 and 1 (coverage, its build kept on the repeat); `verify` 1 and 1,
+     now 1 and 0; `enforce` 2 and 2, now 2 and 1.
 
 Not planned: resident rust-analyzer, in-process helper, per-package test
 reuse. Revisit them with the phase data from stage 2.
