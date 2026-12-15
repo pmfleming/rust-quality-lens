@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run as run_command};
 use crate::config::LensConfig;
-use crate::evidence::coverage::LINE_MODEL;
 use crate::facts::{FileFacts, RunContext};
 use crate::measurement::{Produced, Rows, module_for_path};
+use crate::schema::LINE_MODEL;
 use crate::schema::{CoverageLine, CoverageMetric};
 use crate::util::{project_relative_path, round2};
 

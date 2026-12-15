@@ -126,7 +126,7 @@ mod tests {
                     })
                     .collect(),
             );
-            let confidence = serde_json::json!({"complete": true, "partial": false, "observed_inputs": {"line_model": crate::evidence::coverage::LINE_MODEL}});
+            let confidence = serde_json::json!({"complete": true, "partial": false, "observed_inputs": {"line_model": crate::schema::LINE_MODEL}});
             publish_in(
                 evidence,
                 &config,

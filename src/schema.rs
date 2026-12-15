@@ -21,7 +21,7 @@ pub(crate) use cohesion::{
     CoChange, CohesionSummary, MaintenanceWindow, ModuleAuthor, ModuleCohesion, ModuleOwnership,
     PreviousOwnerActivity, TypeCohesion, TypeCohesionMethod,
 };
-pub(crate) use coverage::{CoverageLine, CoverageMetric, FunctionRisk};
+pub(crate) use coverage::{CoverageLine, CoverageMetric, FunctionRisk, LINE_MODEL};
 pub(crate) use practices::{
     ApiCoverageFile, ApiDocumentation, ApiRuleCoverage, LintOverride, LintSelected, LintSelection,
     PracticeMetric, PracticeSummary,

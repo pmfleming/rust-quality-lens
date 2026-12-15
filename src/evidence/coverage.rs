@@ -5,11 +5,9 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use super::{InputState, InputStatus};
-use crate::schema::{ArtifactInput, CoverageLine, CoverageMetric, ReviewRun};
+use crate::schema::{ArtifactInput, CoverageLine, CoverageMetric, LINE_MODEL, ReviewRun};
 use crate::store::Transaction;
 use crate::util::round2;
-
-pub(crate) const LINE_MODEL: &str = "llvm-segments-v2";
 
 pub(crate) fn state(evidence: &Transaction<'_>, fingerprint: &Value) -> InputState {
     super::state_in(

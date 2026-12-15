@@ -35,6 +35,10 @@ impl Table for CoverageLine {
     const NAME: &'static str = "coverage_line";
 }
 
+/// How `coverage_line` rows were derived from the coverage tool's segments;
+/// coverage publications record it, and readers accept only this model.
+pub(crate) const LINE_MODEL: &str = "llvm-segments-v2";
+
 /// CRAP risk for one function from its complexity and fresh line coverage.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct FunctionRisk {

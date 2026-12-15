@@ -1,6 +1,7 @@
 use super::diff;
-use crate::evidence::coverage::{LINE_MODEL, changed_coverage};
+use crate::evidence::coverage::changed_coverage;
 use crate::measurement::{InputSnapshot, Publication, Rows, publish};
+use crate::schema::LINE_MODEL;
 use crate::schema::{CoverageLine, ReviewRun};
 use crate::store::Store;
 use crate::test_support::source_project;
