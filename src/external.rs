@@ -37,8 +37,8 @@ pub(crate) fn ingest(config: &LensConfig, adapter: &str, input: &Path) -> Result
         .flatten()
         .map(|raw| external_finding(adapter, &document["tool"], raw))
         .collect::<Vec<_>>();
-    crate::findings::normalize_records(config, &mut findings);
-    crate::findings::policy_context(config, &mut findings);
+    crate::findings::normalize_records(&config.project_root, &mut findings);
+    crate::findings::policy_context(&config.policy, &mut findings);
     let mut rows = Rows::default();
     rows.add(vec![ExternalReport {
         adapter: adapter.into(),

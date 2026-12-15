@@ -17,7 +17,7 @@ pub(super) fn check(config: &LensConfig, paths: &[PathBuf]) -> Result<Option<Val
     };
     let registry = crate::lint_profiles::registry()?;
     let profile = registry.select(id)?;
-    let arguments = crate::lint_profiles::command_arguments(config, profile);
+    let arguments = crate::lint_profiles::command_arguments(&config.verification, profile);
     let backend = inspect_backend(config);
     let reason = backend.unavailability(profile);
     let attempted = reason.is_none();
@@ -181,7 +181,7 @@ fn selection(
             "configured_feature_and_exclude_options": {"features": config.verification.features, "no_default_features": config.verification.no_default_features, "exclude": config.verification.exclude},
             "target": "Cargo host/default or inherited Cargo target configuration; not every platform/feature combination",
             "dependencies": "Cargo dependency lint caps apply; this is not dependency conformance"},
-        "execution_context": crate::lint_profiles::execution_context(&config.project_root), "local_overrides": suppressions::inventory(config, paths)})
+        "execution_context": crate::lint_profiles::execution_context(&config.project_root), "local_overrides": suppressions::inventory(&config.project_root, paths)})
 }
 
 #[cfg(test)]

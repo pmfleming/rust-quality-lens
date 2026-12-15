@@ -1,15 +1,14 @@
 //! Authored observations, not compiler-resolved effective lint levels.
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::{Attribute, Meta};
 
-use crate::config::LensConfig;
 use crate::util::project_relative_path;
 
-pub(super) fn inventory(config: &LensConfig, paths: &[PathBuf]) -> Value {
+pub(super) fn inventory(root: &Path, paths: &[PathBuf]) -> Value {
     let mut records = Vec::new();
     let mut errors = Vec::new();
     for path in paths {
@@ -19,14 +18,14 @@ pub(super) fn inventory(config: &LensConfig, paths: &[PathBuf]) -> Value {
         {
             Ok(file) => {
                 let mut visitor = Overrides {
-                    path: project_relative_path(&config.project_root, path),
+                    path: project_relative_path(root, path),
                     records: &mut records,
                 };
                 visitor.visit_file(&file);
             }
-            Err(error) => errors.push(
-                json!({"path": project_relative_path(&config.project_root, path), "reason": error}),
-            ),
+            Err(error) => {
+                errors.push(json!({"path": project_relative_path(root, path), "reason": error}))
+            }
         }
     }
     json!({"inventory_scope": "authored_lint_attributes_in_configured_source_roots", "cfg_evaluated": false,

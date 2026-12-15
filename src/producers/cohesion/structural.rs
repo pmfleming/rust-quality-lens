@@ -1,12 +1,12 @@
 //! Syntax-observed inherent-method relationships, not declaration-count cohesion.
 use crate::schema::{TypeCohesion, TypeCohesionMethod};
 use crate::{
-    config::LensConfig,
     facts::RunContext,
     util::{project_relative_path, round2},
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use syn::visit::{self, Visit};
 
 /// One analysed struct with its receiver methods.
@@ -19,7 +19,7 @@ pub(super) struct Structural {
     pub(super) confidence: Value,
 }
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Structural {
+pub(super) fn produce(root: &Path, context: &RunContext) -> Structural {
     let mut output = Structural {
         types: Vec::new(),
         methods: Vec::new(),
@@ -27,7 +27,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Structural {
     };
     let mut reasons = Vec::new();
     for fact in context.source_facts.iter() {
-        let path = project_relative_path(&config.project_root, &fact.path);
+        let path = project_relative_path(root, &fact.path);
         match std::fs::read_to_string(&fact.path)
             .ok()
             .and_then(|text| syn::parse_file(&text).ok())

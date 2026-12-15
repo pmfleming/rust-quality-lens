@@ -1,23 +1,23 @@
 //! Native authored documentation coverage, separate from diagnostic/structural totals.
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::path::Path;
 
-use crate::config::LensConfig;
 use crate::facts::{FileFacts, RunContext};
 use crate::findings::api::{DOCS_RULE, DOCS_UNIT};
 use crate::util::project_relative_path;
 
-pub(crate) fn coverage(config: &LensConfig, context: &RunContext) -> Value {
+pub(crate) fn coverage(root: &Path, context: &RunContext) -> Value {
     let hidden = super::hidden_files(&context.source_facts);
     let files = context
         .source_facts
         .iter()
-        .map(|fact| evaluation(config, fact, &hidden))
+        .map(|fact| evaluation(root, fact, &hidden))
         .collect::<Vec<_>>();
     let source_paths = context
         .source_files
         .iter()
-        .map(|path| project_relative_path(&config.project_root, path))
+        .map(|path| project_relative_path(root, path))
         .collect::<BTreeSet<_>>();
     let fact_paths = files
         .iter()
@@ -32,11 +32,7 @@ pub(crate) fn coverage(config: &LensConfig, context: &RunContext) -> Value {
         "scope": "Configured authored syntax, not compiler-reachable API; excludes explicit hidden ancestry, syntactically test-only items and Cargo test/bench/example targets."})
 }
 
-pub(super) fn evaluation(
-    config: &LensConfig,
-    fact: &FileFacts,
-    hidden: &BTreeSet<String>,
-) -> Value {
+pub(super) fn evaluation(root: &Path, fact: &FileFacts, hidden: &BTreeSet<String>) -> Value {
     let excluded = !fact.graph.documentation_mount_ambiguous
         && (hidden.contains(&fact.path) || fact.graph.documentation_test_scope);
     let reason = if excluded { None } else { incomplete(fact) };
@@ -49,7 +45,7 @@ pub(super) fn evaluation(
         )
         .map(|(total, documented)| total.saturating_sub(documented));
     let root_known = fact.identity_backend == "cargo_metadata";
-    json!({"path": project_relative_path(&config.project_root, &fact.path), "package_name": fact.package_name,
+    json!({"path": project_relative_path(root, &fact.path), "package_name": fact.package_name,
         "target_name": fact.target_name, "cargo_roots": fact.graph.documentation_cargo_roots, "is_crate_root": if root_known { json!(fact.is_crate_root) } else { Value::Null }, "counting_unit": DOCS_UNIT,
         "status": if excluded { "out-of-scope" } else if reason.is_some() { "incomplete" } else { "complete" },
         "reason": reason, "ambiguous_mount": fact.graph.documentation_mount_ambiguous, "unknown_ancestry_or_scope": fact.graph.documentation_scope_unknown, "hidden_ancestry": hidden.contains(&fact.path), "test_scope": fact.graph.documentation_test_scope,

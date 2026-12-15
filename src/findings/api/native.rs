@@ -1,17 +1,17 @@
 //! Validation of the native file-count capability, not a second detector.
 use super::{DOCS_RULE, DOCS_UNIT};
-use crate::config::LensConfig;
+use crate::config::PolicyConfig;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-pub(super) fn unavailability(config: &LensConfig, document: &Value) -> Option<String> {
+pub(super) fn unavailability(policy: &PolicyConfig, document: &Value) -> Option<String> {
     let Some(files) = coverage_files(document) else {
         return Some(
             "native model-v2 production documentation coverage/inventory unavailable or incomplete"
                 .into(),
         );
     };
-    let rule = config.policy.rules.get(DOCS_RULE);
+    let rule = policy.rules.get(DOCS_RULE);
     files
         .iter()
         .filter(|file| file["status"] != "out-of-scope")

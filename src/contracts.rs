@@ -1,8 +1,8 @@
 //! Producer confidence and the in-memory view of a document producer's
 //! output, from which its typed rows are projected.
 use serde_json::{Value, json};
+use std::path::Path;
 
-use crate::config::LensConfig;
 use crate::facts::RunContext;
 use crate::tool::MeasureTool;
 
@@ -38,11 +38,11 @@ pub(crate) fn tool_confidence(
 /// identified findings: what `findings::rows::projected_rows` reads.
 pub(crate) fn artifact_document(
     tool: &MeasureTool,
-    config: &LensConfig,
+    root: &Path,
     context: &RunContext,
     mut payload: Value,
 ) -> anyhow::Result<Value> {
-    crate::findings::normalize(config, &mut payload);
+    crate::findings::normalize(root, &mut payload);
     let confidence = tool_confidence(
         tool,
         context,
@@ -55,7 +55,7 @@ pub(crate) fn artifact_document(
     });
     if matches!(tool, MeasureTool::ApiHealth) {
         document["api_policy_coverage"] =
-            crate::producers::api_health::policy_coverage(config, context);
+            crate::producers::api_health::policy_coverage(root, context);
     }
     let key = if payload.is_array() {
         "records"

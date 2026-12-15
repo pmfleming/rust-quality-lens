@@ -34,7 +34,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
         .collect::<Vec<_>>();
     let git_available = changes.is_ok();
     let maintenance = maintenance::produce(config, graph);
-    let structural = structural::produce(config, context);
+    let structural = structural::produce(&config.project_root, context);
     let mut confidence: crate::contracts::MeasurementConfidence =
         serde_json::from_value(cohesion_confidence(context, git_available)?)?;
     inherit_partial(

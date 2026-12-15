@@ -36,13 +36,17 @@ pub(crate) fn produce_measurement(
     }
     match tool {
         MeasureTool::Hotspots => Ok(hotspots::produce(context)),
-        MeasureTool::Reliability => Ok(reliability::produce(config, context)),
+        MeasureTool::Reliability => Ok(reliability::produce(&config.project_root, context)),
         MeasureTool::Clones => clones::produce(config, context),
         MeasureTool::EscapeHatches => Ok(escape_hatches::produce(context)),
         MeasureTool::TypeHealth => Ok(type_health::produce(config, context)),
         MeasureTool::Coverage => coverage::produce(config, context),
-        MeasureTool::FunctionRisk => function_risk::produce(config, context, evidence),
-        MeasureTool::ArchitectureRules => architecture_rules::produce(config, context),
+        MeasureTool::FunctionRisk => {
+            function_risk::produce(&config.project_root, context, evidence)
+        }
+        MeasureTool::ArchitectureRules => {
+            architecture_rules::produce(&config.architecture, &config.project_root, context)
+        }
         MeasureTool::Correctness | MeasureTool::CorrectnessRun => correctness::produce(
             config,
             context,
@@ -65,9 +69,11 @@ fn produce_document(
     evidence: &Transaction<'_>,
 ) -> Option<Result<serde_json::Value>> {
     Some(match tool {
-        MeasureTool::BalanceRisk => crate::balance_risk::produce(config, context),
+        MeasureTool::BalanceRisk => {
+            crate::balance_risk::produce(&config.balance_risk, &config.project_root, context)
+        }
         MeasureTool::TestQuality => test_quality::produce(config, context, evidence),
-        MeasureTool::ApiHealth => api_health::produce(config, context),
+        MeasureTool::ApiHealth => api_health::produce(&config.project_root, context),
         MeasureTool::SemanticApi => semantic_api::produce(config),
         MeasureTool::SourceExpansion => crate::semantic::expansion::produce(config, context),
         MeasureTool::Practices => practices::produce(config, context, |checkpoints| {

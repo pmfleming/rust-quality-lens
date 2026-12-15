@@ -74,7 +74,10 @@ fn eligibility(config: &LensConfig, rule: &str, check: &Value) -> Option<String>
     };
     let meta = &check["lint_profile"];
     let command = std::iter::once("cargo".to_string())
-        .chain(crate::lint_profiles::command_arguments(config, &profile))
+        .chain(crate::lint_profiles::command_arguments(
+            &config.verification,
+            &profile,
+        ))
         .collect::<Vec<_>>();
     if check["evidence"]["command"] != json!(command) || meta["planned_command"] != json!(command) {
         return Some("profile invocation differs from the supported explicit lint command".into());

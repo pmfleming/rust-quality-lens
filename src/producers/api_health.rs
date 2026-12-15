@@ -1,15 +1,15 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::path::Path;
 
-use crate::config::LensConfig;
 use crate::facts::{FileFacts, RunContext};
 use crate::util::{project_relative_path, round2};
 
 mod policy;
 pub(crate) use policy::coverage as policy_coverage;
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
+pub(super) fn produce(root: &Path, context: &RunContext) -> Result<Value> {
     let hidden = hidden_files(&context.source_facts);
     let mut rows = context
         .source_facts
@@ -20,7 +20,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
                 || !fact.graph.documentation_limitations.is_empty()
                 || fact.is_crate_root
         })
-        .map(|fact| record(config, context, fact, &hidden))
+        .map(|fact| record(root, context, fact, &hidden))
         .collect::<Vec<_>>();
     rows.sort_by(|left, right| {
         right["missing_documentation_count"]
@@ -31,12 +31,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
     Ok(Value::Array(rows))
 }
 
-fn record(
-    config: &LensConfig,
-    context: &RunContext,
-    fact: &FileFacts,
-    hidden: &BTreeSet<String>,
-) -> Value {
+fn record(root: &Path, context: &RunContext, fact: &FileFacts, hidden: &BTreeSet<String>) -> Value {
     let confidence = context.file_documentation_confidence(fact);
     let total = fact.graph.documentation_public_api_count.unwrap_or(0);
     let documented = fact
@@ -58,7 +53,7 @@ fn record(
         documented as f64 / total as f64 * 100.0
     };
     let crate_root = fact.is_crate_root;
-    let evaluation = policy::evaluation(config, fact, hidden);
+    let evaluation = policy::evaluation(root, fact, hidden);
     let signals = [
                 (!unknown && missing > 0).then(|| format!("{missing} syntactically public items without documentation")),
                 unknown.then(|| "documentation totals are unknown; observed literal counts are not complete API coverage".to_string()),
@@ -73,7 +68,7 @@ fn record(
         "module_id": fact.module_id,
         "package_name": fact.package_name,
         "target_name": fact.target_name,
-        "path": project_relative_path(&config.project_root, &fact.path),
+        "path": project_relative_path(root, &fact.path),
         "public_item_count": if unknown { Value::Null } else { json!(total) },
         "visibility_scope": "syntactic_pub_excluding_doc_hidden",
         "documentation_model_version": 2,

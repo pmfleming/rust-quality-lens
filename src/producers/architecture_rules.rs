@@ -1,17 +1,22 @@
 //! Configured module-boundary rules evaluated over the dependency graph.
 use anyhow::Result;
 use serde_json::{Value, json};
+use std::path::Path;
 
-use crate::config::LensConfig;
+use crate::config::ArchitectureConfig;
 use crate::facts::RunContext;
 use crate::measurement::{Produced, Rows};
 use crate::schema::Finding;
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produced> {
+pub(super) fn produce(
+    architecture: &ArchitectureConfig,
+    root: &Path,
+    context: &RunContext,
+) -> Result<Produced> {
     let graph = context.module_graph();
-    let evaluation = crate::architecture::evaluate(&config.architecture, graph);
+    let evaluation = crate::architecture::evaluate(architecture, graph);
     let mut confidence = context.semantic_confidence(context.source_confidence())?;
-    if !config.architecture.rules.is_empty()
+    if !architecture.rules.is_empty()
         && evaluation.unresolved_references > 0
         && let Some(object) = confidence.as_object_mut()
     {
@@ -62,7 +67,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
             }
         })
         .collect::<Vec<_>>();
-    crate::findings::identify(config, &mut findings);
+    crate::findings::identify(root, &mut findings);
     let mut rows = Rows::default();
     rows.add(findings);
     Ok(Produced::rows_with_confidence(rows, confidence))

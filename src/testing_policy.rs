@@ -104,7 +104,7 @@ pub(crate) fn review(
                     ));
                 }
                 review.candidates = disposition::candidates(
-                    config,
+                    &config.project_root,
                     settings,
                     manifest.dispositions,
                     &review.behaviors,

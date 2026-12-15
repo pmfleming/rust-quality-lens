@@ -3,12 +3,12 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::{
     BehaviorReview, finding,
     model::{Config, TestSelector, relative_path, strings, text},
 };
-use crate::config::LensConfig;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -82,7 +82,7 @@ impl Disposition {
 }
 
 pub(super) fn candidates(
-    config: &LensConfig,
+    root: &Path,
     settings: &Config,
     dispositions: Vec<Disposition>,
     behaviors: &[BehaviorReview],
@@ -97,7 +97,7 @@ pub(super) fn candidates(
         else {
             continue;
         };
-        let status = candidate_status(config, settings, &disposition, behaviors, behavior, tests);
+        let status = candidate_status(root, settings, &disposition, behaviors, behavior, tests);
         let mut row = finding(
             &settings.manifest,
             &behavior.declared,
@@ -143,7 +143,7 @@ pub(super) fn candidates(
 }
 
 fn candidate_status(
-    config: &LensConfig,
+    root: &Path,
     settings: &Config,
     disposition: &Disposition,
     behaviors: &[BehaviorReview],
@@ -167,7 +167,7 @@ fn candidate_status(
             .is_some_and(|decision| {
                 decision.withdrawn
                     && settings.evidence_inputs.contains(&decision.document)
-                    && config.project_root.join(&decision.document).is_file()
+                    && root.join(&decision.document).is_file()
             }) {
             "retirement_review"
         } else {

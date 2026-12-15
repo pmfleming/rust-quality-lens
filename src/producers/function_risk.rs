@@ -1,8 +1,8 @@
 //! Function CRAP risk: cyclomatic complexity combined with fresh coverage.
 use anyhow::Result;
 use serde_json::json;
+use std::path::Path;
 
-use crate::config::LensConfig;
 use crate::contracts::InputStatus;
 use crate::evidence::coverage::Lines;
 use crate::facts::{FunctionFact, RunContext};
@@ -12,7 +12,7 @@ use crate::store::Transaction;
 use crate::util::{project_relative_path, round2};
 
 pub(super) fn produce(
-    config: &LensConfig,
+    root: &Path,
     context: &RunContext,
     evidence: &Transaction<'_>,
 ) -> Result<Produced> {
@@ -25,7 +25,7 @@ pub(super) fn produce(
             fact.items
                 .functions
                 .iter()
-                .map(|function| function_row(config, function, &fact.module_id, &coverage))
+                .map(|function| function_row(root, function, &fact.module_id, &coverage))
         })
         .collect::<Vec<_>>();
     let measured = functions
@@ -52,12 +52,12 @@ pub(super) fn produce(
 }
 
 fn function_row(
-    config: &LensConfig,
+    root: &Path,
     function: &FunctionFact,
     module_id: &str,
     coverage: &Lines,
 ) -> FunctionRisk {
-    let path = project_relative_path(&config.project_root, &function.path);
+    let path = project_relative_path(root, &function.path);
     let (executable, covered) =
         coverage.count(&path, function.start_line as u64..=function.end_line as u64);
     let coverage_percent = (executable > 0).then(|| covered as f64 / executable as f64 * 100.0);
@@ -107,7 +107,7 @@ mod tests {
         let snapshot = InputSnapshot::capture(&config);
         let store = Store::open(&config.output_dir)?;
         let rows = store.scratch(|evidence| {
-            let risk = |evidence| match super::produce(&config, &context, evidence)? {
+            let risk = |evidence| match super::produce(&config.project_root, &context, evidence)? {
                 Produced::Rows(output) => Ok(output),
                 Produced::Document(_) => anyhow::bail!("function risk is typed"),
             };

@@ -2,8 +2,9 @@
 pub(crate) mod api;
 pub(crate) mod practices;
 pub(crate) mod rows;
-use crate::config::LensConfig;
+use crate::config::{LensConfig, PolicyConfig};
 use serde_json::{Value, json};
+use std::path::Path;
 use std::{collections::BTreeMap, fs};
 
 pub(crate) fn counting_unit(rule: &str) -> Option<String> {
@@ -30,30 +31,27 @@ pub(crate) fn source(config: &LensConfig, tool: &str, document: &Value) -> Vec<V
             .cloned()
             .unwrap_or_default(),
     };
-    normalize_records(config, &mut rows);
-    policy_context(config, &mut rows);
+    normalize_records(&config.project_root, &mut rows);
+    policy_context(&config.policy, &mut rows);
     rows
 }
 
-pub(crate) fn policy_context(config: &LensConfig, rows: &mut [Value]) {
+pub(crate) fn policy_context(policy: &PolicyConfig, rows: &mut [Value]) {
     for row in rows {
         row["policy_selected"] = json!(true);
         row["policy_scope"] = Value::Null;
-        if let Some(rule) = row["rule_id"]
-            .as_str()
-            .and_then(|id| config.policy.rules.get(id))
-        {
+        if let Some(rule) = row["rule_id"].as_str().and_then(|id| policy.rules.get(id)) {
             row["policy_scope"] = json!({"included": rule.includes(row["path"].as_str(), row["package_name"].as_str()), "configuration": rule});
         }
     }
 }
 
-pub(crate) fn normalize(config: &LensConfig, value: &mut Value) {
-    visit(value, &mut Anchors::new(config));
+pub(crate) fn normalize(root: &Path, value: &mut Value) {
+    visit(value, &mut Anchors::new(root));
 }
 
-pub(crate) fn normalize_records(config: &LensConfig, records: &mut [Value]) {
-    let mut anchors = Anchors::new(config);
+pub(crate) fn normalize_records(root: &Path, records: &mut [Value]) {
+    let mut anchors = Anchors::new(root);
     for record in records {
         visit(record, &mut anchors);
     }
@@ -80,8 +78,8 @@ fn visit(value: &mut Value, anchors: &mut Anchors<'_>) {
 }
 
 /// Assigns stable source-anchor identities to typed findings.
-pub(crate) fn identify(config: &LensConfig, findings: &mut [crate::schema::Finding]) {
-    let mut anchors = Anchors::new(config);
+pub(crate) fn identify(root: &Path, findings: &mut [crate::schema::Finding]) {
+    let mut anchors = Anchors::new(root);
     for finding in findings {
         let path = finding.path.clone().unwrap_or_default();
         let line = finding.line.and_then(|line| usize::try_from(line).ok());
@@ -96,15 +94,15 @@ const IDENTITY_VERSION: &str = "source-anchor-v1";
 /// line (or a fallback such as the message), so identities survive line
 /// shifts, plus an occurrence counter that keeps repeats distinct.
 struct Anchors<'a> {
-    root: &'a std::path::Path,
+    root: &'a Path,
     files: BTreeMap<String, Option<String>>,
     occurrences: BTreeMap<String, u64>,
 }
 
 impl<'a> Anchors<'a> {
-    fn new(config: &'a LensConfig) -> Self {
+    fn new(root: &'a Path) -> Self {
         Self {
-            root: &config.project_root,
+            root,
             files: BTreeMap::new(),
             occurrences: BTreeMap::new(),
         }
@@ -141,14 +139,14 @@ mod tests {
         let file = root.path().join("src/lib.rs");
         let finding = |line| json!({"rule_id": "rust.panic", "path": "src/lib.rs", "line": line});
         let mut before = json!([finding(1), finding(2)]);
-        normalize(&config, &mut before);
+        normalize(&config.project_root, &mut before);
         assert_ne!(before[0]["id"], before[1]["id"]);
         fs::write(
             file,
             "// moved\nfn f() { panic!(); }\nfn f() { panic!(); }\n",
         )?;
         let mut after = json!([finding(2), finding(3)]);
-        normalize(&config, &mut after);
+        normalize(&config.project_root, &mut after);
         assert_eq!(before[0]["id"], after[0]["id"]);
         assert_eq!(before[1]["id"], after[1]["id"]);
         Ok(())

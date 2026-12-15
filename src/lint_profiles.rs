@@ -273,13 +273,11 @@ fn inherited_environment() -> BTreeMap<String, String> {
 }
 
 pub(crate) fn command_arguments(
-    config: &crate::config::LensConfig,
+    verification: &crate::config::VerificationConfig,
     profile: &Profile,
 ) -> Vec<String> {
     let libraries = profile.target_selection == "libraries";
-    let mut arguments = config
-        .verification
-        .cargo_arguments("clippy", !libraries, false);
+    let mut arguments = verification.cargo_arguments("clippy", !libraries, false);
     if libraries {
         arguments.push("--lib".into());
     }

@@ -28,7 +28,7 @@ pub(crate) fn project(config: &LensConfig, document: Option<&Value>) -> Practice
         })
         .cloned()
         .collect();
-    normalize_records(config, &mut findings);
+    normalize_records(&config.project_root, &mut findings);
     for gate in &mut findings {
         gate["message"] = json!(format!(
             "{}: {}",
@@ -47,7 +47,7 @@ pub(crate) fn project(config: &LensConfig, document: Option<&Value>) -> Practice
         .flat_map(|finding| super::api::profile::aliases(config, &source, finding))
         .collect::<Vec<_>>();
     findings.extend(aliases);
-    super::policy_context(config, &mut findings);
+    super::policy_context(&config.policy, &mut findings);
     PracticeProjection { findings }
 }
 

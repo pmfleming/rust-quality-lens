@@ -15,7 +15,7 @@ use std::{
     path::{Component, Path},
 };
 
-use crate::{config::LensConfig, facts::RunContext};
+use crate::facts::RunContext;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -91,12 +91,12 @@ pub(crate) fn config_schema() -> Value {
     }}}})
 }
 
-pub(crate) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value> {
+pub(crate) fn produce(config: &Config, root: &Path, context: &RunContext) -> Result<Value> {
     let mut pairs = Vec::new();
     let mut findings = Vec::new();
     let mut unknown = Vec::new();
-    for pair in &config.balance_risk.pairs {
-        let result = read_source(config, context, pair).and_then(|source| analyze(pair, &source));
+    for pair in &config.pairs {
+        let result = read_source(root, context, pair).and_then(|source| analyze(pair, &source));
         let row = match result {
             Ok(row) => row,
             Err(error) => json!({"id":pair.id,"path":pair.path,"receiver":pair.receiver,
@@ -142,8 +142,8 @@ pub(crate) fn produce(config: &LensConfig, context: &RunContext) -> Result<Value
     )
 }
 
-fn read_source(config: &LensConfig, context: &RunContext, pair: &Pair) -> Result<String> {
-    let path = config.project_root.join(&pair.path);
+fn read_source(root: &Path, context: &RunContext, pair: &Pair) -> Result<String> {
+    let path = root.join(&pair.path);
     ensure!(
         context.source_files.contains(&path),
         "selected file is outside measured source_roots or missing"
@@ -154,8 +154,7 @@ fn read_source(config: &LensConfig, context: &RunContext, pair: &Pair) -> Result
         "selected source must be a regular non-symlink file"
     );
     ensure!(
-        path.canonicalize()?
-            .starts_with(config.project_root.canonicalize()?),
+        path.canonicalize()?.starts_with(root.canonicalize()?),
         "selected source escapes project root"
     );
     const LIMIT: u64 = 2 * 1024 * 1024;

@@ -47,7 +47,7 @@ pub(crate) fn unavailability(
         return Some("API evidence has stale/incomplete provenance".into());
     }
     if rule == DOCS_RULE {
-        native::unavailability(config, document)
+        native::unavailability(&config.policy, document)
     } else {
         profile::unavailability(config, rule, document)
     }

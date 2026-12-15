@@ -39,7 +39,7 @@ impl Publication {
         Ok(match produced {
             super::Produced::Document(payload) => Self::new(
                 tool.name(),
-                crate::contracts::artifact_document(tool, config, context, payload)?,
+                crate::contracts::artifact_document(tool, &config.project_root, context, payload)?,
             ),
             super::Produced::Rows(output) => Self::rows(
                 tool.name(),

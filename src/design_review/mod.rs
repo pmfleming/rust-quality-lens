@@ -39,7 +39,7 @@ pub(crate) fn evaluate(config: &LensConfig) -> Projection {
         config.design_review.as_ref(),
         crate::clock::now(),
     );
-    crate::findings::policy_context(config, &mut projection.findings);
+    crate::findings::policy_context(&config.policy, &mut projection.findings);
     if projection
         .findings
         .iter()

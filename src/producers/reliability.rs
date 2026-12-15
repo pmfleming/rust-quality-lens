@@ -1,17 +1,18 @@
 //! Static reliability and safety findings from syntax facts.
-use crate::config::LensConfig;
+use std::path::Path;
+
 use crate::facts::RunContext;
 use crate::measurement::{Produced, Rows};
 use crate::schema::Finding;
 use crate::util::project_relative_path;
 
-pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Produced {
+pub(super) fn produce(root: &Path, context: &RunContext) -> Produced {
     let mut findings = context
         .source_facts
         .iter()
         .filter(|fact| fact.parse_status == "ok")
         .flat_map(|fact| {
-            let path = project_relative_path(&config.project_root, &fact.path);
+            let path = project_relative_path(root, &fact.path);
             let path_is_test = is_test_path(&path) || is_test_module(&fact.module_key);
             fact.items.quality_findings.iter().map(move |finding| {
                 let test_code = path_is_test || finding.test_code;
@@ -53,7 +54,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Produced {
     findings.sort_by(|left, right| {
         (&left.path, left.line, &left.rule_id).cmp(&(&right.path, right.line, &right.rule_id))
     });
-    crate::findings::identify(config, &mut findings);
+    crate::findings::identify(root, &mut findings);
     let mut rows = Rows::default();
     rows.add(findings);
     Produced::rows(rows)
