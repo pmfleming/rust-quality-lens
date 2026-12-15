@@ -1,6 +1,6 @@
 //! Metric limits: the rqlens standard applies to every project, strong
-//! limits fail `check --fail-on limits`, and a limit set looser than in the
-//! config's previous commit warns.
+//! limits fail `check --fail-on limits`, a limit set looser than in the
+//! config's previous commit warns, and test code is judged separately.
 #[path = "support/project.rs"]
 pub mod project;
 use anyhow::Result;
@@ -37,9 +37,16 @@ fn check(project: &Project) -> Result<(bool, Value, String)> {
 }
 
 fn evaluation<'a>(report: &'a Value, limit: &str) -> &'a Value {
-    report["metric_limits"]["evaluations"]
-        .as_array()
-        .and_then(|evaluations| evaluations.iter().find(|row| row["limit"] == limit))
+    class_evaluation(report, limit, "project")
+}
+
+fn class_evaluation<'a>(report: &'a Value, limit: &str, class: &str) -> &'a Value {
+    let evaluations = report["metric_limits"]["evaluations"].as_array();
+    evaluations
+        .and_then(|rows| {
+            let mut rows = rows.iter();
+            rows.find(|row| row["limit"] == limit && row["class"] == class)
+        })
         .unwrap_or(&Value::Null)
 }
 
@@ -77,7 +84,7 @@ fn a_strong_limit_fails_the_gate_and_unmeasured_limits_are_incomplete() -> Resul
     assert_eq!(report["failed_policies"], serde_json::json!(["limits"]));
     assert!(
         stderr.contains(
-            "limits: max_file_source_lines (strong, at most 25): files beyond it: 1; worst src/lib.rs at 30"
+            "limits: max_file_source_lines (project code, strong, at most 25): files beyond it: 1; worst src/lib.rs at 30"
         ),
         "{stderr}"
     );
@@ -101,8 +108,8 @@ fn softening_a_limit_warns_against_the_standard_and_the_previous_commit() -> Res
         "HEAD"
     );
     for line in [
-        "limits: max_file_source_lines softened to 400, looser than 200 at HEAD",
-        "limits: max_function_cyclomatic_complexity softened to 25, looser than the standard 20 and 20 at HEAD",
+        "limits: max_file_source_lines (project code) softened to 400, looser than 200 at HEAD",
+        "limits: max_function_cyclomatic_complexity (project code) softened to 25, looser than the standard 20 and 20 at HEAD",
     ] {
         assert!(stderr.contains(line), "missing {line:?} in {stderr}");
     }
@@ -110,5 +117,77 @@ fn softening_a_limit_warns_against_the_standard_and_the_previous_commit() -> Res
         .as_array()
         .map_or(0, Vec::len);
     assert_eq!(softened, 2);
+    Ok(())
+}
+
+/// Cognitive complexity 12: above project code's 11, within inline tests' 16.
+const DEEP: &str = "    fn deep(x: u8) -> u8 {\n        if x > 0 {\n            if x > 1 {\n                if x > 2 {\n                    if x > 3 {\n                        return 4;\n                    }\n                }\n            }\n        }\n        if x == 9 {\n            return 9;\n        }\n        if x == 8 {\n            return 8;\n        }\n        0\n    }\n";
+
+/// The library with `deep` in an inline test module.
+fn with_inline_test(config: &str) -> Result<Project> {
+    let project = measured(config)?;
+    let source = project.read("src/lib.rs")?;
+    project.write(
+        "src/lib.rs",
+        &format!("{source}#[cfg(test)]\nmod tests {{\n{DEEP}}}\n"),
+    )?;
+    Ok(project)
+}
+
+#[test]
+fn inline_tests_warn_above_the_standard_and_block_at_their_own_value() -> Result<()> {
+    let project = with_inline_test("")?;
+    measure(&project)?;
+    let (passed, report, stderr) = check(&project)?;
+    assert!(
+        passed,
+        "inline tests within 1.5 times the standard only warn: {report:#}"
+    );
+    let cognitive = "max_function_cognitive_complexity";
+    assert_eq!(evaluation(&report, cognitive)["status"], "passed");
+    let inline = class_evaluation(&report, cognitive, "inline_tests");
+    assert_eq!(
+        (
+            inline["status"].as_str(),
+            inline["warning_value"].as_f64(),
+            inline["blocking_value"].as_f64(),
+            inline["blocking"].as_u64()
+        ),
+        (Some("exceeded"), Some(11.0), Some(16.0), Some(0))
+    );
+    assert!(
+        stderr.contains("limits: max_function_cognitive_complexity (inline tests, warns above 11, blocks above 16): functions beyond it: 1; worst src/lib.rs:33 tests::deep at 12"),
+        "{stderr}"
+    );
+    assert_eq!(report["metric_limits"]["blocking"], serde_json::json!([]));
+    assert_eq!(
+        report["metric_limits"]["warning"][0]["class"],
+        "inline_tests"
+    );
+
+    // Holding inline tests to project code's value makes the function block.
+    project.git(&["init", "-q"])?;
+    project.config("[limits.inline_tests]\nmax_function_cognitive_complexity = 11\n")?;
+    project.git(&["add", "."])?;
+    project.git(&["commit", "-qm", "strict"])?;
+    measure(&project)?;
+    let (passed, report, stderr) = check(&project)?;
+    assert!(!passed, "{report:#}");
+    assert_eq!(
+        report["metric_limits"]["blocking"][0]["class"],
+        "inline_tests"
+    );
+    assert!(
+        !stderr.contains("softened"),
+        "stricter is not softer: {stderr}"
+    );
+
+    // Looser than the class's standard and the previous commit warns.
+    project.config("[limits.inline_tests]\nmax_function_cognitive_complexity = 20\n")?;
+    measure(&project)?;
+    let (passed, _, stderr) = check(&project)?;
+    assert!(passed);
+    let line = "limits: max_function_cognitive_complexity (inline tests) softened to 20, looser than the standard 16 and 11 at HEAD";
+    assert!(stderr.contains(line), "{stderr}");
     Ok(())
 }

@@ -42,6 +42,7 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 | `run_metric` | project-level metric from a committed publication: findings by severity, SLOC, scores, coverage, duplication, checks, tests and more |
 | `run_module` | source file per run: hotspot measurements and line coverage |
 | `run_policy` | `check` or `enforce` outcome |
+| `run_limit` | metric limit judged per class of code (`project`, `inline_tests`, `external_tests`) by `check`, `enforce` or `verify`: status, warning and blocking values, observed value, subjects beyond the warning value and how many of them block, and the worst |
 | `run_capability` | adoption capability state per run |
 | `run_phase` | internal step, listed below, with the tool `measure` was producing and when it started (`started_ms` after the run did) |
 | `run_command` | child process: program, arguments, status, exit code, duration, when it started |

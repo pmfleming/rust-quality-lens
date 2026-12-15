@@ -13,7 +13,7 @@ use super::capture::{ProjectRef, Staged, deterministic};
 use super::lifecycle::{Scope, Seen, Sighting, follow};
 use super::project::{Identity, identify};
 use super::schema::{
-    Outcome, OutcomeFile, Project, Run, RunCapability, RunGap, RunInputChange, RunMetric,
+    Outcome, OutcomeFile, Project, Run, RunCapability, RunGap, RunInputChange, RunLimit, RunMetric,
     RunModule, RunPolicy, RunTool, SCHEMA, Step,
 };
 use super::store::RunStore;
@@ -64,6 +64,8 @@ pub(super) enum Message {
     },
     /// A `check` outcome, keyed when written.
     Policy(ProjectRef, Box<RunPolicy>),
+    /// Limit results, keyed when written.
+    Limits(ProjectRef, Vec<RunLimit>),
     Step(Step),
     /// Files the input check found changed; keyed when written.
     InputsChanged(Vec<RunInputChange>),
@@ -162,6 +164,7 @@ impl State {
                 published,
             } => self.settle(Some(transaction), published),
             Message::Policy(project, policy) => self.policy(&project, *policy),
+            Message::Limits(project, limits) => self.limits(&project, limits),
             Message::Step(step) => self.step(step),
             Message::InputsChanged(changes) => self.inputs_changed(changes),
             Message::Problem(problem) => Err(anyhow::anyhow!(problem)),
@@ -380,6 +383,19 @@ impl State {
         )
     }
 
+    fn limits(&mut self, project: &ProjectRef, limits: Vec<RunLimit>) -> Result<()> {
+        let Some(run_id) = self.run_id().filter(|_| project.record) else {
+            return Ok(());
+        };
+        let project_id = self.ensure_project(project)?.project_id;
+        let rows = limits.into_iter().map(|row| RunLimit {
+            run_id: run_id.clone(),
+            project_id: project_id.clone(),
+            ..row
+        });
+        self.store.upsert(&rows.collect::<Vec<_>>(), &[])
+    }
+
     fn forget(&mut self) -> Result<()> {
         self.forgotten = true;
         self.pending.clear();
@@ -401,7 +417,8 @@ impl State {
 }
 
 /// Tables holding one run's own rows, children before parents.
-const RUN_CHILDREN: [&str; 9] = [
+const RUN_CHILDREN: [&str; 10] = [
+    "run_limit",
     "run_input_change",
     "run_gap",
     "run_metric",

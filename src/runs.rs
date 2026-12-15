@@ -22,9 +22,11 @@ mod writer;
 
 pub(crate) use cli::run as command;
 pub(crate) use recorder::{
-    command as record_command, committed, current_run_id, discarded, finish, inputs_changed, phase,
-    policy_outcome, project_loaded, published, start, summed_phase, tool_started, tool_timed,
+    command as record_command, committed, current_run_id, discarded, finish, inputs_changed,
+    limit_results, phase, policy_outcome, project_loaded, published, start, summed_phase,
+    tool_started, tool_timed,
 };
+pub(crate) use schema::RunLimit;
 pub(crate) use writer::Status;
 
 /// Run-history database path, or `off` to record nothing.

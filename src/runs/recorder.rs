@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::capture::{ProjectRef, capture};
-use super::schema::{Run, RunCommand, RunInputChange, RunPhase, RunPolicy, Step};
+use super::schema::{Run, RunCommand, RunInputChange, RunLimit, RunPhase, RunPolicy, Step};
 use super::writer::{Message, Status, work};
 use crate::command_runner::CommandOutcome;
 use crate::config::LensConfig;
@@ -322,6 +322,12 @@ pub(crate) fn policy_outcome(
             ..RunPolicy::default()
         }),
     ));
+}
+
+/// Records the limit results judged for `config`'s project, one per limit
+/// and class of code.
+pub(crate) fn limit_results(config: &LensConfig, limits: Vec<RunLimit>) {
+    send(Message::Limits(ProjectRef::of(config), limits));
 }
 
 /// Records how the run ended and waits, boundedly, for the record to be

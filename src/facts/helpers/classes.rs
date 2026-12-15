@@ -51,6 +51,15 @@ impl CodeClass {
     pub(crate) fn as_str(self) -> &'static str {
         NAMES[self as usize].0
     }
+
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|class| class.as_str() == name)
+    }
+
+    /// The class in words.
+    pub(crate) fn label(self) -> &'static str {
+        NAMES[self as usize].1
+    }
 }
 
 impl FileFacts {

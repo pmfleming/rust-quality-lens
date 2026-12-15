@@ -271,7 +271,12 @@ hotspot score, complexity and Halstead effort, per-file source lines,
 duplication, syntax-tree clones and module locality. Override them in
 `[limits]`; a limit looser than the standard, or than in the config's previous
 commit, warns. Strong limits fail `enforce` and `check --fail-on limits`; soft
-limits only warn. See [Metric limits](docs/limits.md).
+limits only warn. Test code is judged separately, on a sliding scale: project
+code blocks at the standard, inline tests (`#[test]` functions and
+`#[cfg(test)]` code) warn above it and block at 1.5 times the per-function
+standards, and external tests (`tests/`, `benches/`, `examples/`) warn and
+block only on file size. `[limits.inline_tests]` and `[limits.external_tests]`
+set those classes' values. See [Metric limits](docs/limits.md).
 
 Stable per-rule limits prevent finding-count regressions:
 

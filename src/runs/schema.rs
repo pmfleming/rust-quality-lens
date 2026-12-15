@@ -195,6 +195,37 @@ impl Record for RunPolicy {
     const PARENTS: &'static [Parent] = &[RUN, PROJECT];
 }
 
+/// One metric limit judged for one class of code in a run of `check`,
+/// `enforce` or `verify`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RunLimit {
+    pub(crate) run_id: String,
+    pub(crate) project_id: String,
+    pub(crate) limit_id: String,
+    /// `project`, `inline_tests` or `external_tests`.
+    pub(crate) class: String,
+    /// `passed`, `exceeded` or `incomplete`.
+    pub(crate) status: String,
+    /// Subjects beyond it are reported.
+    pub(crate) warning_value: f64,
+    /// Subjects beyond it fail `enforce`; empty when none do.
+    pub(crate) blocking_value: Option<f64>,
+    /// The worst subject's value, or the class's value.
+    pub(crate) observed: Option<f64>,
+    /// Subjects beyond the warning value.
+    pub(crate) exceeded: i64,
+    /// Of those, the subjects beyond the blocking value.
+    pub(crate) blocking: i64,
+    /// The worst subject beyond the warning value.
+    pub(crate) worst: Option<String>,
+}
+
+impl Record for RunLimit {
+    const NAME: &'static str = "run_limit";
+    const KEY: &'static [&'static str] = &["run_id", "project_id", "limit_id", "class"];
+    const PARENTS: &'static [Parent] = &[RUN, PROJECT];
+}
+
 /// A finding the lens reported for a project, followed across runs by its
 /// lens identity. `status` is `open` until a run of its tool that measured
 /// its file fully stops reporting it, then `resolved`.
@@ -469,6 +500,7 @@ pub(crate) const SCHEMA: Schema = Schema {
         RecordSpec::of::<RunMetric>(),
         RecordSpec::of::<RunModule>(),
         RecordSpec::of::<RunPolicy>(),
+        RecordSpec::of::<RunLimit>(),
         RecordSpec::of::<Finding>(),
         RecordSpec::of::<FindingEvent>(),
         RecordSpec::of::<RunCapability>(),

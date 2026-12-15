@@ -206,6 +206,27 @@ fn each_publication_records_project_state_and_policy_outcomes() -> Result<()> {
     assert_eq!(modules, vec![serde_json::json!({"path": "src/lib.rs"})]);
     let policy = history(&db, "SELECT passed FROM run_policy")?;
     assert_eq!(policy, vec![serde_json::json!({"passed": 1})]);
+    limits_are_recorded_per_class(&db)
+}
+
+/// Limit results are kept per limit and class; clones and locality were not
+/// measured, so the limits that read them could not be judged.
+fn limits_are_recorded_per_class(db: &Path) -> Result<()> {
+    let limits = history(
+        db,
+        "SELECT class, status, COUNT(*) AS n FROM run_limit GROUP BY class, status ORDER BY class, status",
+    )?;
+    let counts = |class: &str| {
+        let rows = limits.iter().filter(|row| row["class"] == class);
+        rows.map(|row| (row["status"].clone(), row["n"].clone()))
+            .collect::<Vec<_>>()
+    };
+    for class in ["external_tests", "inline_tests", "project"] {
+        let judged = counts(class);
+        assert_eq!(judged.len(), 2, "{class}: {limits:?}");
+        assert_eq!(judged[0], ("incomplete".into(), 4.into()), "{class}");
+        assert_eq!(judged[1], ("passed".into(), 7.into()), "{class}");
+    }
     Ok(())
 }
 

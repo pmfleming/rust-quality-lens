@@ -84,6 +84,17 @@ unchanged; intentional coverage loss requires review, not silent suppression.
 - Telemetry uses a vendor-neutral contract. `breached` can fail policy;
   `unknown` and stale windows reduce confidence instead of passing.
 
+### Metric limits
+
+Every project is held to the standard [metric limits](limits.md) on
+complexity, size, duplication and locality. Test code is judged separately
+from project code: limits are evaluated per class of code (project code,
+inline tests, external tests) on a sliding scale. Project code blocks at the
+standard; inline tests warn above it and block at 1.5 times the per-function
+standards; external tests warn and block only on file size. Test-class
+breaches are printed as warnings on every run, so test debt stays visible
+without pushing projects to stop measuring their tests.
+
 ## Confidence and freshness
 
 Project artifacts record the generator version, generation time, input

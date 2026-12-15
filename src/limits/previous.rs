@@ -2,7 +2,6 @@
 //! the config has uncommitted changes, otherwise `HEAD~1`. In CI on a merge
 //! commit, `HEAD~1` is the base branch.
 use serde::Serialize;
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -90,18 +89,7 @@ pub(super) fn limits_from_toml(text: &str) -> Result<Config, String> {
     let limits = limits
         .as_table()
         .ok_or("the previous config's limits is not a table")?;
-    Ok(Config(
-        limits
-            .iter()
-            .filter(|(id, _)| super::find(id).is_some())
-            .filter_map(|(id, value)| {
-                let value = value
-                    .as_float()
-                    .or_else(|| value.as_integer().map(|value| value as f64))?;
-                Some((id.clone(), value))
-            })
-            .collect::<BTreeMap<_, _>>(),
-    ))
+    Config::from_entries(limits.iter(), false)
 }
 
 fn git(directory: &Path, args: &[&str]) -> anyhow::Result<String> {
