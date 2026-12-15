@@ -61,7 +61,7 @@ pub(crate) fn evaluate(
     )?;
     let adoption = crate::adoption::evaluate(config, &evidence);
     let limits = crate::limits::evaluate(config, &evidence);
-    let mut input_failures = inputs.failures(config, fail_on, &evidence);
+    let mut input_failures = inputs.failures(&config.architecture, fail_on, &evidence);
     input_failures.extend(external_input_failures(config, &external_evidence.reasons));
     if fail_on.contains(&FailPolicy::Adoption) {
         input_failures.extend(crate::adoption::failures(&adoption));
@@ -70,7 +70,7 @@ pub(crate) fn evaluate(
         if rule == crate::design_review::RULE {
             design_review.unavailable.clone()
         } else {
-            inputs.rule_unavailability(config, rule, &evidence)
+            inputs.rule_unavailability(&config.architecture, rule, &evidence)
         }
     });
     let partial_artifacts = inputs.partial();

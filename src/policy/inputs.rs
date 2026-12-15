@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 use super::FailPolicy;
-use crate::config::{LensConfig, PolicyRuleLevel};
+use crate::config::{ArchitectureConfig, PolicyRuleLevel};
 use crate::contracts::{InputState, InputStatus};
 use crate::evidence::Evidence;
 use crate::tool::MeasureTool;
@@ -61,7 +61,7 @@ impl Inputs {
 
     pub(super) fn failures(
         &self,
-        config: &LensConfig,
+        architecture: &ArchitectureConfig,
         policies: &[FailPolicy],
         evidence: &Evidence,
     ) -> Vec<Value> {
@@ -72,8 +72,7 @@ impl Inputs {
             }
             failures.extend(self.semantic_failure(policy, evidence));
         }
-        if config
-            .architecture
+        if architecture
             .rules
             .iter()
             .any(|rule| rule.level == PolicyRuleLevel::Error)
@@ -87,17 +86,14 @@ impl Inputs {
 
     pub(super) fn rule_unavailability(
         &self,
-        config: &LensConfig,
+        architecture: &ArchitectureConfig,
         rule: &str,
         evidence: &Evidence,
     ) -> Option<String> {
-        if rule == crate::design_review::RULE {
-            return crate::design_review::evaluate(config).unavailable;
-        }
         if crate::findings::api::tool(rule).is_some() {
             return evidence.api_rule_unavailability(rule);
         }
-        let tool = match rule_tool(config, rule) {
+        let tool = match rule_tool(architecture, rule) {
             Ok(tool) => tool,
             Err(reason) => return Some(reason.into()),
         };
@@ -165,15 +161,11 @@ fn required_tools(policy: &FailPolicy) -> Vec<String> {
 
 /// The tool whose evidence evaluates `rule`, per the blocking-rule contract
 /// (or the configured architecture rules).
-fn rule_tool(config: &LensConfig, rule: &str) -> Result<String, &'static str> {
+fn rule_tool(architecture: &ArchitectureConfig, rule: &str) -> Result<String, &'static str> {
     let contracts =
         serde_json::from_str::<Value>(include_str!("../../contracts/blocking-rules.json"))
             .map_err(|_| "The blocking-rule contract inventory is malformed")?;
-    let architecture = config
-        .architecture
-        .rules
-        .iter()
-        .find(|entry| entry.id == rule);
+    let architecture = architecture.rules.iter().find(|entry| entry.id == rule);
     if architecture.is_some_and(|entry| {
         entry.level == PolicyRuleLevel::Off || contracts["rules"].get(rule).is_some()
     }) {
