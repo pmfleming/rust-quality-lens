@@ -1,6 +1,7 @@
-//! Where `correctness-run` takes its test observation from: a passed
-//! coverage run of the same measurement, labelled instrumented, unless the
-//! flag, a failed coverage run or a plain run later in the run says otherwise.
+//! Where `correctness-run` and practices take their test observation from:
+//! a passed coverage run of the same measurement (labelled instrumented),
+//! and a passed run an earlier command observed on the same inputs (shown
+//! with its original time and run, never a failed one).
 #![cfg(unix)]
 #[path = "support/fake.rs"]
 pub mod fake;
@@ -130,5 +131,120 @@ fn correctness_run_takes_its_statuses_from_a_passed_coverage_run() -> Result<()>
             "{args:?}"
         );
     }
+    Ok(())
+}
+
+/// The practices test check's observation columns.
+fn practice_observation(fixture: &Fixture) -> Result<Value> {
+    fixture.row(
+        "SELECT observation, observed_at, observed_run FROM practice_check \
+         WHERE rule_id = 'rust.official.tests'",
+    )
+}
+
+fn verify(fixture: &Fixture, args: &[&str], environment: &[(&str, &str)]) -> Result<Faked> {
+    let mut all = vec!["verify"];
+    all.extend_from_slice(args);
+    fixture.run(&all, environment)
+}
+
+#[test]
+fn a_passed_test_run_stands_for_the_next_command_on_the_same_inputs() -> Result<()> {
+    let fixture = Fixture::new("stored-observation")?;
+    let project = &fixture.project;
+    project.write(".gitignore", "target/\n")?;
+    project.git(&["init", "-q"])?;
+    let first = verify(&fixture, &[], &[])?;
+    first.succeeded()?;
+    assert_eq!(first.test_runs(), 1);
+    let executed = practice_observation(&fixture)?;
+    assert_eq!(executed["observation"], "executed");
+    assert!(executed["observed_run"].is_string(), "{executed}");
+
+    // Nothing changed: the observation stands, with its time and run.
+    let second = verify(&fixture, &[], &[])?;
+    second.succeeded()?;
+    assert_eq!(second.test_runs(), 0, "{:?}", second.calls);
+    let reused = practice_observation(&fixture)?;
+    assert_eq!(reused["observation"], "reused");
+    assert_eq!(reused["observed_at"], executed["observed_at"]);
+    assert_eq!(reused["observed_run"], executed["observed_run"]);
+    let shown = format!(
+        "tests: plain build, reused: observed {} in run {}, not executed now",
+        executed["observed_at"].as_str().unwrap_or_default(),
+        executed["observed_run"].as_str().unwrap_or_default()
+    );
+    assert!(second.stdout().contains(&shown), "{}", second.stdout());
+    let phases = fake::history(
+        &fixture.history,
+        "SELECT tool FROM run_phase WHERE name = 'observation-stored'",
+    )?;
+    assert_eq!(phases, [serde_json::json!({"tool": "practices"})]);
+    let measured = fixture.run(&["measure", "correctness-run"], &[])?;
+    measured.succeeded()?;
+    assert_eq!(measured.test_runs(), 0);
+    let run = fixture.row(
+        "SELECT test_build, observation, observed_at FROM test_run WHERE tool = 'correctness-run'",
+    )?;
+    assert_eq!(run["observation"], "reused");
+    assert_eq!(run["test_build"], "plain");
+    assert_eq!(run["observed_at"], executed["observed_at"]);
+
+    // Each of these executes the tests again; a changed argument vector is
+    // covered by the key's unit test.
+    for case in ["forced", "source edit", "fixture edit", "toolchain"] {
+        let mut args = Vec::new();
+        let mut environment = Vec::new();
+        match case {
+            "forced" => args.push("--no-reuse"),
+            "source edit" => {
+                project.write("src/lib.rs", &SOURCE.replace("{ 1 }", "{ 1 + 0 }"))?;
+            }
+            "fixture edit" => {
+                project.write("tests/data.txt", "read by a test\n")?;
+            }
+            _ => environment.push(("FAKE_CARGO_VERSION", "cargo 0.0.1 (fake)")),
+        }
+        let again = verify(&fixture, &args, &environment)?;
+        again.succeeded()?;
+        assert_eq!(again.test_runs(), 1, "{case}: {:?}", again.calls);
+        let unchanged = verify(&fixture, &[], &environment)?;
+        assert_eq!(
+            unchanged.test_runs(),
+            0,
+            "{case}, repeated: {:?}",
+            unchanged.calls
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_test_run_is_never_reused_and_ends_an_earlier_pass() -> Result<()> {
+    let fixture = Fixture::new("failed-observation")?;
+    fixture.project.write(".gitignore", "target/\n")?;
+    fixture.project.git(&["init", "-q"])?;
+    verify(&fixture, &[], &[])?.succeeded()?;
+    let failing = [("FAKE_TEST_EXIT", "101")];
+    let failed = verify(&fixture, &["--no-reuse"], &failing)?;
+    failed.succeeded()?;
+    assert_eq!(failed.test_runs(), 1);
+    for _ in 0..2 {
+        let after = verify(&fixture, &[], &failing)?;
+        assert_eq!(after.test_runs(), 1, "the failure is observed again");
+        let check = fixture.row(
+            "SELECT status, observation FROM practice_check WHERE rule_id = 'rust.official.tests'",
+        )?;
+        assert_eq!(
+            check,
+            serde_json::json!({"status": "failed", "observation": "executed"})
+        );
+    }
+    assert!(
+        fixture
+            .project
+            .query("SELECT key FROM test_observation")?
+            .is_empty()
+    );
     Ok(())
 }

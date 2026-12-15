@@ -210,6 +210,17 @@ runs it once and both use that observation, with the inputs checked before
 and after each use. Coverage still runs the tests instrumented. Its
 `measure all` reuses current static evidence like `measure` does; `enforce
 --no-reuse` measures every producer again.
+A passed `cargo test` run is also reused by a later command on the same inputs:
+`verify` after `verify` or `enforce`, or `enforce` after `verify`, does not
+execute the suite again and says so (`tests: plain build, reused: observed
+<time> in run <id>, not executed now`; `observation = 'reused'` with the
+original `observed_at` and `observed_run` in `test_run` and `practice_check`).
+The inputs are the source digest without Git `HEAD`, every file Git lists in
+the project, the toolchain, the arguments, the environment, the operating
+system and the architecture; failed or incomplete runs are never reused, nor
+any while the slow tier counts a flaky test. `--no-reuse` on `verify`,
+`measure` and `enforce` executes the tests again. See
+[Evidence Pipeline](docs/evidence-pipeline.md#reusing-a-passed-test-run).
 `rqlens enforce --practices-only` refreshes practices and enables only the practice
 CLI gate; configured rules still apply and require current evidence from their
 own producers. It is not a full-project quality pass.

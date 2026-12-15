@@ -104,3 +104,27 @@ pub(crate) struct TestRun {
 impl Table for TestRun {
     const NAME: &'static str = "test_run";
 }
+
+/// A passed, complete plain `cargo test` execution that a later command on
+/// the same inputs may use instead of executing the tests again. Stored
+/// under the pseudo-tool `test-observation`, at most one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TestObservation {
+    /// Digest of everything the execution depended on that rqlens can name
+    /// (`facts::test_observation`).
+    pub(crate) key: String,
+    /// The command line, as a JSON array.
+    pub(crate) command: String,
+    pub(crate) working_directory: String,
+    pub(crate) observed_at: String,
+    pub(crate) observed_run: Option<String>,
+    pub(crate) exit_code: i64,
+    pub(crate) duration_ms: i64,
+    pub(crate) stdout: String,
+    pub(crate) stdout_tail: String,
+    pub(crate) stderr_tail: String,
+}
+
+impl Table for TestObservation {
+    const NAME: &'static str = "test_observation";
+}

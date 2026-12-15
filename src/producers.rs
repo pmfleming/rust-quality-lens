@@ -71,7 +71,8 @@ fn produce_document(
         MeasureTool::SemanticApi => semantic_api::produce(config),
         MeasureTool::SourceExpansion => crate::semantic::expansion::produce(config, context),
         MeasureTool::Practices => practices::produce(config, context, |checkpoints| {
-            let observed = context.observe_tests(config, "practices", checkpoints, false)?;
+            let observed =
+                context.observe_tests(config, evidence, "practices", checkpoints, false)?;
             Ok((observed.outcome.clone(), observed.json()))
         }),
         MeasureTool::SlowPractices => practices::produce_slow(config, context),

@@ -53,7 +53,7 @@ fn measure(
     // When practices runs the plain tests later in this run, correctness-run
     // runs them first and practices shares that observation.
     let plain_follows = tools.contains(&MeasureTool::Practices);
-    context.allow_tests_from_coverage(options.coverage_tests && !plain_follows);
+    context.allow_test_sources(options.reuse, options.coverage_tests && !plain_follows);
     let mut checked = false;
     for group in groups(config, tools) {
         let reused = store.transaction(|transaction| {

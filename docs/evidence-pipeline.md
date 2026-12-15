@@ -112,9 +112,10 @@ when practices is part of the same run (practices runs the plain suite
 anyway and shares it), and with `--no-coverage-tests` on `measure` and
 `enforce`. Every test observation is published with how it was made:
 `test_run` and the practices test check in `practice_check` record
-`observation` (`executed` by the tool, or `shared` with an earlier tool of
-the run), `observed_at` and `observed_run` (when the execution started and
-its run in run history), and `measure` ends the line of `correctness-run`
+`observation` (`executed` by the tool, `shared` with an earlier tool of
+the run, or `reused` from an earlier command, below), `observed_at` and
+`observed_run` (when the execution started and its run in run history), and
+`measure` ends the line of `correctness-run`
 and practices with the same, such as `tests: plain build, executed`. An
 observation from the coverage run is labelled: `test_run.test_build` and
 every observed `test_case.test_build` say `instrumented` (otherwise
@@ -128,6 +129,68 @@ reported as it behaved there. Doc-tests are not part of the coverage run:
 test case is ever published for a doc-test, and practices keeps checking
 them with its own `cargo test --doc`. Run history records an
 `observation-from-coverage` phase and no `cargo test` command.
+
+### Reusing a passed test run
+
+A later command on unchanged inputs uses a passed `cargo test` observation
+an earlier command made instead of executing the suite again: `verify` after
+`verify` or `enforce`, the practices of `enforce` after `verify`, a
+`correctness-run` with `--no-coverage-tests` after `verify`. Only a plain
+run is ever stored, and only when it passed and completed (exit status 0,
+no timeout, no truncated output, no capture failure), when its inputs were
+checked unchanged before and after it ran (the checks above, then the
+check before its tool was published, in whose transaction it is stored),
+when the project's files were identical before and after it ran, and when
+the slow tier has not found a flaky test (below). Every new execution
+replaces the stored observation, by itself when it qualifies and by
+nothing otherwise, so a later failure always ends an earlier pass.
+
+An observation is reused only under the same key, the digest of:
+
+- the request: program, argument vector, working directory, the environment
+  rqlens adds, timeout and output bounds;
+- the source digest of the fingerprint (Rust sources, manifests, lockfiles,
+  toolchain and Cargo configuration files, local path dependencies and
+  declared `fingerprint_inputs`), without Git state: committing unchanged
+  content does not invalidate it;
+- every file Git lists in the project, tracked or untracked but not ignored,
+  by path and content, outside the evidence directory and Cargo's target
+  directory: test fixtures and `include_str!` assets the source digest does
+  not cover. Outside a Git work tree, or when a listed file cannot be read,
+  there is no key and nothing is reused;
+- the toolchain (`rustc -vV`, `cargo --version`);
+- the fingerprint's configuration digest, which covers the lens settings,
+  the build environment Cargo reads (`RUSTFLAGS`, `CARGO_*` build and profile
+  variables, wrappers, `PATH`, `HOME`, `CARGO_HOME`, `RUSTUP_*`) and the Cargo
+  and Clippy configuration files of the project's ancestors and Cargo home;
+- every environment variable of the process except `_`, `OLDPWD` and
+  `SHLVL`, which a shell changes between commands: a test may read any other;
+- the evidence store told to child processes, the operating system and the
+  architecture.
+
+Git `HEAD` and history are not part of the key, by decision D2: a test that
+reads them is not re-run when only they change. Tests that read files
+outside the project other than those named above, the network, the clock or
+other processes are not covered either; the reused observation is what the
+suite did on these inputs then, not a guarantee of what it would do now.
+
+The stored observation keeps its original time and run: `test_run` and the
+practices test check record `observation = 'reused'` with that
+`observed_at` and `observed_run`, the output reads `tests: plain build,
+reused: observed <time> in run <id>, not executed now`, and run history
+records an `observation-stored` phase and no `cargo test` command. It is
+kept in `lens.db` under the pseudo-tool `test-observation` (table
+`test_observation`, at most one row; standard output up to 16 MiB, with
+the tails of both streams), so it shares the evidence's lifetime and output
+directory. `--no-reuse` on `measure`, `verify` and `enforce` executes the
+suite again (and stores the new observation).
+
+The slow tier is not affected: `verification.flaky_test_runs` above 1 makes
+`verify --slow` run every test executable that many times itself, never
+from a stored observation. While the latest slow-tier evidence counts a
+flaky test (`rust.tests.flaky-repeat`, `summary.flaky_test_count` above 0),
+no observation is stored or reused, since a single pass of a suite known to
+be flaky stands for nothing.
 
 Each checkpoint, the initial capture) and every re-check, computes the
 fingerprint once and re-reads every input file's content; size and

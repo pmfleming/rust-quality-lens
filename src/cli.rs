@@ -120,6 +120,10 @@ pub(crate) struct VerifyArgs {
     /// Also run the slow tier (mutation, repeated runs, Miri, fuzz, sanitizers).
     #[arg(long)]
     pub(crate) slow: bool,
+    /// Execute the tests even when an earlier command observed them passing
+    /// on the same inputs.
+    #[arg(long)]
+    pub(crate) no_reuse: bool,
 }
 
 #[derive(Args)]
@@ -130,7 +134,9 @@ pub(crate) struct EnforceArgs {
     /// and require their own current evidence; this is not a full-project quality pass.
     #[arg(long)]
     pub(crate) practices_only: bool,
-    /// Produce every static tool again, even when its evidence is current.
+    /// Produce every static tool again, even when its evidence is current,
+    /// and execute the tests even when an earlier command observed them
+    /// passing on the same inputs.
     #[arg(long)]
     pub(crate) no_reuse: bool,
     /// Run the plain `cargo test` for correctness-run instead of taking its
@@ -150,7 +156,9 @@ pub(crate) struct MeasureArgs {
     pub(crate) config: Option<PathBuf>,
     /// Produce every tool again. Without it, a static tool whose evidence
     /// is complete and was produced from the same inputs, rqlens build and
-    /// evidence of other tools is reused, not measured again.
+    /// evidence of other tools is reused, not measured again, and a passed
+    /// test run an earlier command observed on the same inputs stands for
+    /// executing the tests (shown with its original time and run).
     #[arg(long)]
     pub(crate) no_reuse: bool,
     /// Run the plain `cargo test` for correctness-run instead of taking its

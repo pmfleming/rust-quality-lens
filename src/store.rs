@@ -412,6 +412,13 @@ impl<'a> Transaction<'a> {
         select(self.connection, Some(tool))
     }
 
+    /// Reads rows inside the transaction without logging the read: for rows
+    /// no tool's evidence is produced from, such as a stored test observation
+    /// or the slow tier's flaky-test count deciding whether to use one.
+    pub(crate) fn unlogged_rows<T: Table>(&self, tool: &str) -> Result<Vec<T>> {
+        select(self.connection, Some(tool))
+    }
+
     /// The tools whose rows [`Self::rows`] read since the last call.
     pub(crate) fn take_reads(&self) -> std::collections::BTreeSet<String> {
         self.reads.take()

@@ -355,12 +355,16 @@ path = "tests/integration.rs"
             .status()?;
         anyhow::ensure!(locked.success(), "cargo generate-lockfile");
         let mut config = LensConfig::test_config("ignored", root.path());
-        let run = |config: &LensConfig| -> anyhow::Result<_> {
+        let run = |config: &LensConfig| {
             let snapshot = crate::measurement::InputSnapshot::capture(config);
             let context = crate::facts::RunContext::prepare(config, snapshot, &[])?;
-            let checkpoints = ["before", "after"];
-            let observation = context.observe_tests(config, "test", checkpoints, false)?;
-            Ok(test_statuses(&observation.outcome))
+            let store = crate::store::Store::open(&config.output_dir)?;
+            store.scratch(|evidence| {
+                let checkpoints = ["before", "after"];
+                let observation =
+                    context.observe_tests(config, evidence, "test", checkpoints, false)?;
+                Ok(test_statuses(&observation.outcome))
+            })
         };
         let default = run(&config)?;
         assert_eq!(default["gated"].status, "skipped");

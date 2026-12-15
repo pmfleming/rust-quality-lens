@@ -91,6 +91,7 @@ phase, tool or child command covered.
 | `source-facts` | files | the source fact pass: helper processes, decoding, annotation |
 | `observation-reused` | the command | a tool used the observation of an identical command an earlier tool in the same process ran on the same inputs, such as the `cargo test` practices ran, instead of starting it again |
 | `observation-from-coverage` | the coverage command | `correctness-run` took its per-test statuses from the passed `cargo llvm-cov` run of coverage in the same run instead of starting `cargo test` |
+| `observation-stored` | when and in which run the stored observation was made | a tool used a passed `cargo test` observation an earlier command stored on the same inputs (`docs/evidence-pipeline.md`) instead of executing the suite; no command is recorded for it |
 | `evidence-reused` | when the reused evidence was measured | `measure` left the tool's evidence as it was, because it is current (`docs/evidence-pipeline.md`); the tool has no `run_tool` row in that run, since nothing was published |
 | `helper-decode` | helper | decoding one helper process's JSON output |
 | `facts-annotate` | files | Cargo target metadata and documentation scopes of one file set |

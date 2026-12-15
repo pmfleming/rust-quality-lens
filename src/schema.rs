@@ -53,7 +53,7 @@ pub(crate) use testing::{
     BehaviorObservation, BehaviorReview, ContextualEvidence, FaultExperiment, TestQuality,
     TestingCandidate, TestingPolicyReview,
 };
-pub(crate) use tests::{TestCase, TestLayer, TestRun};
+pub(crate) use tests::{TestCase, TestLayer, TestObservation, TestRun};
 pub(crate) use topology::{Leverage, Locality};
 pub(crate) use types::TypeHealth;
 
@@ -275,6 +275,7 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<TestCase>(),
     TableSpec::of::<TestLayer>(),
     TableSpec::of::<TestRun>(),
+    TableSpec::of::<TestObservation>(),
     TableSpec::of::<Locality>(),
     TableSpec::of::<Leverage>(),
     TableSpec::of::<ModuleCohesion>(),

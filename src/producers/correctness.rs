@@ -27,7 +27,7 @@ pub(super) fn produce(
     let (statuses, observation) = if run {
         let checkpoints = ["before the test run", "after the test run"];
         let tool = "correctness-run";
-        let observation = context.observe_tests(config, tool, checkpoints, true)?;
+        let observation = context.observe_tests(config, evidence, tool, checkpoints, true)?;
         (test_statuses(&observation.outcome), Some(observation))
     } else {
         (HashMap::new(), None)

@@ -41,10 +41,10 @@ fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
 /// Practices (and with `slow` the slow tier), then adoption and limit
 /// warnings.
 /// Child check failures are evidence, not a verify failure.
-fn verify(config: &LensConfig, slow: bool) -> Result<()> {
+fn verify(config: &LensConfig, slow: bool, reuse: bool) -> Result<()> {
     use crate::tool::MeasureTool;
     let options = measure::Options {
-        reuse: true,
+        reuse,
         coverage_tests: true,
     };
     let mut measured = measure::run(&[MeasureTool::Practices], config.clone(), options)?;
@@ -85,7 +85,9 @@ pub(super) fn run(command: Commands) -> Result<()> {
             };
             measure::run(&args.tools, LensConfig::load(args.config)?, options).map(drop)
         }
-        Commands::Verify(args) => verify(&LensConfig::load(args.config)?, args.slow),
+        Commands::Verify(args) => {
+            verify(&LensConfig::load(args.config)?, args.slow, !args.no_reuse)
+        }
         Commands::Enforce(args) => enforce(args),
         Commands::Adoption(args) => crate::adoption::run(&LensConfig::load(args.config)?),
         Commands::Sarif(args) => write_report(
