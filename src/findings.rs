@@ -1,6 +1,5 @@
 //! Stable source anchors shared by artifacts, review and exporters.
 pub(crate) mod api;
-pub(crate) mod practices;
 pub(crate) mod rows;
 use crate::config::{LensConfig, PolicyConfig};
 use serde_json::{Value, json};

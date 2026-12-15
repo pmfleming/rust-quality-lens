@@ -10,7 +10,6 @@ use crate::config::{LensConfig, SemanticIdentityMode};
 use crate::facts::{FileFacts, MacroInvocation, RunContext};
 use crate::measurement::MeasurementConfidence;
 mod generated;
-pub(crate) mod rows;
 
 #[derive(Deserialize, Serialize)]
 struct SourceSite {

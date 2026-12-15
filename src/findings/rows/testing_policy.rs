@@ -8,7 +8,7 @@ use crate::schema::{
 };
 use serde_json::Value;
 
-pub(crate) fn add(data: &Value, rows: &mut Rows) {
+pub(super) fn add(data: &Value, rows: &mut Rows) {
     let tests = each(&data["tests"])
         .filter_map(|test| serde_json::from_value::<TestQuality>(test.clone()).ok());
     rows.add(tests.collect::<Vec<_>>());

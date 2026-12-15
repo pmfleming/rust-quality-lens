@@ -8,7 +8,7 @@ fn path(value: &Value) -> String {
     joined(value, "::")
 }
 
-pub(crate) fn add(data: &Value, rows: &mut Rows) {
+pub(super) fn add(data: &Value, rows: &mut Rows) {
     let contexts = data["contexts"].as_array().cloned().unwrap_or_default();
     let backend = text(&data["backend"]);
     rows.add(vec![inventory(data, contexts.len())])

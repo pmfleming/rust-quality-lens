@@ -3,7 +3,6 @@ mod disposition;
 mod model;
 mod ownership;
 mod requirements;
-pub(crate) mod rows;
 mod schema;
 mod sensitivity;
 

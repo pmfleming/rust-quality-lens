@@ -4,7 +4,7 @@ use crate::measurement::field::{count, each, len, text};
 use crate::schema::{BalanceFunction, BalancePair, BalanceSummary};
 use serde_json::Value;
 
-pub(crate) fn add(data: &Value, rows: &mut Rows) {
+pub(super) fn add(data: &Value, rows: &mut Rows) {
     let reasons = |value: &Value| {
         each(value)
             .map(|reason| match reason.as_str() {

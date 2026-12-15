@@ -1,10 +1,10 @@
 //! Shared practice projection: exact observations, not inferred engine agreement.
-use super::normalize_records;
+use crate::findings::{normalize_records, policy_context};
 use crate::{config::LensConfig, util::stable_hash};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub(crate) struct PracticeProjection {
+pub(super) struct PracticeProjection {
     pub(crate) findings: Vec<Value>,
 }
 
@@ -13,7 +13,7 @@ struct DiagnosticGroup {
     observations: Vec<Value>,
 }
 
-pub(crate) fn project(config: &LensConfig, document: Option<&Value>) -> PracticeProjection {
+pub(super) fn project(config: &LensConfig, document: Option<&Value>) -> PracticeProjection {
     let mut source = document.cloned().unwrap_or(Value::Null);
     let groups = collect_diagnostics(&mut source);
     let mut findings: Vec<Value> = source["data"]["checks"]
@@ -44,10 +44,10 @@ pub(crate) fn project(config: &LensConfig, document: Option<&Value>) -> Practice
     }));
     let aliases = findings
         .iter()
-        .flat_map(|finding| super::api::profile::aliases(config, &source, finding))
+        .flat_map(|finding| crate::findings::api::profile::aliases(config, &source, finding))
         .collect::<Vec<_>>();
     findings.extend(aliases);
-    super::policy_context(&config.policy, &mut findings);
+    policy_context(&config.policy, &mut findings);
     PracticeProjection { findings }
 }
 

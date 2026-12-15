@@ -7,7 +7,6 @@ use crate::config::LensConfig;
 pub(crate) mod capture;
 mod graph;
 mod joins;
-pub(crate) mod rows;
 mod rustdoc;
 
 pub(super) fn produce(config: &LensConfig) -> Result<Value> {

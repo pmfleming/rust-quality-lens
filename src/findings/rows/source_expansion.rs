@@ -4,7 +4,7 @@ use crate::measurement::field::{count, each, optional, text};
 use crate::schema::{ExpansionSummary, GeneratedDeclaration, MacroExpansion};
 use serde_json::Value;
 
-pub(crate) fn add(data: &Value, rows: &mut Rows) {
+pub(super) fn add(data: &Value, rows: &mut Rows) {
     let summary = &data["summary"];
     rows.add(vec![ExpansionSummary {
         backend: text(&data["backend"]),

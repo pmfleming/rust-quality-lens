@@ -1,4 +1,5 @@
-//! Typed finding and practice-check rows, and their policy semantics.
+//! Typed finding and practice-check rows, their policy semantics, and the
+//! projection of every document producer's output into typed rows.
 use crate::config::{LensConfig, PolicyWaiver};
 use crate::measurement::Rows;
 use crate::schema::{
@@ -6,6 +7,12 @@ use crate::schema::{
     LintSelection, PracticeCheck, PracticeMetric, PracticeSummary,
 };
 use serde_json::{Map, Value, json};
+
+mod balance_risk;
+mod practices;
+mod semantic_api;
+mod source_expansion;
+mod testing_policy;
 
 /// Fields promoted to typed columns; everything else becomes display detail.
 const COLUMNS: &[&str] = &[
@@ -188,15 +195,15 @@ pub(crate) fn projected_rows(
     match tool {
         "practices" | "practices-slow" => practice_rows(config, fingerprint, document, &mut rows),
         "api-health" => api_rows(config, fingerprint, document, &mut rows),
-        "semantic-api" => crate::producers::semantic_api::rows::add(&document["data"], &mut rows),
-        "source-expansion" => crate::semantic::expansion::rows::add(&document["data"], &mut rows),
+        "semantic-api" => semantic_api::add(&document["data"], &mut rows),
+        "source-expansion" => source_expansion::add(&document["data"], &mut rows),
         "balance-risk" => {
             rows.add(source_findings(config, tool, document));
-            crate::balance_risk::rows::add(&document["data"], &mut rows);
+            balance_risk::add(&document["data"], &mut rows);
         }
         "test-quality" => {
             rows.add(source_findings(config, tool, document));
-            crate::testing_policy::rows::add(&document["data"], &mut rows);
+            testing_policy::add(&document["data"], &mut rows);
         }
         _ => {}
     }
@@ -204,7 +211,7 @@ pub(crate) fn projected_rows(
 }
 
 fn practice_rows(config: &LensConfig, fingerprint: &Value, document: &Value, rows: &mut Rows) {
-    let projection = super::practices::project(config, Some(document));
+    let projection = practices::project(config, Some(document));
     let checks = document["data"]["checks"]
         .as_array()
         .cloned()
