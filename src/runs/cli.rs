@@ -42,7 +42,11 @@ pub(crate) fn run(action: Option<RunsAction>) -> Result<()> {
                     "`SELECT name, columns FROM schema_object` lists the run-history tables and their columns",
                 )
             })?;
-            crate::commands::print_json(&serde_json::Value::Array(rows))
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::Value::Array(rows))?
+            );
+            Ok(())
         }
         RunsAction::Report { project } => {
             mark_abandoned(&store);
