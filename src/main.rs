@@ -8,7 +8,6 @@ use clap::Parser;
 mod adoption;
 mod balance_risk;
 mod calibration;
-mod catalog;
 mod cli;
 mod clock;
 mod command_runner;

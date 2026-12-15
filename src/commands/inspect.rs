@@ -1,9 +1,11 @@
 use anyhow::Result;
 
 use super::{print_json, write_report};
-use crate::catalog::print_catalog;
 use crate::cli::Commands;
 use crate::config::{LensConfig, config_schema};
+use catalog::print_catalog;
+
+mod catalog;
 
 pub(super) fn run(command: Commands) -> Result<()> {
     match command {

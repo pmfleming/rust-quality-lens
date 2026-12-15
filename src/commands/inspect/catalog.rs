@@ -2,7 +2,7 @@ use crate::{config::LensConfig, tool::MeasureTool};
 use anyhow::Result;
 use serde_json::{Value, json};
 
-pub(crate) fn print_catalog(config: &LensConfig) -> Result<()> {
+pub(super) fn print_catalog(config: &LensConfig) -> Result<()> {
     let file = crate::store::FILE_NAME;
     let tasks: Vec<Value> = task_definitions()
         .into_iter()
@@ -38,7 +38,7 @@ pub(crate) fn print_catalog(config: &LensConfig) -> Result<()> {
             ],
             "tasks": tasks,
             "design_review_rubric": crate::design_review::rubric(),
-            "blocking_rule_contracts": serde_json::from_str::<Value>(include_str!("../contracts/blocking-rules.json"))?
+            "blocking_rule_contracts": serde_json::from_str::<Value>(include_str!("../../../contracts/blocking-rules.json"))?
         }))?
     );
     Ok(())
