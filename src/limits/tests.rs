@@ -17,7 +17,10 @@ fn limit(id: &str) -> Result<&'static super::Limit> {
 #[test]
 fn the_standard_holds_the_agreed_limits() {
     let standard = |id| find(id).map(|limit| (limit.standard, limit.strength, limit.bound));
-    use {Bound::*, Strength::*};
+    use {
+        Bound::{Max, Min},
+        Strength::{Soft, Strong},
+    };
     assert_eq!(
         standard("max_function_hotspot_score"),
         Some((70.0, Strong, Max))

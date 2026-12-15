@@ -156,7 +156,10 @@ impl<'a> Reuse<'a> {
 /// the fingerprint does not fix, and are always produced; so is
 /// `balance-risk`, which reads files its configuration names.
 pub(crate) fn is_static(config: &LensConfig, tool: &MeasureTool) -> bool {
-    use MeasureTool::*;
+    use MeasureTool::{
+        ApiHealth, ArchitectureRules, Clones, Correctness, EscapeHatches, FunctionRisk, Hotspots,
+        Leverage, Locality, Map, ModuleCohesion, Reliability, TestQuality, TypeHealth,
+    };
     match tool {
         Hotspots | Clones | EscapeHatches | Reliability | ArchitectureRules | ApiHealth
         | FunctionRisk | TestQuality | Correctness | Locality | Leverage | ModuleCohesion | Map => {

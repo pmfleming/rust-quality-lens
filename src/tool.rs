@@ -165,7 +165,10 @@ impl MeasureTool {
 
 #[cfg(test)]
 mod tests {
-    use super::MeasureTool::{self, *};
+    use super::MeasureTool::{
+        self, All, Correctness, CorrectnessRun, Coverage, FunctionRisk, Hotspots, Leverage,
+        Locality, Map, Practices, Static,
+    };
 
     #[test]
     fn selections_follow_the_order_of_all_once_each() {
