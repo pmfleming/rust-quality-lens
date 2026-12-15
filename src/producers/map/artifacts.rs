@@ -157,7 +157,7 @@ impl MapArtifacts {
             .into_iter()
             .find(|tool| {
                 crate::evidence::state_in(evidence, tool, digest).status
-                    != crate::contracts::InputStatus::Missing
+                    != crate::evidence::InputStatus::Missing
             })
             .unwrap_or("correctness-run");
         let correctness_read = stored_read(evidence, correctness_tool, true, digest);
@@ -243,7 +243,7 @@ fn stored_read(
     required: bool,
     digest: &str,
 ) -> ArtifactRead {
-    use crate::contracts::InputStatus;
+    use crate::evidence::InputStatus;
     let state = crate::evidence::state_in(evidence, tool, digest);
     ArtifactRead {
         name: tool,

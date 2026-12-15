@@ -4,10 +4,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::facts::RunContext;
+use crate::measurement::MeasurementConfidence;
 use crate::tool::MeasureTool;
-
-mod evidence;
-pub(crate) use evidence::{InputState, InputStatus, MeasurementConfidence};
 
 /// Artifact completeness: the producer's own confidence or the tool's default
 /// inputs, narrowed by identity resolution and input-fingerprint completeness.

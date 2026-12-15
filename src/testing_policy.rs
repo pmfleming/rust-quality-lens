@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
 
-use crate::{config::LensConfig, contracts::MeasurementConfidence};
+use crate::{config::LensConfig, measurement::MeasurementConfidence};
 use model::{Behavior, Manifest, TestSelector};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -174,7 +174,7 @@ fn contextual_evidence(
     ]
     .into_iter()
     .map(|(tool, limitation)| {
-        use crate::contracts::InputStatus;
+        use crate::evidence::InputStatus;
         let digest = fingerprint["digest"].as_str().unwrap_or_default();
         let status = match crate::evidence::state_in(evidence, tool, digest).status {
             InputStatus::Available => "current",

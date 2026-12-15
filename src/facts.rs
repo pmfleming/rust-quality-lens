@@ -375,7 +375,7 @@ impl RunContext {
         &self,
         source: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let mut confidence: crate::contracts::MeasurementConfidence =
+        let mut confidence: crate::measurement::MeasurementConfidence =
             serde_json::from_value(source)?;
         self.identity_resolution.apply_confidence(&mut confidence);
         Ok(serde_json::to_value(confidence)?)

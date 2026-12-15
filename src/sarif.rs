@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::config::LensConfig;
-use crate::contracts::InputStatus;
+use crate::evidence::InputStatus;
 use crate::evidence::{Evidence, FINDING_TOOLS};
 use crate::schema::Finding;
 use crate::util::write_json;

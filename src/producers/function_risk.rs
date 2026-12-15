@@ -3,7 +3,7 @@ use anyhow::Result;
 use serde_json::json;
 use std::path::Path;
 
-use crate::contracts::InputStatus;
+use crate::evidence::InputStatus;
 use crate::evidence::coverage::Lines;
 use crate::facts::{FunctionFact, RunContext};
 use crate::measurement::{Produced, Rows};

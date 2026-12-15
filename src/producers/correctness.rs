@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::config::LensConfig;
-use crate::contracts::InputStatus;
+use crate::evidence::InputStatus;
 use crate::evidence::coverage;
 use crate::facts::{
     FileFacts, RunContext, TestFact, TestStatus, resolve_dependency, test_statuses,

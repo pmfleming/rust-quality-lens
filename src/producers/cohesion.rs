@@ -35,7 +35,7 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
     let git_available = changes.is_ok();
     let maintenance = maintenance::produce(config, graph);
     let structural = structural::produce(&config.project_root, context);
-    let mut confidence: crate::contracts::MeasurementConfidence =
+    let mut confidence: crate::measurement::MeasurementConfidence =
         serde_json::from_value(cohesion_confidence(context, git_available)?)?;
     inherit_partial(
         &mut confidence,
@@ -121,7 +121,7 @@ fn module_row(
 
 /// Marks `confidence` partial, with `part`'s reasons, when `part` is.
 fn inherit_partial(
-    confidence: &mut crate::contracts::MeasurementConfidence,
+    confidence: &mut crate::measurement::MeasurementConfidence,
     part: &str,
     evidence: &Value,
 ) {
@@ -142,7 +142,7 @@ fn cohesion_confidence(context: &RunContext, git_available: bool) -> Result<Valu
     source["confidence_scope"] = json!("module_cohesion_and_change_entropy");
     source["observed_inputs"]["module_count"] = json!(context.source_facts.len());
     source["observed_inputs"]["git_history"] = json!(git_available);
-    let mut confidence: crate::contracts::MeasurementConfidence = serde_json::from_value(source)?;
+    let mut confidence: crate::measurement::MeasurementConfidence = serde_json::from_value(source)?;
     if !git_available {
         confidence.mark_partial("git history unavailable or malformed");
     }

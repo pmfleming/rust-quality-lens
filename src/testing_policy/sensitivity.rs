@@ -8,7 +8,7 @@ use super::{
     BehaviorReview,
     model::{TestSelector, relative_path, strings, text},
 };
-use crate::{config::LensConfig, contracts::MeasurementConfidence};
+use crate::{config::LensConfig, measurement::MeasurementConfidence};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

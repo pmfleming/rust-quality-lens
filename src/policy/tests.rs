@@ -1,5 +1,5 @@
 use super::{FailPolicy, evaluate, run_check};
-use crate::{config::LensConfig, contracts::InputStatus};
+use crate::{config::LensConfig, evidence::InputStatus};
 use serde_json::json;
 use std::fs;
 

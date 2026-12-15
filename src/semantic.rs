@@ -76,7 +76,7 @@ impl IdentityResolutionSummary {
 
     pub(crate) fn apply_confidence(
         &self,
-        confidence: &mut crate::contracts::MeasurementConfidence,
+        confidence: &mut crate::measurement::MeasurementConfidence,
     ) {
         confidence.insert("semantic_identity", self.to_json());
         if !self.complete {

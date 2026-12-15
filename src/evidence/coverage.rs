@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
-use crate::contracts::{InputState, InputStatus};
+use super::{InputState, InputStatus};
 use crate::schema::{ArtifactInput, CoverageLine, CoverageMetric, ReviewRun};
 use crate::store::Transaction;
 use crate::util::round2;

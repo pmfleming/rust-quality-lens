@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use super::Metric;
-use crate::contracts::InputStatus;
 use crate::evidence::Evidence;
+use crate::evidence::InputStatus;
 use crate::facts::CodeClass;
 use crate::schema::{
     CloneClassSummary, CloneGroup, FunctionHotspot, Halstead, Locality, ModuleHotspot,

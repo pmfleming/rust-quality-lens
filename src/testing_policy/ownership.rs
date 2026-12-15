@@ -4,7 +4,7 @@ use super::{
     BehaviorReview, Observation, finding,
     model::{Behavior, TestSelector},
 };
-use crate::contracts::InputStatus;
+use crate::evidence::InputStatus;
 use crate::schema::{TestCase, TestRun};
 use crate::store::Transaction;
 

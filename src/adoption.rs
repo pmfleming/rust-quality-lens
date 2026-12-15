@@ -334,7 +334,7 @@ fn set(row: &mut AdoptionCapability, status: &str, gate: &str, detail: String) {
 
 /// Whether the slow tool has evidence in which one of its rules executed.
 fn ran(freshness: Freshness, evidence: &Evidence) -> bool {
-    if evidence.state(freshness.tool).status == crate::contracts::InputStatus::Missing {
+    if evidence.state(freshness.tool).status == crate::evidence::InputStatus::Missing {
         return false;
     }
     freshness.rules.is_empty()

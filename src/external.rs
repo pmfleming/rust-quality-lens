@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, fs};
 
 use crate::config::LensConfig;
-use crate::contracts::InputStatus;
 use crate::evidence::Evidence;
+use crate::evidence::InputStatus;
 use crate::measurement::{InputSnapshot, Publication, Rows};
 use crate::schema::{ExternalMetric, ExternalReport, Finding};
 

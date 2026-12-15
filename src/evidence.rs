@@ -1,9 +1,9 @@
 //! Current evidence as read from `lens.db`: per-tool availability and rows.
 use anyhow::Result;
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 use crate::config::LensConfig;
-use crate::contracts::{InputState, InputStatus};
 use crate::schema::{Artifact, ArtifactGap, Finding, PracticeCheck};
 use crate::store::{Store, Table};
 
@@ -19,6 +19,30 @@ pub(crate) const FINDING_TOOLS: [&str; 7] = [
     "practices",
     "practices-slow",
 ];
+
+/// Whether a tool's stored evidence can be used: measured, from the current
+/// inputs, and complete.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum InputStatus {
+    Missing,
+    Stale,
+    Partial,
+    Available,
+}
+
+#[derive(Serialize)]
+pub(crate) struct InputState {
+    pub(crate) status: InputStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
+}
+
+impl InputState {
+    pub(crate) fn new(status: InputStatus, reason: Option<String>) -> Self {
+        Self { status, reason }
+    }
+}
 
 pub(crate) struct Evidence {
     store: Store,

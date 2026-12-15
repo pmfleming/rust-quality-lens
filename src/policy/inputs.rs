@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 
 use super::FailPolicy;
 use crate::config::{ArchitectureConfig, PolicyRuleLevel};
-use crate::contracts::{InputState, InputStatus};
 use crate::evidence::Evidence;
+use crate::evidence::{InputState, InputStatus};
 use crate::tool::MeasureTool;
 
 /// Evidence collected by commands other than `measure`.

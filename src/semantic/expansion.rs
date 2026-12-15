@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use super::{LspClient, absolute_path, analyzer_configuration, analyzer_version, file_uri};
 use crate::config::{LensConfig, SemanticIdentityMode};
-use crate::contracts::MeasurementConfidence;
 use crate::facts::{FileFacts, MacroInvocation, RunContext};
+use crate::measurement::MeasurementConfidence;
 mod generated;
 pub(crate) mod rows;
 
