@@ -15,7 +15,10 @@ pub(crate) fn run(command: Commands) -> Result<()> {
         | Commands::Outcomes(_)
         | Commands::Telemetry(_)
         | Commands::Ingest(_)
-        | Commands::Validate(_) => evidence::run(command),
+        | Commands::Validate(_) => {
+            let (label, result) = evidence::run(command);
+            write_report(result, label)
+        }
         Commands::Catalog(_)
         | Commands::Init(_)
         | Commands::ConfigSchema
