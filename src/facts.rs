@@ -17,7 +17,7 @@ pub(crate) use type_identity::TypeImplIndex;
 #[cfg(test)]
 pub(crate) use graph::module_graph;
 pub(crate) use graph::{ModuleGraph, ModuleInfo, resolve_dependency};
-pub(crate) use helpers::ast_clone_facts_for_files;
+pub(crate) use helpers::{CodeClass, ast_clone_facts_for_files};
 pub(crate) use test_runner::{
     TestStatus, correctness_candidates, correctness_paths, test_statuses,
 };
@@ -57,6 +57,25 @@ pub(crate) struct FileFacts {
     pub(crate) items: FileItems,
     #[serde(flatten)]
     pub(crate) escapes: EscapeFacts,
+    /// The whole file compiles only in test builds (`#![cfg(test)]`).
+    #[serde(default)]
+    pub(crate) test_only_file: bool,
+    /// Outermost items only test builds compile, in line order.
+    #[serde(default)]
+    pub(crate) test_only_spans: Vec<LineSpan>,
+    /// Nonblank, non-comment lines inside `test_only_spans`.
+    #[serde(default)]
+    pub(crate) test_only_nonblank_line_count: usize,
+    /// The file's class, set when its file set is annotated.
+    #[serde(skip)]
+    pub(crate) code_class: CodeClass,
+}
+
+/// Lines `start_line..=end_line` of a file.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub(crate) struct LineSpan {
+    pub(crate) start_line: usize,
+    pub(crate) end_line: usize,
 }
 
 #[cfg(test)]
@@ -81,6 +100,10 @@ impl FileFacts {
             source: SourceMetrics::default(),
             items: FileItems::default(),
             escapes: EscapeFacts::default(),
+            test_only_file: false,
+            test_only_spans: Vec::new(),
+            test_only_nonblank_line_count: 0,
+            code_class: CodeClass::Project,
         }
     }
 }
@@ -141,6 +164,9 @@ pub(crate) struct ModuleFileFact {
     pub(crate) path: String,
     #[serde(default)]
     pub(crate) test_code: bool,
+    /// Declared where only test builds compile it.
+    #[serde(default)]
+    pub(crate) test_only: bool,
     #[serde(default)]
     pub(crate) documentation_hidden: bool,
     #[serde(default)]

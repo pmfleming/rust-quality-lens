@@ -7,6 +7,7 @@ use crate::facts::{AstCloneFact, FileFacts, RunContext, ast_clone_facts_for_file
 use crate::measurement::{Produced, Rows};
 use crate::schema::{CloneGroup, CloneInstance as InstanceRow, CloneSummary, ScoreComponent};
 use crate::util::{normalize_slashes, project_relative_path, round2};
+mod classes;
 mod responsibility;
 use responsibility::module_responsibility_rows;
 mod token;
@@ -99,12 +100,18 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
     groups
         .groups
         .sort_by(|left, right| right.score.total_cmp(&left.score));
-    let summary = duplication_summary(&groups.instances, &context.source_facts);
+    let sources = context.source_facts.iter();
+    let files = classes::Files::new(sources.chain(context.correctness_facts.iter()));
+    classes::mark(&mut groups, &files);
+    let duplicated = token_clone_lines(&groups.instances);
+    let summary = duplication_summary(&duplicated, &context.source_facts);
+    let by_class = classes::summaries(&duplicated, &files, &context.source_facts);
     let mut rows = Rows::default();
     rows.add(groups.groups)
         .add(groups.instances)
         .add(groups.components)
-        .add(vec![summary]);
+        .add(vec![summary])
+        .add(by_class);
     // Unreadable files make the token scan, and so the artifact, partial.
     Ok(if token_confidence["complete"] == true {
         Produced::rows(rows)
@@ -113,8 +120,8 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
     })
 }
 
-/// Nonblank token-clone lines over measured nonblank source lines.
-fn duplication_summary(instances: &[InstanceRow], facts: &[FileFacts]) -> CloneSummary {
+/// The nonblank lines of token-clone members, by path.
+fn token_clone_lines(instances: &[InstanceRow]) -> BTreeSet<(&str, usize)> {
     let mut duplicate_lines = BTreeSet::new();
     for instance in instances
         .iter()
@@ -137,6 +144,14 @@ fn duplication_summary(instances: &[InstanceRow], facts: &[FileFacts]) -> CloneS
             }
         }
     }
+    duplicate_lines
+}
+
+/// Nonblank token-clone lines over measured nonblank source lines.
+fn duplication_summary(
+    duplicate_lines: &BTreeSet<(&str, usize)>,
+    facts: &[FileFacts],
+) -> CloneSummary {
     let source_lines = facts
         .iter()
         .map(|fact| fact.source.source_nonblank_line_count)
@@ -306,13 +321,14 @@ mod tests {
             &super::group("ast", "a".into(), 1.0, 1, 1, String::new()),
             member.path.clone(),
         );
-        let summary =
-            super::duplication_summary(&[member.clone(), member, ast], &context.source_facts);
+        let members = [member.clone(), member, ast];
+        let lines = super::token_clone_lines(&members);
+        let summary = super::duplication_summary(&lines, &context.source_facts);
         assert_eq!(summary.duplicated_line_count, 6);
         assert_eq!(summary.source_nonblank_line_count, 6);
         assert_eq!(summary.duplication_percent, 100.0);
         assert_eq!(
-            super::duplication_summary(&[], &[]).duplication_percent,
+            super::duplication_summary(&Default::default(), &[]).duplication_percent,
             0.0
         );
         Ok(())

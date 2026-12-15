@@ -138,6 +138,7 @@ fn test_modules_mark_their_descendants_in_the_same_package_only() {
             module_key: "a::tests".into(),
             path: "src/a/tests.rs".into(),
             test_code: true,
+            test_only: true,
             documentation_hidden: false,
             documentation_test_scope: false,
             documentation_scope_unknown: false,

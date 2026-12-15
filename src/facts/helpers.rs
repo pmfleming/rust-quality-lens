@@ -11,8 +11,10 @@ use crate::config::LensConfig;
 use crate::facts::{AstCloneFact, FileFacts};
 use crate::util::{absolutize, canonical_or_original, normalize_slashes};
 
+mod classes;
 mod stamp;
 mod targets;
+pub(crate) use classes::CodeClass;
 pub(super) use targets::cargo_targets;
 use targets::{CargoTarget, CargoTargets, target_metadata};
 
@@ -84,8 +86,8 @@ impl<'a> Extraction<'a> {
     }
 }
 
-/// Cargo target identity, documentation scope and test-module findings,
-/// which depend on every file of the set.
+/// Cargo target identity, documentation scope, test-module findings and
+/// code classes, which depend on every file of the set.
 fn annotate(
     config: &LensConfig,
     mut facts: Vec<FileFacts>,
@@ -112,6 +114,7 @@ fn annotate(
     }
     mark_documentation_scopes(&mut facts, &paths);
     mark_test_module_findings(&mut facts);
+    classes::mark(config, &mut facts, &paths);
     facts
 }
 

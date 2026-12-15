@@ -19,6 +19,8 @@ pub(crate) struct ModuleInfo {
     pub(crate) is_entrypoint: bool,
     pub(crate) public_api_count: usize,
     pub(crate) source_nonblank_line_count: usize,
+    /// `project`, `inline_tests` or `external_tests`.
+    pub(crate) code_class: &'static str,
 }
 
 impl ModuleInfo {
@@ -119,6 +121,7 @@ fn module_index(facts: &[FileFacts]) -> BTreeMap<String, ModuleInfo> {
                     is_entrypoint: fact.is_entrypoint,
                     public_api_count: fact.graph.public_api_count,
                     source_nonblank_line_count: fact.source.source_nonblank_line_count,
+                    code_class: fact.code_class.as_str(),
                 },
             )
         })

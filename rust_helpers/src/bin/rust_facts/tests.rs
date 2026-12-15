@@ -171,3 +171,22 @@ match input {
         );
     }
 }
+
+/// Items only test builds compile are test-only spans; anything a build
+/// without `test` can compile is not.
+#[test]
+fn test_only_items_are_recorded_as_line_spans() {
+    let source = "fn project() {}\n#[test]\nfn unit() {}\n#[cfg(test)]\nmod tests {\n    fn helper() {}\n    #[test] fn inner() {}\n}\n#[cfg(any(test, feature = \"x\"))]\nfn shared() {}\n#[cfg(not(test))]\nfn production() {}\nstruct S;\nimpl S {\n    #[cfg(test)]\n    fn fixture() {}\n    fn method() {}\n}\n#[cfg(all(test, unix))]\nfn unix_helper() {}\n#[tokio::test]\nasync fn asynchronous() {}\n";
+    let parsed = facts(source);
+    let spans = parsed
+        .test_only_spans
+        .iter()
+        .map(|span| (span.start_line, span.end_line))
+        .collect::<Vec<_>>();
+    assert_eq!(spans, [(2, 3), (4, 8), (15, 16), (19, 20), (21, 22)]);
+    assert!(!parsed.test_only_file);
+    assert_eq!(parsed.test_only_nonblank_line_count, 13);
+    let whole = facts("#![cfg(test)]\nfn helper() {}\n");
+    assert!(whole.test_only_file);
+    assert!(!facts("#![cfg(any(test, doc))]\nfn helper() {}\n").test_only_file);
+}

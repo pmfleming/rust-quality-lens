@@ -1,9 +1,9 @@
 //! The syntax walk that drives fact collection.
-use super::FactVisitor;
 use super::syntax::{
-    declares_types, has_test_attrs, is_raw_memory_api, path_ends_with, path_to_string,
-    type_dependency_string,
+    declares_types, has_test_attrs, is_raw_memory_api, item_attributes, path_ends_with,
+    path_to_string, test_only_attrs, type_dependency_string,
 };
+use super::{FactVisitor, LineSpan};
 use rust_quality_lens_helpers::{
     documentation::{Docs, Inventory},
     halstead,
@@ -20,6 +20,7 @@ impl<'ast> Visit<'ast> for FactVisitor {
 
     fn visit_file(&mut self, file: &'ast syn::File) {
         self.local_macros = rust_quality_lens_helpers::expansion::local_macro_names(file);
+        self.test_only_file = test_only_attrs(&file.attrs);
         let docs = Inventory::collect(file);
         self.documentation_public_api_count = docs.public_api_count;
         self.documentation_documented_public_api_count = docs.documented_public_api_count;
@@ -67,36 +68,12 @@ impl<'ast> Visit<'ast> for FactVisitor {
     }
 
     fn visit_item(&mut self, i: &'ast Item) {
-        self.record_structural_public_api(i);
-        match i {
-            Item::Enum(item) => self.record_enum(item),
-            Item::Fn(item) => return self.visit_function_item(i, item),
-            Item::ForeignMod(item) => self.record_foreign_mod(item),
-            Item::Impl(item) => {
-                self.lexical.enter(
-                    "impl",
-                    item.span(),
-                    &self.current_module_key(),
-                    std::iter::empty(),
-                );
-                self.lexical.generics(&item.generics);
-                self.record_impl(item);
-                visit::visit_item(self, i);
-                self.lexical.leave();
-                return;
-            }
-            Item::Macro(item) => self.record_item_macro(item),
-            Item::Mod(item) => return self.visit_module_item(i, item),
-            Item::Static(item) => self.record_static(item),
-            Item::Struct(item) => self.record_struct(item),
-            Item::Trait(item) => self.record_trait(item),
-            Item::Union(item) => {
-                self.bump_escape("union", item.union_token.span);
-            }
-            Item::Use(item) => self.record_use(item),
-            _ => {}
+        let test_only = test_only_attrs(item_attributes(i));
+        if test_only {
+            self.enter_test_only(i.span());
         }
-        visit::visit_item(self, i);
+        self.visit_item_kind(i);
+        self.test_only_depth -= usize::from(test_only);
     }
 
     fn visit_impl_item_fn(&mut self, method: &'ast ImplItemFn) {
@@ -222,6 +199,50 @@ impl<'ast> Visit<'ast> for FactVisitor {
 }
 
 impl FactVisitor {
+    /// Records `span` as test-only unless a test-only item encloses it.
+    pub(super) fn enter_test_only(&mut self, span: proc_macro2::Span) {
+        if self.test_only_depth == 0 {
+            self.test_only_spans.push(LineSpan {
+                start_line: span.start().line,
+                end_line: span.end().line,
+            });
+        }
+        self.test_only_depth += 1;
+    }
+
+    fn visit_item_kind(&mut self, i: &Item) {
+        self.record_structural_public_api(i);
+        match i {
+            Item::Enum(item) => self.record_enum(item),
+            Item::Fn(item) => return self.visit_function_item(i, item),
+            Item::ForeignMod(item) => self.record_foreign_mod(item),
+            Item::Impl(item) => {
+                self.lexical.enter(
+                    "impl",
+                    item.span(),
+                    &self.current_module_key(),
+                    std::iter::empty(),
+                );
+                self.lexical.generics(&item.generics);
+                self.record_impl(item);
+                visit::visit_item(self, i);
+                self.lexical.leave();
+                return;
+            }
+            Item::Macro(item) => self.record_item_macro(item),
+            Item::Mod(item) => return self.visit_module_item(i, item),
+            Item::Static(item) => self.record_static(item),
+            Item::Struct(item) => self.record_struct(item),
+            Item::Trait(item) => self.record_trait(item),
+            Item::Union(item) => {
+                self.bump_escape("union", item.union_token.span);
+            }
+            Item::Use(item) => self.record_use(item),
+            _ => {}
+        }
+        visit::visit_item(self, i);
+    }
+
     pub(super) fn visit_function_item(&mut self, item: &Item, function: &ItemFn) {
         self.lexical.enter(
             "function",

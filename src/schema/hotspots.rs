@@ -34,6 +34,9 @@ pub(crate) struct ModuleHotspot {
     pub(crate) parse_status: String,
     pub(crate) syntax_backend: String,
     pub(crate) syntax_error_count: usize,
+    /// `project`, `inline_tests` or `external_tests`: the file's class. A
+    /// file that mixes project code and an inline test module is project code.
+    pub(crate) code_class: String,
 }
 
 impl Table for ModuleHotspot {
@@ -65,6 +68,9 @@ pub(crate) struct FunctionHotspot {
     /// Comma-separated signal labels.
     pub(crate) signals: String,
     pub(crate) syntax_backend: String,
+    /// `project`, `inline_tests` or `external_tests`: the class of the
+    /// function's lines.
+    pub(crate) code_class: String,
 }
 
 impl Table for FunctionHotspot {
@@ -103,6 +109,9 @@ pub(crate) struct Halstead {
     pub(crate) volume: f64,
     pub(crate) difficulty: Option<f64>,
     pub(crate) effort: Option<f64>,
+    /// `project`, `inline_tests` or `external_tests`: the class of the
+    /// function, or of the file for a `module` row.
+    pub(crate) code_class: String,
 }
 
 impl Table for Halstead {
@@ -114,9 +123,11 @@ impl Halstead {
         kind: &str,
         path: &str,
         subject: &str,
+        code_class: &str,
         metrics: &crate::facts::HalsteadMetrics,
     ) -> Self {
         Self {
+            code_class: code_class.into(),
             kind: kind.into(),
             path: path.into(),
             subject: subject.into(),

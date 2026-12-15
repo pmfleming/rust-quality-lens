@@ -272,6 +272,39 @@ pub(super) fn has_test_attrs(attrs: &[Attribute]) -> bool {
     })
 }
 
+/// Whether attributes make their item compile only in test builds: a
+/// test-function attribute, or a `#[cfg]` that requires `test`. Anything that
+/// can compile without `test`, such as `#[cfg(any(test, feature = "x"))]` or
+/// `#[cfg(not(test))]`, is not test-only.
+pub(super) fn test_only_attrs(attrs: &[Attribute]) -> bool {
+    rust_quality_lens_helpers::documentation::test_only(attrs)
+        || attrs
+            .iter()
+            .any(|attr| is_test_attribute(&path_to_string(attr.path())))
+}
+
+/// The outer attributes of an item.
+pub(super) fn item_attributes(item: &Item) -> &[Attribute] {
+    match item {
+        Item::Const(item) => &item.attrs,
+        Item::Enum(item) => &item.attrs,
+        Item::ExternCrate(item) => &item.attrs,
+        Item::Fn(item) => &item.attrs,
+        Item::ForeignMod(item) => &item.attrs,
+        Item::Impl(item) => &item.attrs,
+        Item::Macro(item) => &item.attrs,
+        Item::Mod(item) => &item.attrs,
+        Item::Static(item) => &item.attrs,
+        Item::Struct(item) => &item.attrs,
+        Item::Trait(item) => &item.attrs,
+        Item::TraitAlias(item) => &item.attrs,
+        Item::Type(item) => &item.attrs,
+        Item::Union(item) => &item.attrs,
+        Item::Use(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
 pub(super) fn is_test_attribute(path: &str) -> bool {
     let tail = path.rsplit("::").next().unwrap_or(path);
     matches!(

@@ -101,9 +101,19 @@ struct ModuleFileFact {
     path: String,
     line: usize,
     test_code: bool,
+    /// Declared where only test builds compile it (`#[cfg(test)] mod x;`, or
+    /// inside a test-only item or file).
+    test_only: bool,
     documentation_hidden: bool,
     documentation_test_scope: bool,
     documentation_scope_unknown: bool,
+}
+
+/// Lines `start_line..=end_line` of the file.
+#[derive(Clone, Copy, Serialize)]
+struct LineSpan {
+    start_line: usize,
+    end_line: usize,
 }
 
 #[derive(Serialize)]
@@ -161,6 +171,12 @@ struct FactVisitor {
     documentation_limitations: Vec<String>,
     safety_limitations: Vec<String>,
     has_inline_tests: bool,
+    /// The whole file compiles only in test builds (`#![cfg(test)]`).
+    test_only_file: bool,
+    /// Outermost items that compile only in test builds, in line order.
+    test_only_spans: Vec<LineSpan>,
+    /// Nonblank, non-comment lines inside `test_only_spans`.
+    test_only_nonblank_line_count: usize,
     source_line_count: usize,
     source_nonblank_line_count: usize,
     source_comment_line_count: usize,
@@ -179,6 +195,9 @@ struct FactVisitor {
     rationales: Option<Rationales>,
     #[serde(skip)]
     test_scope_depth: usize,
+    /// How many test-only items enclose the visit.
+    #[serde(skip)]
+    test_only_depth: usize,
     #[serde(skip)]
     block_depth: usize,
     #[serde(skip)]

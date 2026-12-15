@@ -298,6 +298,7 @@ path = "tests/integration.rs"
             module_key: "tests".to_string(),
             path: linked_test.to_string_lossy().to_string(),
             test_code: true,
+            test_only: true,
             documentation_hidden: false,
             documentation_test_scope: false,
             documentation_scope_unknown: false,

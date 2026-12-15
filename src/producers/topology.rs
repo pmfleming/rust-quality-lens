@@ -49,6 +49,7 @@ pub(super) fn locality(context: &RunContext) -> Produced {
                 locality_risk: round2(risk),
                 locality_score: round2(100.0 - risk),
                 signals: signals.into(),
+                code_class: module.code_class.into(),
             }
         },
     )

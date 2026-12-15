@@ -60,8 +60,13 @@ fn hotspot_rows(fact: &FileFacts, sink: &mut Sink<'_>) {
     let module = module_row(fact, &terms);
     sink.components.extend(module_components(&module, &terms));
     if let Some(metrics) = &fact.source.halstead {
-        sink.halstead
-            .push(Halstead::new("module", &module.path, &module.path, metrics));
+        sink.halstead.push(Halstead::new(
+            "module",
+            &module.path,
+            &module.path,
+            &module.code_class,
+            metrics,
+        ));
     }
     sink.modules.push(module);
     for function in &fact.items.functions {
@@ -72,6 +77,7 @@ fn hotspot_rows(fact: &FileFacts, sink: &mut Sink<'_>) {
                 "function",
                 &row.path,
                 &row.qualified_name,
+                &row.code_class,
                 metrics,
             ));
         }
@@ -159,6 +165,10 @@ fn function_row(fact: &FileFacts, function: &FunctionFact, score: Option<f64>) -
             "tree-sitter-rust fallback".into()
         },
         syntax_backend: fact.syntax_backend.clone(),
+        code_class: fact
+            .class_of_lines(function.start_line, function.end_line)
+            .as_str()
+            .into(),
     }
 }
 
@@ -318,6 +328,7 @@ fn base_module_row(fact: &FileFacts) -> ModuleHotspot {
         parse_status: fact.parse_status.clone(),
         syntax_backend: fact.syntax_backend.clone(),
         syntax_error_count: fact.syntax_error_count,
+        code_class: fact.code_class.as_str().into(),
         ..ModuleHotspot::default()
     }
 }

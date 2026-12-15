@@ -6,8 +6,8 @@ use super::syntax::{
     span_start_line, target_kind_for_path,
 };
 use super::{
-    DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, LocationFact, QualityFinding,
-    TestFact,
+    DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, LineSpan, LocationFact,
+    QualityFinding, TestFact,
 };
 use proc_macro2::Span;
 use quote::ToTokens;
@@ -76,6 +76,7 @@ impl FactVisitor {
             self.documentation_limitations
                 .push("documentation inventory unavailable without a parsed file".into());
         }
+        self.count_test_only_lines();
         self.syntax_backend = if parse_status == "ok" { "syn" } else { "text" }.to_string();
         self.parse_status = parse_status;
         self.source_metrics_available = true;
@@ -83,6 +84,34 @@ impl FactVisitor {
         self.rationales = None;
         self.module_stack = Vec::new();
         self
+    }
+
+    /// Merges nested and overlapping test-only spans, then counts the
+    /// nonblank, non-comment lines they hold, as the file's source lines are
+    /// counted.
+    fn count_test_only_lines(&mut self) {
+        self.test_only_spans
+            .sort_by_key(|span| (span.start_line, span.end_line));
+        let mut merged: Vec<LineSpan> = Vec::new();
+        for span in self.test_only_spans.drain(..) {
+            match merged.last_mut() {
+                Some(last) if span.start_line <= last.end_line => {
+                    last.end_line = last.end_line.max(span.end_line);
+                }
+                _ => merged.push(span),
+            }
+        }
+        self.test_only_nonblank_line_count = merged
+            .iter()
+            .flat_map(|span| {
+                let lines = self.source_lines.iter();
+                lines
+                    .skip(span.start_line.saturating_sub(1))
+                    .take((span.end_line + 1).saturating_sub(span.start_line.max(1)))
+            })
+            .filter(|line| !line.trim().is_empty() && !line.trim().starts_with("//"))
+            .count();
+        self.test_only_spans = merged;
     }
 
     pub(super) fn bump_escape(&mut self, kind: &str, span: Span) {

@@ -3,7 +3,7 @@
 use super::syntax::{
     child_module_key, collect_use_tree, has_test_attrs, impl_type_path, is_public,
     is_test_generating_macro, module_file_path, path_ends_with, path_to_string,
-    returns_container_ref, span_line_span, span_start_line,
+    returns_container_ref, span_line_span, span_start_line, test_only_attrs,
 };
 use super::{FactVisitor, ImplFact, MacroInvocation, ModuleFileFact, TypeFact};
 use proc_macro2::Span;
@@ -124,6 +124,10 @@ impl FactVisitor {
         let mut method_count = 0;
         for method in methods {
             method_count += 1;
+            if test_only_attrs(&method.attrs) {
+                self.enter_test_only(method.span());
+                self.test_only_depth -= 1;
+            }
             if method.sig.unsafety.is_some() {
                 self.bump_escape("unsafe_fn", method.sig.fn_token.span);
                 if item.trait_.is_none() && is_public(&method.vis) {
@@ -314,28 +318,42 @@ impl FactVisitor {
                 &item.attrs,
             )
         {
-            self.module_files.push(ModuleFileFact {
-                module_key,
-                path,
-                line: span_start_line(item.mod_token.span),
-                documentation_scope_unknown: self.documentation_scope_unknown
-                    || self.documentation_unknown_depth > 0
-                    || rust_quality_lens_helpers::documentation::scope_unknown(&item.attrs),
-                documentation_test_scope: self.documentation_test_scope
-                    || self.documentation_test_depth > 0
-                    || rust_quality_lens_helpers::documentation::test_only(&item.attrs),
-                documentation_hidden: self.documentation_hidden
-                    || self.documentation_hidden_depth > 0
-                    || Docs::from_attrs(&item.attrs).hidden,
-                test_code: has_test_attrs(&item.attrs)
-                    || self
-                        .module_stack
-                        .iter()
-                        .any(|module| matches!(module.as_str(), "test" | "tests")),
-            });
+            let fact = self.module_file_fact(item, module_key, path);
+            self.module_files.push(fact);
         }
         if item.ident == "tests" {
             self.has_inline_tests = true;
+        }
+    }
+
+    /// A declaration of `item`, mounting `path`, in the current scope.
+    fn module_file_fact(
+        &self,
+        item: &syn::ItemMod,
+        module_key: String,
+        path: String,
+    ) -> ModuleFileFact {
+        ModuleFileFact {
+            module_key,
+            path,
+            line: span_start_line(item.mod_token.span),
+            documentation_scope_unknown: self.documentation_scope_unknown
+                || self.documentation_unknown_depth > 0
+                || rust_quality_lens_helpers::documentation::scope_unknown(&item.attrs),
+            documentation_test_scope: self.documentation_test_scope
+                || self.documentation_test_depth > 0
+                || rust_quality_lens_helpers::documentation::test_only(&item.attrs),
+            documentation_hidden: self.documentation_hidden
+                || self.documentation_hidden_depth > 0
+                || Docs::from_attrs(&item.attrs).hidden,
+            test_code: has_test_attrs(&item.attrs)
+                || self
+                    .module_stack
+                    .iter()
+                    .any(|module| matches!(module.as_str(), "test" | "tests")),
+            test_only: self.test_only_file
+                || self.test_only_depth > 0
+                || test_only_attrs(&item.attrs),
         }
     }
 

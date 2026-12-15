@@ -22,6 +22,9 @@ pub(crate) struct CloneGroup {
     pub(crate) is_entrypoint: Option<bool>,
     pub(crate) max_public_api_count: Option<usize>,
     pub(crate) max_function_count: Option<usize>,
+    /// `project`, `inline_tests` or `external_tests`: project code when any
+    /// member is, otherwise the strictest class among its members.
+    pub(crate) code_class: String,
 }
 
 impl Table for CloneGroup {
@@ -51,6 +54,9 @@ pub(crate) struct CloneInstance {
     pub(crate) type_shapes: Option<String>,
     pub(crate) impl_shapes: Option<String>,
     pub(crate) dependencies: Option<String>,
+    /// `project`, `inline_tests` or `external_tests`: the class of the
+    /// member's lines, or of its file when it has none.
+    pub(crate) code_class: String,
 }
 
 impl Table for CloneInstance {
@@ -68,6 +74,22 @@ pub(crate) struct CloneSummary {
 
 impl Table for CloneSummary {
     const NAME: &'static str = "clone_summary";
+}
+
+/// Token-clone duplication within one class of code: its nonblank lines in
+/// token clones over its nonblank source lines. Each line takes the class of
+/// the code it lies in, so the classes' counts add up to the summary's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct CloneClassSummary {
+    /// `project`, `inline_tests` or `external_tests`.
+    pub(crate) code_class: String,
+    pub(crate) duplicated_line_count: usize,
+    pub(crate) source_nonblank_line_count: usize,
+    pub(crate) duplication_percent: f64,
+}
+
+impl Table for CloneClassSummary {
+    const NAME: &'static str = "clone_class_summary";
 }
 
 /// Escape-hatch totals for one source file with at least one escape.

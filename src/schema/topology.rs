@@ -22,6 +22,8 @@ pub(crate) struct Locality {
     pub(crate) locality_risk: f64,
     pub(crate) locality_score: f64,
     pub(crate) signals: String,
+    /// `project`, `inline_tests` or `external_tests`: the module file's class.
+    pub(crate) code_class: String,
 }
 
 impl Table for Locality {

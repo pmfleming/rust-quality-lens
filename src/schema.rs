@@ -19,7 +19,8 @@ mod types;
 pub(crate) use adoption::AdoptionCapability;
 pub(crate) use balance::{BalanceFunction, BalancePair, BalanceSummary};
 pub(crate) use clones::{
-    CloneGroup, CloneInstance, CloneSummary, EscapeCount, EscapeHatch, EscapeLocation,
+    CloneClassSummary, CloneGroup, CloneInstance, CloneSummary, EscapeCount, EscapeHatch,
+    EscapeLocation,
 };
 pub(crate) use cohesion::{
     CoChange, CohesionSummary, MaintenanceWindow, ModuleAuthor, ModuleCohesion, ModuleOwnership,
@@ -265,6 +266,7 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<CloneGroup>(),
     TableSpec::of::<CloneInstance>(),
     TableSpec::of::<CloneSummary>(),
+    TableSpec::of::<CloneClassSummary>(),
     TableSpec::of::<EscapeHatch>(),
     TableSpec::of::<EscapeCount>(),
     TableSpec::of::<EscapeLocation>(),
