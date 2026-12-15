@@ -65,16 +65,11 @@ pub(crate) fn ingest(config: &LensConfig, adapter: &str, input: &Path) -> Result
     );
     let snapshot =
         InputSnapshot::recorded(document["input_fingerprint"].clone(), &config.project_root);
-    let store = crate::store::Store::open(&config.output_dir)?;
-    store.transaction(|transaction| {
-        crate::measurement::publish_in(
-            transaction,
-            config,
-            &snapshot,
-            &Publication::rows(tool(adapter), confidence, rows),
-        )
-    })?;
-    Ok(store.path().to_path_buf())
+    crate::measurement::publish_recorded(
+        config,
+        &snapshot,
+        &Publication::rows(tool(adapter), confidence, rows),
+    )
 }
 
 fn validate(adapter: &str, document: &Value) -> Result<()> {

@@ -160,15 +160,10 @@ fn measure_tools(
         let publication = Publication::from_produced(tool, config, context, produced)?;
         let confidence = publication.confidence.clone().unwrap_or_default();
         measured.complete &= confidence["complete"] != false;
+        let projected = publication.projected_rows(config, &context.snapshot.fingerprint);
         let mut rows = publication.rows;
-        if let Some(document) = &publication.document {
-            let tool = &publication.tool;
-            rows.extend(crate::findings::rows::projected_rows(
-                config,
-                &context.snapshot.fingerprint,
-                tool,
-                document,
-            ));
+        if let Some(projected) = projected {
+            rows.extend(projected);
         }
         comparison::collect_ids(&rows.json(), &mut measured.finding_ids);
         rows.retain(&|row| row_matches_changed_file(&config.project_root, row, changed_keys));

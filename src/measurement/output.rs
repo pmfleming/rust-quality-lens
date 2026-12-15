@@ -133,6 +133,18 @@ impl Publication {
         }
     }
 
+    /// The rows a document producer's output projects to, judged against the
+    /// inputs `fingerprint` describes; `None` for a typed producer.
+    pub(crate) fn projected_rows(&self, config: &LensConfig, fingerprint: &Value) -> Option<Rows> {
+        let document = self.document.as_ref()?;
+        Some(crate::findings::rows::projected_rows(
+            config,
+            fingerprint,
+            &self.tool,
+            document,
+        ))
+    }
+
     /// Typed rows with the artifact's final confidence.
     pub(crate) fn rows(tool: String, confidence: Value, rows: Rows) -> Self {
         Self {
@@ -159,9 +171,8 @@ pub(crate) fn publish_in(
             .publish(transaction, tool)?;
     }
     publication.rows.insert(transaction, tool)?;
-    if let Some(document) = &publication.document {
-        crate::findings::rows::projected_rows(config, &snapshot.fingerprint, tool, document)
-            .insert(transaction, tool)?;
+    if let Some(projected) = publication.projected_rows(config, &snapshot.fingerprint) {
+        projected.insert(transaction, tool)?;
     }
     publishing.detail(format!("{} rows", transaction.digest(tool).0));
     drop(publishing);
@@ -197,6 +208,18 @@ pub(crate) fn publish(
             .iter()
             .try_for_each(|publication| publish_in(transaction, config, snapshot, publication))
     })?;
+    Ok(store.path().to_path_buf())
+}
+
+/// Publishes one tool's rows judged against a snapshot that is not rechecked,
+/// such as the one an imported report records.
+pub(crate) fn publish_recorded(
+    config: &LensConfig,
+    snapshot: &InputSnapshot,
+    publication: &Publication,
+) -> Result<std::path::PathBuf> {
+    let store = crate::store::Store::open(&config.output_dir)?;
+    store.transaction(|transaction| publish_in(transaction, config, snapshot, publication))?;
     Ok(store.path().to_path_buf())
 }
 
