@@ -322,9 +322,16 @@ pub(crate) struct RunContext {
     pub(crate) correctness_facts: Arc<[FileFacts]>,
     pub(crate) correctness_paths: Vec<String>,
     pub(crate) identity_resolution: IdentityResolutionSummary,
+    /// The tools whose inputs were prepared.
+    prepared: Vec<MeasureTool>,
 }
 
 impl RunContext {
+    /// Whether this context holds what `tool` reads.
+    pub(crate) fn prepared_for(&self, tool: &MeasureTool) -> bool {
+        self.prepared.contains(tool)
+    }
+
     pub(crate) fn type_impl_index(&self) -> &TypeImplIndex {
         self.type_impls
             .get_or_init(|| TypeImplIndex::new(&self.source_facts))
@@ -444,6 +451,7 @@ impl RunContext {
             correctness_facts: correctness.facts,
             correctness_paths: correctness.paths,
             identity_resolution,
+            prepared: tools.to_vec(),
         })
     }
 }

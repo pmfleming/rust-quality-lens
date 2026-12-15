@@ -130,6 +130,9 @@ pub(crate) struct EnforceArgs {
     /// and require their own current evidence; this is not a full-project quality pass.
     #[arg(long)]
     pub(crate) practices_only: bool,
+    /// Produce every static tool again, even when its evidence is current.
+    #[arg(long)]
+    pub(crate) no_reuse: bool,
 }
 
 #[derive(Args)]
@@ -141,6 +144,11 @@ pub(crate) struct MeasureArgs {
     pub(crate) tools: Vec<MeasureTool>,
     #[arg(long)]
     pub(crate) config: Option<PathBuf>,
+    /// Produce every tool again. Without it, a static tool whose evidence
+    /// is complete and was produced from the same inputs, rqlens build and
+    /// evidence of other tools is reused, not measured again.
+    #[arg(long)]
+    pub(crate) no_reuse: bool,
 }
 
 #[derive(Args)]

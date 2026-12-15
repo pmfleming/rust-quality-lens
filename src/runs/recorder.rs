@@ -88,7 +88,7 @@ pub(crate) fn start(command: &str) {
         started_at: crate::clock::rfc3339(now),
         status: "running".into(),
         rqlens_version: env!("CARGO_PKG_VERSION").into(),
-        rqlens_build: build_identity(),
+        rqlens_build: crate::util::build_identity().to_string(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         host: hostname::get()
@@ -379,23 +379,6 @@ fn arguments() -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Distinguishes builds of one version by the executable's size and
-/// modification time.
-fn build_identity() -> String {
-    std::env::current_exe()
-        .and_then(std::fs::metadata)
-        .map(|metadata| {
-            let modified = metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|age| age.as_nanos())
-                .unwrap_or_default();
-            crate::util::stable_hash(&format!("{}\0{modified}", metadata.len()))
-        })
-        .unwrap_or_else(|_| "unknown".into())
 }
 
 #[cfg(test)]

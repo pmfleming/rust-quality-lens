@@ -110,6 +110,39 @@ impl Table for ArtifactInput {
     const NAME: &'static str = "artifact_input";
 }
 
+/// What a `measure` publication was produced from besides its input
+/// fingerprint, so that a later run can tell whether it is still current.
+/// Not part of the tool's row digest.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ArtifactBasis {
+    /// Digest of the tool's rows, as run history records it.
+    pub(crate) rows_digest: String,
+    /// The rqlens executable that produced them.
+    pub(crate) generator_build: String,
+    /// What the tool read outside the fingerprint: rust-analyzer and its
+    /// surroundings, Git's version and configuration; `None` when unknown.
+    pub(crate) environment_digest: Option<String>,
+    /// Whether the evidence may be reused: a static tool whose every read
+    /// of other tools' evidence is recorded in `evidence_read`.
+    pub(crate) reusable: bool,
+}
+
+impl Table for ArtifactBasis {
+    const NAME: &'static str = "artifact_basis";
+}
+
+/// Another tool's evidence that a publication read, with the digest of its
+/// rows at the time; `None` when that tool had no evidence.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct EvidenceRead {
+    pub(crate) evidence: String,
+    pub(crate) rows_digest: Option<String>,
+}
+
+impl Table for EvidenceRead {
+    const NAME: &'static str = "evidence_read";
+}
+
 /// One finding from any producer. `detail` holds rule-specific fields as
 /// JSON for display only; policy, SARIF and scoring never read it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -212,6 +245,8 @@ pub(crate) const TABLES: &[TableSpec] = &[
     TableSpec::of::<Artifact>(),
     TableSpec::of::<ArtifactGap>(),
     TableSpec::of::<ArtifactInput>(),
+    TableSpec::of::<ArtifactBasis>(),
+    TableSpec::of::<EvidenceRead>(),
     TableSpec::of::<Finding>(),
     TableSpec::of::<PracticeCheck>(),
     TableSpec::of::<PolicyOutcome>(),

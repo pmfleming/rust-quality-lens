@@ -269,6 +269,27 @@ pub(crate) fn stable_hash(value: &str) -> String {
     format!("{:016x}", fnv1a(FNV_SEED, value.as_bytes()))
 }
 
+/// Tells builds of one rqlens version apart by the executable's size and
+/// modification time, so a rebuilt executable is another build; `unknown`
+/// when the executable cannot be found.
+pub(crate) fn build_identity() -> &'static str {
+    static IDENTITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    IDENTITY.get_or_init(|| {
+        env::current_exe()
+            .and_then(fs::metadata)
+            .map(|metadata| {
+                let modified = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|age| age.as_nanos())
+                    .unwrap_or_default();
+                stable_hash(&format!("{}\0{modified}", metadata.len()))
+            })
+            .unwrap_or_else(|_| "unknown".into())
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn write_preserving_mtime(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     let modified = fs::metadata(path)?.modified()?;

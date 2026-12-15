@@ -6,6 +6,8 @@ Map modules are emitted in Cargo-qualified identity order. For each module, depe
 
 Semantic `cache_hit` and `duration_ms` describe execution, not a different semantic result. They remain in the native cache/diagnostic state and are written to stderr as `semantic identity execution: ...`; they are no longer included in the artifact's semantic summary. Consumers previously reading these optional JSON properties should use the execution log. Resolution counts, availability, backend, completeness, reasons and analyzer version remain on the wire and must compare normally. This does not hide cold/warm disagreements in resolution.
 
+`measure` relies on this guarantee to reuse a static tool's current evidence instead of producing it again (`docs/evidence-pipeline.md`): it does so only for complete evidence from the same complete input fingerprint, rqlens build, analyzer and Git surroundings, and rows of the other tools' evidence it read. A comparison of two productions must therefore pass `--no-reuse`; without it the second run may leave the first run's rows in place.
+
 `tests/trust.rs` repeats independent CLI processes against a fan-out fixture, preserves edge array order, and proves real source mutations still change evidence. `src/semantic/tests.rs` checks that cold/warm execution telemetry does not alter semantic evidence and that changed unresolved counts do. The live macro/cache integration test remains required.
 
 Run the real-project campaign after building:

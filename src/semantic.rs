@@ -210,6 +210,19 @@ fn cache_key(
     cache::key(config, inputs, facts, candidates)
 }
 
+/// The digest of what identity resolution with the snapshot's `toolchain`
+/// reads besides the project's files and facts, which the input fingerprint
+/// covers: the analyzer, sysroot, environment and Cargo configuration of the
+/// cache key. `None` when the analyzer version or the sysroot is unknown.
+pub(crate) fn surroundings_digest(config: &LensConfig, toolchain: Value) -> Option<String> {
+    if config.identity_resolution == SemanticIdentityMode::Disabled {
+        return Some("disabled".into());
+    }
+    let settings = analyzer_configuration(config, None);
+    let version = analyzer_version(config);
+    cache::surroundings_digest(config, toolchain, version.as_deref(), settings)
+}
+
 /// Starts rust-analyzer and resolves every candidate before one deadline.
 fn analyze(
     config: &LensConfig,

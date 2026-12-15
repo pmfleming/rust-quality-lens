@@ -48,6 +48,13 @@ impl Occupancy {
         Ok(())
     }
 
+    /// Whether `tool` has rows in any table.
+    pub(super) fn holds(&self, connection: &Connection, tool: &str) -> Result<bool> {
+        let sql = "SELECT 1 FROM \"tool_table\" WHERE tool = ?1 LIMIT 1";
+        let (_, present) = super::query_values(connection, sql, [tool])?;
+        Ok(!present.is_empty())
+    }
+
     /// Deletes every row `tool` has in any table, and its occupancy.
     pub(super) fn clear(&self, connection: &Connection, tool: &str) -> Result<()> {
         let (_, tables) = super::query_values(

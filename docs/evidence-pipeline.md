@@ -14,7 +14,9 @@ their own `cargo metadata`.
 
 `InputSnapshot` captures toolchain provenance and the quality-input fingerprint
 before extraction. `RunContext` owns that snapshot, the source/test inventories,
-extracted facts, and a lazily initialized module graph. Producers and their
+extracted facts, and a lazily initialized module graph. It is prepared for the
+tools a run produces: Cargo target identities and source or correctness facts
+only when one of them reads facts, semantic identity only when one reads it. Producers and their
 artifact consumers use this same fingerprint rather than independently
 fingerprinting after expensive commands.
 
@@ -125,6 +127,57 @@ input fingerprint, and writers share the output lock.
 
 Review and benchmark commands also validate their snapshot before writing their
 final output. Calibration uses the same batch mechanism.
+
+## Reusing current evidence
+
+`measure` (and the `measure all` of `enforce`) does not produce a tool again
+when its published evidence is current. Producing it again would publish the
+same rows (`contracts/determinism.md`), so the rows, their `measured_at` and
+the rest of the store stay as they are, and the tool is reported as
+`<tool>: complete, reused: measured <time> from the same inputs`. Evidence is
+current when all of these hold:
+
+- the tool is a static re-analysis: hotspots, clones, escape-hatches,
+  reliability, architecture-rules, api-health, type-health with the syntax
+  inventory, function-risk, test-quality, correctness, locality, leverage,
+  module-cohesion and map. Tools that execute the project or observe other
+  programs (coverage, correctness-run, practices, practices-slow, semantic-api,
+  source-expansion, type-health with the rustdoc inventory) and balance-risk,
+  which reads the files its configuration names, are always produced;
+- its artifact is complete, without a `missing`, `stale` or `unsupported` gap,
+  and records the snapshot's complete input fingerprint, which covers the
+  sources, configuration, toolchain, helper and Git state;
+- it was produced by the same rqlens executable (its size and modification
+  time, as run history's `rqlens_build`);
+- for tools that read semantic identity, the same analyzer surroundings as
+  the semantic identity cache key: analyzer version and executable, sysroot,
+  `CARGO*` and `RUST*` environment, Cargo home and Cargo configuration
+  outside the project, analyzer settings and target directory; for
+  module-cohesion and map, which read Git history, the same Git version,
+  effective Git configuration and `GIT_*` environment;
+- every other tool's evidence it read still has the rows it read: the
+  digest of those rows, recorded when it was published, equals the digest of
+  the rows now, whether that tool was reused, published again in this run or
+  not part of it. A tool that reads its own earlier evidence, or evidence
+  without a recorded digest, is never reused.
+
+`artifact_basis` (one row per tool: rows digest, build, surroundings digest,
+whether it may be reused) and `evidence_read` (the other tools' evidence it
+read, with their digests) record this with every publication of `measure`,
+also with `--no-reuse`. They are not part of the tool's row digest.
+Publications made outside `measure`, such as `adoption`, carry no basis, so
+tools reading them are measured again.
+
+Preparation follows the decision: the run first finds the tools it must
+produce (those not current, and those reading evidence an earlier tool of the
+run produces), then builds source facts, correctness facts, Cargo targets and
+semantic identity only for them. A run whose static tools are all current
+extracts no facts at all. The decision is made inside the evidence
+transaction, so no other process publishes between deciding and publishing,
+and the check before publishing still compares the inputs with the snapshot.
+
+`--no-reuse` produces every tool again. Determinism comparisons, which
+compare two productions, use it.
 
 ## Generated semantic identities
 

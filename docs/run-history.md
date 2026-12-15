@@ -90,6 +90,7 @@ phase, tool or child command covered.
 | `helper-build` | helper | `cargo build` of a fact helper whose stamp is missing or stale, or of a configured `rust.helper_manifest` |
 | `source-facts` | files | the source fact pass: helper processes, decoding, annotation |
 | `observation-reused` | the command | a tool used the observation of an identical command an earlier tool in the same process ran on the same inputs, such as the `cargo test` practices ran, instead of starting it again |
+| `evidence-reused` | when the reused evidence was measured | `measure` left the tool's evidence as it was, because it is current (`docs/evidence-pipeline.md`); the tool has no `run_tool` row in that run, since nothing was published |
 | `helper-decode` | helper | decoding one helper process's JSON output |
 | `facts-annotate` | files | Cargo target metadata and documentation scopes of one file set |
 | `semantic-identity` | cache hit or miss | identity resolution, including the two below |

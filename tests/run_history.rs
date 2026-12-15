@@ -167,9 +167,8 @@ fn each_publication_records_project_state_and_policy_outcomes() -> Result<()> {
     let project = Project::library("state-fixture", "pub fn value() -> u8 { 1 }\n")?;
     let directory = tempfile::tempdir()?;
     let db = directory.path().join("runs.db");
-    for _ in 0..2 {
-        record(&project, &db, &["measure", "hotspots"])?;
-    }
+    record(&project, &db, &["measure", "hotspots"])?;
+    record(&project, &db, &["measure", "hotspots", "--no-reuse"])?;
     project.write(
         "src/lib.rs",
         "pub fn value(flag: bool) -> u8 {\n    if flag { 1 } else { 2 }\n}\n",
@@ -207,6 +206,30 @@ fn each_publication_records_project_state_and_policy_outcomes() -> Result<()> {
     assert_eq!(modules, vec![serde_json::json!({"path": "src/lib.rs"})]);
     let policy = history(&db, "SELECT passed FROM run_policy")?;
     assert_eq!(policy, vec![serde_json::json!({"passed": 1})]);
+    Ok(())
+}
+
+#[test]
+fn reused_evidence_is_recorded_as_a_phase_not_a_publication() -> Result<()> {
+    let project = Project::library("reuse-fixture", "pub fn value() -> u8 { 1 }\n")?;
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("runs.db");
+    for _ in 0..2 {
+        record(&project, &db, &["measure", "hotspots"])?;
+    }
+    let tools = history(&db, "SELECT run_id FROM run_tool WHERE tool = 'hotspots'")?;
+    assert_eq!(tools.len(), 1, "the second run published nothing");
+    let reused = history(
+        &db,
+        "SELECT p.tool, p.detail, r.arguments FROM run_phase p JOIN run r USING (run_id) \
+         WHERE p.name = 'evidence-reused'",
+    )?;
+    assert_eq!(reused.len(), 1, "{reused:?}");
+    assert_eq!(reused[0]["tool"], "hotspots");
+    let arguments = reused[0]["arguments"].as_str().unwrap_or_default();
+    assert!(arguments.starts_with("measure hotspots"), "{arguments}");
+    let detail = reused[0]["detail"].as_str().unwrap_or_default();
+    assert!(detail.starts_with("measured "), "{detail}");
     Ok(())
 }
 

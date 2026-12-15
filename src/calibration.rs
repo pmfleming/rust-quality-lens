@@ -178,7 +178,7 @@ fn calibration_config(
 fn calibration_evidence(config: &LensConfig, context: &RunContext) -> Result<Value> {
     let store = crate::store::Store::open(&config.output_dir)?;
     store.transaction(|transaction| {
-        crate::commands::project::measure::measure_into(
+        crate::commands::project::measure::produce_into(
             transaction,
             config,
             context,

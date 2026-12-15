@@ -315,6 +315,8 @@ pub(crate) struct Transaction<'a> {
     digests: std::cell::RefCell<std::collections::BTreeMap<String, (i64, u64)>>,
     /// Which tables hold which tool's rows.
     occupancy: occupancy::Occupancy,
+    /// The tools whose rows were read since [`Self::take_reads`].
+    reads: std::cell::RefCell<std::collections::BTreeSet<String>>,
 }
 
 /// Wall-clock and duration columns: they describe execution, so they are
@@ -334,6 +336,7 @@ impl<'a> Transaction<'a> {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             digests: Default::default(),
             occupancy: Default::default(),
+            reads: Default::default(),
         })
     }
 
@@ -381,18 +384,51 @@ impl<'a> Transaction<'a> {
             *hash = fnv1a(*hash, b"\x1f");
         }
     }
-    /// Deletes every row `tool` previously published, in every table.
+    /// Deletes every row `tool` previously published, in every table; its
+    /// digest restarts from no rows.
     pub(crate) fn clear(&self, tool: &str) -> Result<()> {
-        self.occupancy.clear(self.connection, tool)
+        self.occupancy.clear(self.connection, tool)?;
+        let restarted = (0, crate::util::FNV_SEED);
+        self.digests
+            .borrow_mut()
+            .insert(tool.to_string(), restarted);
+        Ok(())
+    }
+
+    /// Whether `tool`'s rows were cleared or inserted in this transaction,
+    /// so that [`Self::digest`] describes all of them.
+    pub(crate) fn replaced(&self, tool: &str) -> bool {
+        self.digests.borrow().contains_key(tool)
+    }
+
+    /// Whether `tool` has rows in any table.
+    pub(crate) fn holds(&self, tool: &str) -> Result<bool> {
+        self.occupancy.holds(self.connection, tool)
     }
 
     /// Reads rows inside the transaction, seeing writes made so far.
     pub(crate) fn rows<T: Table>(&self, tool: &str) -> Result<Vec<T>> {
+        self.reads.borrow_mut().insert(tool.to_string());
         select(self.connection, Some(tool))
+    }
+
+    /// The tools whose rows [`Self::rows`] read since the last call.
+    pub(crate) fn take_reads(&self) -> std::collections::BTreeSet<String> {
+        self.reads.take()
     }
 
     /// Inserts rows attributed to `tool`.
     pub(crate) fn insert<T: Table>(&self, tool: &str, rows: &[T]) -> Result<()> {
+        self.insert_rows(tool, rows, true)
+    }
+
+    /// Inserts rows attributed to `tool` that its digest leaves out: what
+    /// its evidence was produced from, not the evidence itself.
+    pub(crate) fn insert_provenance<T: Table>(&self, tool: &str, rows: &[T]) -> Result<()> {
+        self.insert_rows(tool, rows, false)
+    }
+
+    fn insert_rows<T: Table>(&self, tool: &str, rows: &[T], digested: bool) -> Result<()> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -411,7 +447,9 @@ impl<'a> Transaction<'a> {
             for row in rows {
                 let mut values = vec![Value::Text(tool.to_string())];
                 values.extend(columns::encode(row, spec)?);
-                self.fold_digest(tool, T::NAME, spec, &values[1..]);
+                if digested {
+                    self.fold_digest(tool, T::NAME, spec, &values[1..]);
+                }
                 statement.execute(values).await?;
             }
             anyhow::Ok(())

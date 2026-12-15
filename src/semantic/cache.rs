@@ -23,7 +23,7 @@ use crate::util::{FileLock, lock_file, stable_hash};
 
 mod key;
 use key::{FORMAT, Places};
-pub(super) use key::{Inputs, Key, key};
+pub(super) use key::{Inputs, Key, key, surroundings_digest};
 
 /// Entries kept per project, the least recently used removed first.
 pub(super) const ENTRIES_PER_PROJECT: usize = 8;

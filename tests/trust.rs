@@ -23,8 +23,10 @@ fn invoke(root: &Path, args: &[&str]) -> anyhow::Result<Output> {
     Ok(output)
 }
 
+/// Measures `tool` again even on unchanged inputs: these tests compare
+/// independent productions, not reused evidence.
 fn measure(root: &Path, tool: &str, file: &str) -> anyhow::Result<Value> {
-    let output = invoke(root, &["measure", tool])?;
+    let output = invoke(root, &["measure", tool, "--no-reuse"])?;
     assert!(
         output.status.success(),
         "{}",

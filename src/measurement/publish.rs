@@ -89,6 +89,20 @@ pub(crate) fn publish_in(
     Ok(())
 }
 
+/// `complete`, or `partial (N gaps)`: how `tool`'s evidence in `store` stands.
+pub(crate) fn status(store: &crate::store::Store, tool: &str) -> Result<String> {
+    let gaps = store.rows::<crate::schema::ArtifactGap>(tool)?;
+    let gaps = gaps.iter().filter(|gap| gap.kind != "required").count();
+    let artifacts = store.rows::<crate::schema::Artifact>(tool)?;
+    Ok(
+        if artifacts.first().is_some_and(|artifact| artifact.complete) {
+            "complete".to_string()
+        } else {
+            format!("partial ({gaps} gaps)")
+        },
+    )
+}
+
 /// Re-checks the input snapshot, then atomically replaces every published
 /// tool's rows. Returns the evidence store's path.
 pub(crate) fn publish(

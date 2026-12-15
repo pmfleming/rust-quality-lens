@@ -151,6 +151,17 @@ pass and one evidence transaction, so they cost less than one command each.
 They run in the order `all` uses, whatever order they are given in, and each
 runs once.
 
+A static producer whose published evidence is current is not run again: when
+its evidence is complete and was produced from the same inputs (the full input
+fingerprint, including configuration, toolchain and Git `HEAD`), by the same
+rqlens build and from the same evidence of other producers, `measure` leaves it
+as it is and prints `hotspots: complete, reused: measured <time> from the same
+inputs`; source facts and semantic identity are prepared only for the
+producers that do run. Partial evidence, coverage, `correctness-run`,
+practices and other producers that execute the project are always measured.
+`--no-reuse` measures every producer again. See
+[Evidence Pipeline](docs/evidence-pipeline.md#reusing-current-evidence).
+
 For trusted projects with environment-dependent ignored fixtures, opt in explicitly:
 
 ```toml
@@ -181,7 +192,9 @@ measurements beyond the strong [metric limits](docs/limits.md). It can be expens
 and requires the same optional measurement inputs as `measure all`.
 Practices and `correctness-run` execute the same `cargo test` command; `enforce`
 runs it once and both use that observation, with the inputs checked before
-and after each use. Coverage still runs the tests instrumented.
+and after each use. Coverage still runs the tests instrumented. Its
+`measure all` reuses current static evidence like `measure` does; `enforce
+--no-reuse` measures every producer again.
 `rqlens enforce --practices-only` refreshes practices and enables only the practice
 CLI gate; configured rules still apply and require current evidence from their
 own producers. It is not a full-project quality pass.
@@ -407,7 +420,9 @@ made meanwhile are not recorded (rqlens warns instead of waiting). See
 Measurements are published to `target/analysis/lens.db` by default. The
 `artifact` table records each tool's provenance, measurement time, input
 fingerprint, risk model, and completeness. Read required inputs and coverage
-gaps in `artifact_gap`, and observed inputs in `artifact_input`. Each evidence
+gaps in `artifact_gap`, and observed inputs in `artifact_input`;
+`artifact_basis` and `evidence_read` record what a `measure` publication was
+produced from beyond its fingerprint, so a later run can reuse it. Each evidence
 table has a `tool` column that identifies its publisher; `tool_table` lists the
 tables each tool has rows in.
 

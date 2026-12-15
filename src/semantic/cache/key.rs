@@ -94,30 +94,28 @@ pub(in crate::semantic) fn key(
     candidates: &[Vec<DependencyReferenceFact>],
 ) -> Option<Key> {
     inputs.sources?;
-    let places = Places::new(&config.project_root);
-    let sysroot = crate::toolchain::sysroot(&config.project_root)?;
-    let environment = environment();
-    let homes = Homes::new(&environment, &sysroot);
+    let Surroundings {
+        mut material,
+        places,
+        homes,
+    } = surroundings(
+        config,
+        inputs.toolchain,
+        inputs.analyzer_version,
+        inputs.settings,
+    )?;
     let projects = inputs.projects.iter().map(Path::new);
-    let target_directory = canonical_key(config.target_directory());
-    let material = json!({
-        "format": FORMAT,
-        "rqlens": env!("CARGO_PKG_VERSION"),
-        "analyzer": inputs.analyzer_version?,
-        "analyzer_executable": executable(&config.rust_analyzer),
-        "toolchain": inputs.toolchain,
-        "sysroot": sysroot,
-        "environment": environment,
-        "cargo_home": homes.cargo,
-        "cargo_configuration": cargo_configuration(&places.canonical, &homes.cargo),
-        "settings": inputs.settings,
-        "projects": placed(&places, projects),
-        "target_directory": places.place(Path::new(&target_directory)),
-        "local_roots": placed(&places, inputs.local_roots.iter().map(PathBuf::as_path)),
-        "files": files(config, inputs.files, &places)?,
-        "facts": fact_material(config, facts, candidates, &places),
-    });
-    let text = material.to_string();
+    let local_roots = inputs.local_roots.iter().map(PathBuf::as_path);
+    material.extend([
+        ("projects".into(), json!(placed(&places, projects))),
+        ("local_roots".into(), json!(placed(&places, local_roots))),
+        ("files".into(), json!(files(config, inputs.files, &places)?)),
+        (
+            "facts".into(),
+            json!(fact_material(config, facts, candidates, &places)),
+        ),
+    ]);
+    let text = Value::Object(material).to_string();
     let reversed = text.bytes().rev().collect::<Vec<_>>();
     let mut covered = homes.roots();
     covered.extend(absolute_roots(config));
@@ -128,6 +126,66 @@ pub(in crate::semantic) fn key(
         places,
         covered,
     })
+}
+
+/// What a resolution depends on besides the measured project's files and
+/// facts, as key material, with where paths are written from.
+struct Surroundings {
+    material: serde_json::Map<String, Value>,
+    places: Places,
+    homes: Homes,
+}
+
+/// The analyzer and its executable, the toolchain and sysroot, the `CARGO*`
+/// and `RUST*` environment, the Cargo home and the Cargo configuration
+/// outside the project, the analyzer settings and the target directory;
+/// `None` when the analyzer version or the sysroot is unknown.
+fn surroundings(
+    config: &LensConfig,
+    toolchain: Value,
+    analyzer_version: Option<&str>,
+    settings: Value,
+) -> Option<Surroundings> {
+    let places = Places::new(&config.project_root);
+    let sysroot = crate::toolchain::sysroot(&config.project_root)?;
+    let environment = environment();
+    let homes = Homes::new(&environment, &sysroot);
+    let target_directory = canonical_key(config.target_directory());
+    let material = json!({
+        "format": FORMAT,
+        "rqlens": env!("CARGO_PKG_VERSION"),
+        "analyzer": analyzer_version?,
+        "analyzer_executable": executable(&config.rust_analyzer),
+        "toolchain": toolchain,
+        "sysroot": sysroot,
+        "environment": environment,
+        "cargo_home": homes.cargo,
+        "cargo_configuration": cargo_configuration(&places.canonical, &homes.cargo),
+        "settings": settings,
+        "target_directory": places.place(Path::new(&target_directory)),
+    });
+    let Value::Object(material) = material else {
+        return None;
+    };
+    Some(Surroundings {
+        material,
+        places,
+        homes,
+    })
+}
+
+/// The digest of what resolutions in this project depend on outside its
+/// files and facts ([`surroundings`]); `None` when it is not known.
+pub(in crate::semantic) fn surroundings_digest(
+    config: &LensConfig,
+    toolchain: Value,
+    analyzer_version: Option<&str>,
+    settings: Value,
+) -> Option<String> {
+    let surroundings = surroundings(config, toolchain, analyzer_version, settings)?;
+    Some(stable_hash(
+        &Value::Object(surroundings.material).to_string(),
+    ))
 }
 
 /// The file `program` runs, canonical: a wrapper there may set where the
