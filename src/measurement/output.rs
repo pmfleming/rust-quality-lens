@@ -1,7 +1,13 @@
-//! What a producer returns: typed rows plus the artifact's confidence.
+//! What a producer returns, typed rows plus the artifact's confidence, and
+//! its publication: every tool's rows are replaced in one store
+//! transaction, so an input change or producer failure cannot replace
+//! previous evidence with a partial run.
 use anyhow::Result;
 use serde_json::{Map, Value};
 
+use super::InputSnapshot;
+use crate::config::LensConfig;
+use crate::schema::Header;
 use crate::store::{Table, Transaction};
 
 /// Rows of one table, inserted for the producing tool on publish.
@@ -102,5 +108,225 @@ impl Produced {
             confidence: Some(confidence),
             rows,
         })
+    }
+}
+
+/// One tool's finished evidence awaiting publication.
+pub(crate) struct Publication {
+    pub(crate) tool: String,
+    pub(crate) confidence: Option<Value>,
+    pub(crate) rows: Rows,
+    /// A document producer's in-memory output, projected to rows on publish.
+    pub(crate) document: Option<Value>,
+}
+
+impl Publication {
+    /// A document producer's output, stored as the rows projected from it.
+    pub(crate) fn new(tool: String, document: Value) -> Self {
+        Self {
+            tool,
+            confidence: document.get("measurement_confidence").cloned(),
+            rows: Rows::default(),
+            document: Some(document),
+        }
+    }
+
+    /// What `measure` publishes for a producer's output: typed rows with the
+    /// tool's final confidence, or a document view to project rows from.
+    pub(crate) fn from_produced(
+        tool: &crate::tool::MeasureTool,
+        config: &LensConfig,
+        context: &crate::facts::RunContext,
+        produced: Produced,
+    ) -> Result<Self> {
+        Ok(match produced {
+            Produced::Document(payload) => Self::new(
+                tool.name(),
+                crate::contracts::artifact_document(tool, &config.project_root, context, payload)?,
+            ),
+            Produced::Rows(output) => Self::rows(
+                tool.name(),
+                serde_json::to_value(crate::contracts::tool_confidence(
+                    tool,
+                    context,
+                    output.confidence,
+                )?)?,
+                output.rows,
+            ),
+        })
+    }
+
+    /// Typed rows with the artifact's final confidence.
+    pub(crate) fn rows(tool: String, confidence: Value, rows: Rows) -> Self {
+        Self {
+            tool,
+            confidence: Some(confidence),
+            rows,
+            document: None,
+        }
+    }
+}
+
+/// Replaces one tool's evidence inside an open transaction.
+pub(crate) fn publish_in(
+    transaction: &Transaction<'_>,
+    config: &LensConfig,
+    snapshot: &InputSnapshot,
+    publication: &Publication,
+) -> Result<()> {
+    let tool = &publication.tool;
+    let mut publishing = crate::runs::phase("publish");
+    transaction.clear(tool)?;
+    if let Some(confidence) = &publication.confidence {
+        Header::new(confidence, &snapshot.fingerprint, &snapshot.toolchain)
+            .publish(transaction, tool)?;
+    }
+    publication.rows.insert(transaction, tool)?;
+    if let Some(document) = &publication.document {
+        crate::findings::rows::projected_rows(config, &snapshot.fingerprint, tool, document)
+            .insert(transaction, tool)?;
+    }
+    publishing.detail(format!("{} rows", transaction.digest(tool).0));
+    drop(publishing);
+    crate::runs::published(transaction, config, snapshot, tool);
+    Ok(())
+}
+
+/// `complete`, or `partial (N gaps)`: how `tool`'s evidence in `store` stands.
+pub(crate) fn status(store: &crate::store::Store, tool: &str) -> Result<String> {
+    let gaps = store.rows::<crate::schema::ArtifactGap>(tool)?;
+    let gaps = gaps.iter().filter(|gap| gap.kind != "required").count();
+    let artifacts = store.rows::<crate::schema::Artifact>(tool)?;
+    Ok(
+        if artifacts.first().is_some_and(|artifact| artifact.complete) {
+            "complete".to_string()
+        } else {
+            format!("partial ({gaps} gaps)")
+        },
+    )
+}
+
+/// Re-checks the input snapshot, then atomically replaces every published
+/// tool's rows. Returns the evidence store's path.
+pub(crate) fn publish(
+    config: &LensConfig,
+    snapshot: &InputSnapshot,
+    publications: &[Publication],
+) -> Result<std::path::PathBuf> {
+    let store = crate::store::Store::open(&config.output_dir)?;
+    store.transaction(|transaction| {
+        snapshot.ensure_unchanged(config, "before publishing")?;
+        publications
+            .iter()
+            .try_for_each(|publication| publish_in(transaction, config, snapshot, publication))
+    })?;
+    Ok(store.path().to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Publication, publish};
+    use crate::schema::{Artifact, ArtifactGap};
+    use crate::store::Store;
+    use crate::test_support::source_project;
+    use anyhow::Result;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn changed_inputs_leave_previous_evidence_untouched() -> Result<()> {
+        let (root, config) = source_project(Some("pub fn before() {}"))?;
+        let confidence = |complete: bool, missing: &[&str]| {
+            json!({"measurement_confidence": {"complete": complete, "partial": !complete,
+                "confidence_scope": "syntax_facts", "required_inputs": ["rust_source_files"],
+                "missing_input": missing, "observed_inputs": {"rust_source_files": 1}}})
+        };
+        let snapshot = super::super::InputSnapshot::capture(&config);
+        publish(
+            &config,
+            &snapshot,
+            &[Publication::new("hotspots".into(), confidence(true, &[]))],
+        )?;
+        let store = Store::open(&config.output_dir)?;
+        let first = store.rows::<Artifact>("hotspots")?;
+        assert_eq!(first.len(), 1);
+        assert!(first[0].complete);
+        assert_eq!(store.rows::<ArtifactGap>("hotspots")?.len(), 1);
+
+        fs::write(root.path().join("src/lib.rs"), "pub fn changed() {}")?;
+        let replaced = [Publication::new(
+            "hotspots".into(),
+            confidence(false, &["late"]),
+        )];
+        let error = publish(&config, &snapshot, &replaced).err();
+        let error = error.map(|error| error.to_string()).unwrap_or_default();
+        assert!(error.contains("modified src/lib.rs"), "{error}");
+        assert_eq!(store.rows::<Artifact>("hotspots")?, first);
+
+        let fresh = super::super::InputSnapshot::capture(&config);
+        publish(&config, &fresh, &replaced)?;
+        let gaps = store.rows::<ArtifactGap>("hotspots")?;
+        assert!(!store.rows::<Artifact>("hotspots")?[0].complete);
+        assert!(
+            gaps.iter()
+                .any(|gap| gap.kind == "missing" && gap.detail == "late")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn files_added_removed_and_edited_during_a_measurement_are_named() -> Result<()> {
+        let (root, config) = source_project(Some("pub fn a() {}"))?;
+        let src = root.path().join("src");
+        fs::write(src.join("old.rs"), "pub fn old() {}")?;
+        let snapshot = super::super::InputSnapshot::capture(&config);
+        fs::write(src.join("new.rs"), "pub fn new() {}")?;
+        fs::remove_file(src.join("old.rs"))?;
+        fs::write(src.join("lib.rs"), "pub fn b() {}")?;
+        let error = snapshot.ensure_unchanged(&config, "before coverage");
+        let error = format!(
+            "{:#}",
+            error.err().unwrap_or_else(|| anyhow::anyhow!("no error"))
+        );
+        assert!(
+            error.starts_with("quality inputs changed during measurement;"),
+            "{error}"
+        );
+        assert!(error.contains("detected before coverage;"), "{error}");
+        assert!(
+            error.ends_with(
+                "changed files (1 added, 1 removed, 1 modified): \
+                 added src/new.rs, removed src/old.rs, modified src/lib.rs"
+            ),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_child_runs_only_between_two_passing_checks() -> Result<()> {
+        let (root, config) = source_project(Some("pub fn a() {}"))?;
+        let lib = root.path().join("src/lib.rs");
+        let snapshot = super::super::InputSnapshot::capture(&config);
+        let checkpoints = ["before child", "after child"];
+        assert_eq!(snapshot.around(&config, checkpoints, || 7)?, 7);
+
+        let during = snapshot.around(&config, checkpoints, || fs::write(&lib, "pub fn b() {}"));
+        let error = format!(
+            "{:#}",
+            during.err().unwrap_or_else(|| anyhow::anyhow!("no error"))
+        );
+        assert!(error.contains("detected after child;"), "{error}");
+        assert!(error.contains("modified src/lib.rs"), "{error}");
+
+        let mut started = false;
+        let before = snapshot.around(&config, checkpoints, || started = true);
+        let error = format!(
+            "{:#}",
+            before.err().unwrap_or_else(|| anyhow::anyhow!("no error"))
+        );
+        assert!(error.contains("detected before child;"), "{error}");
+        assert!(!started, "the child never starts on changed inputs");
+        Ok(())
     }
 }

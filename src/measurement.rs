@@ -1,8 +1,6 @@
 pub(crate) mod field;
 mod output;
-mod publish;
-pub(crate) use output::{Produced, Rows};
-pub(crate) use publish::{Publication, publish, publish_in, status};
+pub(crate) use output::{Produced, Publication, Rows, publish, publish_in, status};
 mod reuse;
 pub(crate) use reuse::{Reuse, is_static};
 mod confidence;
