@@ -4,18 +4,15 @@ mod balance;
 mod clones;
 mod cohesion;
 mod coverage;
-mod hotspots;
-mod map;
 mod practices;
 mod profiles;
 mod research;
 mod review;
+mod scores;
 mod semantic;
 mod side;
 mod testing;
 mod tests;
-mod topology;
-mod types;
 pub(crate) use adoption::AdoptionCapability;
 pub(crate) use balance::{BalanceFunction, BalancePair, BalanceSummary};
 pub(crate) use clones::{
@@ -27,8 +24,6 @@ pub(crate) use cohesion::{
     PreviousOwnerActivity, TypeCohesion, TypeCohesionMethod,
 };
 pub(crate) use coverage::{CoverageLine, CoverageMetric, FunctionRisk};
-pub(crate) use hotspots::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
-pub(crate) use map::{MapEdge, MapInput, MapNode};
 pub(crate) use practices::{
     ApiCoverageFile, ApiDocumentation, ApiRuleCoverage, LintOverride, LintSelected, LintSelection,
     PracticeMetric, PracticeSummary,
@@ -42,6 +37,10 @@ pub(crate) use research::{
     ValidationProject,
 };
 pub(crate) use review::{ReviewChange, ReviewEntrypoint, ReviewFile, ReviewFindingId, ReviewRun};
+pub(crate) use scores::{
+    FunctionHotspot, Halstead, Leverage, Locality, MapEdge, MapInput, MapNode, ModuleHotspot,
+    ScoreComponent, TypeHealth,
+};
 pub(crate) use semantic::{
     ApiContext, ApiDependency, ApiExport, ApiInventory, ApiItem, ApiRelationship, ExpansionSummary,
     GeneratedDeclaration, MacroExpansion,
@@ -55,8 +54,6 @@ pub(crate) use testing::{
     TestingCandidate, TestingPolicyReview,
 };
 pub(crate) use tests::{TestCase, TestLayer, TestObservation, TestRun};
-pub(crate) use topology::{Leverage, Locality};
-pub(crate) use types::TypeHealth;
 
 use crate::store::{Table, TableSpec};
 use serde::{Deserialize, Serialize};
