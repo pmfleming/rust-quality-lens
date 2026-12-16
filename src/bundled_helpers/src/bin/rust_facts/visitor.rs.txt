@@ -1,6 +1,7 @@
 //! The fact visitor's bookkeeping: findings, escapes, dependencies, tests
 //! and per-function metrics.
-use super::complexity::{FunctionComplexity, NestedItems, StandardComplexity, test_body_quality};
+use super::checks::{BodyChecks, Imports};
+use super::complexity::{FunctionComplexity, NestedItems, StandardComplexity};
 use super::syntax::{is_linkage_attribute, is_test_attribute, path_to_string, span_start_line};
 use super::{
     DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, LineSpan, LocationFact,
@@ -36,6 +37,12 @@ impl FactVisitor {
             source_lines: content.lines().map(str::to_string).collect(),
             ..Self::default()
         }
+    }
+
+    /// Records the names `file`'s `use` declarations bind, which the calls
+    /// of its bodies are read through.
+    pub(super) fn record_imports(&mut self, file: &syn::File) {
+        self.imports = Imports::of(file);
     }
 
     pub(super) fn into_facts(self) -> FileFacts {
@@ -258,19 +265,21 @@ impl FactVisitor {
         for attr in &func.attrs {
             let path = path_to_string(attr.path());
             if is_test_attribute(&path) {
-                let quality = test_body_quality(&func.block);
+                let checks = BodyChecks::of(&self.imports, &func.sig, &func.block);
                 self.tests.push(TestFact {
                     name: func.sig.ident.to_string(),
                     qualified_name: self.qualified_test_name(&func.sig.ident.to_string()),
                     path: self.path.clone(),
                     line: span_start_line(attr.span()),
+                    end_line: func.block.brace_token.span.close().end().line,
                     module_key: self.current_module_key(),
-                    assertion_count: quality.assertion_count,
-                    sut_call_count: quality.sut_call_count,
+                    assertion_count: checks.check_count,
+                    sut_call_count: checks.call_count,
                     ignored: func
                         .attrs
                         .iter()
                         .any(|attribute| path_to_string(attribute.path()) == "ignore"),
+                    calls: checks.calls,
                 });
                 return;
             }
@@ -329,6 +338,7 @@ impl FactVisitor {
         };
         standard_complexity.visit_block(body);
         let (halstead, nested_item_lines) = own_halstead(signature, body);
+        let checks = BodyChecks::of(&self.imports, signature, body);
         let start_line = signature.fn_token.span.start().line;
         let end_line = body.brace_token.span.close().end().line;
         self.functions.push(FunctionFact {
@@ -346,6 +356,8 @@ impl FactVisitor {
             cyclomatic_complexity: standard_complexity.cyclomatic_complexity,
             cognitive_complexity: standard_complexity.cognitive_complexity,
             halstead: Some(halstead),
+            check_count: checks.check_count,
+            calls: checks.helper_calls(),
         });
     }
 }

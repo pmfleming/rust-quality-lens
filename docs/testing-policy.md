@@ -53,6 +53,38 @@ Heuristic advice is non-blocking and always requires review. The lens never dele
 tests, withdraws support, changes production code, or weakens a coverage gate.
 Current risk formulas and baseline compatibility remain unchanged.
 
+## Test-quality signals
+
+Without a manifest, `test-quality` still records per test what its syntax
+shows, as advice (`rust.test.no-assertion`, `rust.test.no-sut-call`,
+`rust.test.ignored`), never as proof of a test's value:
+
+- `assertion_count`: checks in the test's own body, closures included. A
+  check is a macro whose name contains `assert` or `snapshot`, an `ensure!`,
+  `ensure_eq!` or `ensure_ne!` (by last path segment), or a call of a
+  function named `assert_*`. `?`, `unwrap`, `expect`, `bail!` and `panic!`
+  are not checks: they do not state expected behaviour.
+- `checking_helper_call_count`: calls by path in the test's own body that
+  resolve, **by name**, to a function of the project's test code that
+  checks, directly or through further calls resolved the same way. A bare
+  name resolves to a function declared in an enclosing function body, else
+  to one of the caller's module in the same file, else to one of a module
+  the file glob-imports; a qualified name (`support::verify`, or `verify`
+  imported from `support`) to a function of a module, or a method of a
+  type, of that last name. The same file is searched first, then the files
+  of the same Cargo target (those its root reaches through `mod`
+  declarations). A name that two functions could answer, method calls
+  (`value.check()`), calls of a parameter or of a closure bound with `let`,
+  calls inside macros, and trait default methods resolve to nothing. Every
+  function of the target is a candidate, so a project function sharing a
+  helper's name prevents the credit; a cycle of calls with no check credits
+  nothing.
+
+`rust.test.no-assertion` reports a test for which both are zero. A test it
+reports may still check through `Result`, a method, a macro it does not
+recognise or the compiler; inspect it before judging its protection, and do
+not add assertions to satisfy the count.
+
 ## Opt-in ownership review
 
 ```toml

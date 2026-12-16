@@ -94,6 +94,8 @@ pub(super) fn collect_tree_sitter_functions(
             cyclomatic_complexity: complexity.cyclomatic_complexity,
             cognitive_complexity: complexity.cognitive_complexity,
             halstead: None,
+            check_count: 0,
+            calls: Vec::new(),
         });
     }
 

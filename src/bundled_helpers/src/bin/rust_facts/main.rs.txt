@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use syn::visit::Visit;
 
+mod checks;
 mod complexity;
 mod fallback;
 mod items;
@@ -63,10 +64,16 @@ struct TestFact {
     qualified_name: String,
     path: String,
     line: usize,
+    /// The line of the closing brace of the test's body.
+    end_line: usize,
     module_key: String,
     assertion_count: usize,
     sut_call_count: usize,
     ignored: bool,
+    /// The calls the body makes by path, as `qualifier::name` or `name`, repeats
+    /// included ([`checks`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    calls: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -89,6 +96,18 @@ struct FunctionFact {
     cyclomatic_complexity: usize,
     cognitive_complexity: usize,
     halstead: Option<halstead::HalsteadMetrics>,
+    /// Checks in the body: assertion, snapshot and `ensure` macros and
+    /// `assert_*` calls ([`checks`]).
+    #[serde(skip_serializing_if = "is_zero")]
+    check_count: usize,
+    /// The distinct calls the body makes by path, when it has no check of
+    /// its own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    calls: Vec<String>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Serialize)]
@@ -176,6 +195,9 @@ struct FactVisitor {
     /// Local `macro_rules!` names, which shadow trusted macro names.
     #[serde(skip)]
     local_macros: HashSet<String>,
+    /// The names the file's `use` declarations bind.
+    #[serde(skip)]
+    imports: checks::Imports,
     #[serde(flatten)]
     lexical: rust_quality_lens_helpers::lexical::Scopes,
     macro_invocations: Vec<MacroInvocation>,

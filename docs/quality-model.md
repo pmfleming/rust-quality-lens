@@ -78,6 +78,12 @@ unchanged; intentional coverage loss requires review, not silent suppression.
   measured on its own and adds nothing to the enclosing function; closures
   belong to the function that contains them
   ([complexity model v3](measurement-upgrades.md#complexity-model-v3)).
+- A test checks when its own body asserts, or when it calls a function of
+  the project's test code that checks, found by name in the same file and
+  then in the files of the same target; `rust.test.no-assertion` reports a
+  test with neither ([test-quality signals](testing-policy.md#test-quality-signals)).
+  Name resolution is not type resolution: method calls and names several
+  functions share credit nothing.
 - Coverage is aggregate execution evidence from `cargo-llvm-cov`. It does not
   prove assertion quality or identify which test covered a line. Unsupported
   branch instrumentation is reported as unavailable, not as 100% coverage.

@@ -14,9 +14,19 @@ pub(crate) struct TestQuality {
     pub(crate) module_id: String,
     pub(crate) package_name: String,
     pub(crate) target_name: String,
-    /// Assertions in the test's own body, closures included; those inside a
+    /// Checks in the test's own body, closures included: macros whose name
+    /// contains `assert` or `snapshot`, `ensure!`, `ensure_eq!` and
+    /// `ensure_ne!`, and calls of functions named `assert_*`. Those inside a
     /// function or other item declared in the body are not the test's.
     pub(crate) assertion_count: u64,
+    /// Calls by path in the test's own body that resolve, by name, to a
+    /// function of the project's test code that checks, directly or through
+    /// further calls resolved the same way: a function declared in the body,
+    /// then one in the same file, then one in the files of the same target.
+    /// A method call, or a name several functions share, resolves to none.
+    /// `rust.test.no-assertion` reports a test for which this and
+    /// `assertion_count` are both zero.
+    pub(crate) checking_helper_call_count: u64,
     /// Calls in the test's own body, counted like `assertion_count`.
     pub(crate) sut_call_count: u64,
     pub(crate) ignored: bool,

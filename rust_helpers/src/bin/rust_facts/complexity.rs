@@ -1,5 +1,5 @@
 //! Per-function complexity from syntax: branch and path pressure, nesting,
-//! cyclomatic and cognitive complexity, and test-body assertions.
+//! cyclomatic and cognitive complexity.
 //!
 //! An item declared inside a function body (a function, an impl block and its
 //! methods, a module, trait, const, static, type or import) is not part of
@@ -7,14 +7,12 @@
 //! nothing to the enclosing function's numbers or lines. Closures are part of
 //! the function that contains them.
 use super::LineSpan;
-use super::syntax::path_to_string;
 use proc_macro2::{Group, LineColumn, TokenStream, TokenTree};
 use std::collections::BTreeSet;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    BinOp, ExprBinary, ExprBreak, ExprCall, ExprClosure, ExprContinue, ExprIf, ExprMatch, ExprTry,
-    Item,
+    BinOp, ExprBinary, ExprBreak, ExprClosure, ExprContinue, ExprIf, ExprMatch, ExprTry, Item,
 };
 
 /// Where the outermost items declared in a function body lie, from their
@@ -80,57 +78,11 @@ impl<'ast> Visit<'ast> for NestedItems {
     }
 }
 
-#[derive(Default)]
-pub(super) struct TestBodyQuality {
-    pub(super) assertion_count: usize,
-    pub(super) sut_call_count: usize,
-}
-
-pub(super) fn test_body_quality(body: &syn::Block) -> TestBodyQuality {
-    visited(body)
-}
-
 /// A new `V` that has visited `body`.
 fn visited<V: Default + for<'ast> Visit<'ast>>(body: &syn::Block) -> V {
     let mut visitor = V::default();
     visitor.visit_block(body);
     visitor
-}
-
-impl<'ast> Visit<'ast> for TestBodyQuality {
-    fn visit_macro(&mut self, item: &'ast syn::Macro) {
-        let name = path_to_string(&item.path);
-        if name.contains("assert") || name.contains("snapshot") {
-            self.assertion_count += 1;
-            self.sut_call_count += usize::from(item.tokens.to_string().contains('('));
-        } else {
-            self.sut_call_count += 1;
-        }
-        visit::visit_macro(self, item);
-    }
-
-    fn visit_expr_call(&mut self, expression: &'ast ExprCall) {
-        self.sut_call_count += 1;
-        if let syn::Expr::Path(path) = expression.func.as_ref()
-            && path
-                .path
-                .segments
-                .last()
-                .is_some_and(|segment| segment.ident.to_string().starts_with("assert_"))
-        {
-            self.assertion_count += 1;
-        }
-        visit::visit_expr_call(self, expression);
-    }
-
-    fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
-        self.sut_call_count += 1;
-        visit::visit_expr_method_call(self, expression);
-    }
-
-    // A function declared in the test is a helper of its own, not the test's
-    // direct checks or calls.
-    fn visit_item(&mut self, _item: &'ast Item) {}
 }
 
 #[derive(Default)]

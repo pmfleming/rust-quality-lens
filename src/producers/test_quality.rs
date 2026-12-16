@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 use crate::config::LensConfig;
 use crate::facts::{FileFacts, RunContext, TestFact};
 
+mod helpers;
+
 pub(super) fn produce(
     config: &LensConfig,
     context: &RunContext,
@@ -16,6 +18,7 @@ pub(super) fn produce(
     } else {
         context.correctness_confidence()
     };
+    let helpers = helpers::Helpers::new(facts);
     let mut seen = BTreeSet::new();
     let tests = facts
         .iter()
@@ -28,7 +31,7 @@ pub(super) fn produce(
                 &test.qualified_name,
             ))
         })
-        .map(|(fact, test)| test_row(config, fact, test))
+        .map(|(fact, test)| test_row(config, fact, test, helpers.checking_calls(fact, test)))
         .collect::<Vec<_>>();
     let mut findings = tests.iter().flat_map(test_findings).collect::<Vec<_>>();
     let mut confidence = serde_json::from_value(confidence)?;
@@ -42,16 +45,22 @@ pub(super) fn produce(
     )?;
     Ok(json!({
         "testing_policy": testing_policy,
-        "summary": {
-            "test_count": tests.len(),
-            "finding_count": findings.len(),
-            "assertionless_test_count": tests.iter().filter(|test| test["assertion_count"] == 0).count(),
-            "ignored_test_count": tests.iter().filter(|test| test["ignored"] == true).count(),
-        },
+        "summary": summary(&tests, &findings),
         "tests": tests,
         "findings": findings,
         "measurement_confidence": confidence,
     }))
+}
+
+/// How many tests and findings there are, and how many tests check nothing
+/// recognised or are ignored.
+fn summary(tests: &[Value], findings: &[Value]) -> Value {
+    json!({
+        "test_count": tests.len(),
+        "finding_count": findings.len(),
+        "assertionless_test_count": tests.iter().filter(|test| !checks(test)).count(),
+        "ignored_test_count": tests.iter().filter(|test| test["ignored"] == true).count(),
+    })
 }
 
 fn selected_facts(context: &RunContext) -> &[FileFacts] {
@@ -62,7 +71,12 @@ fn selected_facts(context: &RunContext) -> &[FileFacts] {
     }
 }
 
-fn test_row(config: &LensConfig, fact: &FileFacts, test: &TestFact) -> Value {
+fn test_row(
+    config: &LensConfig,
+    fact: &FileFacts,
+    test: &TestFact,
+    checking_helper_calls: usize,
+) -> Value {
     json!({
             "name": test.name,
             "qualified_name": test.qualified_name,
@@ -75,6 +89,7 @@ fn test_row(config: &LensConfig, fact: &FileFacts, test: &TestFact) -> Value {
             "target_name": fact.target_name,
             "identity_backend": fact.identity_backend,
             "assertion_count": test.assertion_count,
+            "checking_helper_call_count": checking_helper_calls,
             "sut_call_count": test.sut_call_count,
             "ignored": test.ignored,
     })
@@ -82,11 +97,11 @@ fn test_row(config: &LensConfig, fact: &FileFacts, test: &TestFact) -> Value {
 
 fn test_findings(test: &Value) -> Vec<Value> {
     let mut findings = Vec::new();
-    if test["assertion_count"] == 0 {
+    if !checks(test) {
         findings.push(finding(
             test,
             "rust.test.no-assertion",
-            "no assertion recognized directly in this body; inspect helper, Result and compile-time checks before judging protection, rather than adding assertions to satisfy a count",
+            "no check recognized: no assertion, snapshot or ensure macro or assert_* call in this body, and no call resolved by name to a test helper that checks; inspect Result, method and compile-time checks before judging protection, rather than adding assertions to satisfy a count",
         ));
     }
     if test["sut_call_count"] == 0 {
@@ -100,6 +115,12 @@ fn test_findings(test: &Value) -> Vec<Value> {
         findings.push(finding(test, "rust.test.ignored", "test is ignored; review its required environment and important risk, not test-count targets"));
     }
     findings
+}
+
+/// Whether a test row checks: directly in its body, or through a call to a
+/// test helper that checks.
+fn checks(test: &Value) -> bool {
+    test["assertion_count"] != 0 || test["checking_helper_call_count"] != 0
 }
 
 fn finding(test: &Value, rule_id: &str, message: &str) -> Value {

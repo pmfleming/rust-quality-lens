@@ -345,3 +345,168 @@ fn tests_without_assertions_and_ignored_tests_are_advised() -> Result<()> {
     );
     Ok(())
 }
+
+/// A test checks when its own body asserts (an `assert` or `snapshot` macro,
+/// `ensure!`, `ensure_eq!`, `ensure_ne!` or an `assert_*` call), or when it
+/// calls a function of the project's test code that checks, directly or
+/// through further such calls. Helpers are resolved by name, in the same
+/// file first and then in the files of the same test target; a method call,
+/// a local closure, an import from elsewhere or a name shared by functions it
+/// cannot tell apart credits nothing.
+#[test]
+fn tests_that_check_through_helpers_are_not_advised() -> Result<()> {
+    let root = project::Project::library("fixture", HELPER_FIXTURE_LIB)?;
+    root.write("tests/journey.rs", HELPER_FIXTURE_JOURNEY)?
+        .write("tests/support/checks.rs", HELPER_FIXTURE_CHECKS)?
+        .write(
+            "tests/other.rs",
+            "fn settle(found: u8) { assert_eq!(found, 42); }\nfn record(_: u8) {}\n#[test]\nfn through_another_targets_helper() { settle(fixture::value()); record(0); }\n",
+        )?;
+    root.run(&["measure", "test-quality"])?;
+    let advised = root.query(
+        "SELECT path, line FROM finding WHERE tool = 'test-quality' AND rule_id = 'rust.test.no-assertion'",
+    )?;
+    let tests = root.query(
+        "SELECT name, path, line, assertion_count, checking_helper_call_count FROM test_quality ORDER BY name",
+    )?;
+    let tests = tests
+        .iter()
+        .map(|test| {
+            let at = json!({"path": test["path"], "line": test["line"]});
+            let counts = (
+                &test["assertion_count"],
+                &test["checking_helper_call_count"],
+            );
+            let counts = (counts.0.as_u64(), counts.1.as_u64());
+            (test["name"].as_str(), counts, advised.contains(&at))
+        })
+        .collect::<Vec<_>>();
+    let checked = |name, direct, helpers| (Some(name), (Some(direct), Some(helpers)), false);
+    let unchecked = |name| (Some(name), (Some(0), Some(0)), true);
+    assert_eq!(
+        tests,
+        [
+            unchecked("through_a_closure_namesake"),
+            checked("through_a_crate_path_in_a_support_module", 0, 1),
+            checked("through_a_helper", 0, 1),
+            checked("through_a_helper_of_a_helper", 0, 1),
+            unchecked("through_a_local_namesake"),
+            unchecked("through_a_method_namesake"),
+            unchecked("through_a_namesake_that_does_not_check"),
+            checked("through_a_nested_helper", 0, 1),
+            unchecked("through_a_nested_namesake"),
+            unchecked("through_a_qualified_external_namesake"),
+            checked("through_a_qualified_support_call", 0, 1),
+            unchecked("through_a_recursive_pair"),
+            checked("through_a_support_module", 0, 2),
+            unchecked("through_an_imported_external_namesake"),
+            checked("through_another_targets_helper", 0, 1),
+            checked("with_ensure", 1, 0),
+        ]
+    );
+    Ok(())
+}
+
+/// Library tests: helpers in the same file, a nested helper, `ensure!`, and
+/// namesakes that must not be credited.
+const HELPER_FIXTURE_LIB: &str = r#"pub fn value() -> u8 { 42 }
+
+macro_rules! ensure {
+    ($condition:expr) => { if !$condition { return Err("unexpected"); } };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::value;
+
+    fn expect_answer(found: u8) { assert_eq!(found, 42); }
+    fn expect_twice(found: u8) { expect_answer(found); expect_answer(found); }
+    fn ping(rest: u8) { if rest > 0 { pong(rest - 1); } }
+    fn pong(rest: u8) { if rest > 0 { ping(rest - 1); } }
+    fn push(found: u8) { assert!(found > 0); }
+
+    #[test]
+    fn through_a_helper() { expect_answer(value()); }
+
+    #[test]
+    fn through_a_helper_of_a_helper() { expect_twice(value()); }
+
+    #[test]
+    fn through_a_nested_helper() {
+        fn positive(found: u8) { assert!(found > 0); }
+        positive(value());
+    }
+
+    #[test]
+    fn with_ensure() -> Result<(), &'static str> {
+        ensure!(value() == 42);
+        Ok(())
+    }
+
+    #[test]
+    fn through_a_recursive_pair() { ping(value()); }
+
+    #[test]
+    fn through_a_nested_namesake() {
+        fn expect_answer(_: u8) {}
+        expect_answer(value());
+    }
+
+    #[test]
+    fn through_a_method_namesake() {
+        let mut found = Vec::new();
+        found.push(value());
+    }
+
+    #[test]
+    fn through_a_closure_namesake() {
+        let expect_answer = |found: u8| found;
+        expect_answer(value());
+    }
+}
+"#;
+
+/// An external test target with a support module and a local namesake.
+const HELPER_FIXTURE_JOURNEY: &str = r#"#[path = "support/checks.rs"]
+mod checks;
+use checks::{settle, verify};
+use std::mem::swap;
+
+fn inspect(found: u8) -> u8 { found }
+fn record(found: u8) { assert!(found > 0); }
+
+#[test]
+fn through_a_support_module() { verify(fixture::value()); verify(42); }
+
+#[test]
+fn through_a_qualified_support_call() { checks::verify(fixture::value()); }
+
+#[test]
+fn through_a_crate_path_in_a_support_module() { checks::audit(fixture::value()); }
+
+#[test]
+fn through_a_local_namesake() { inspect(fixture::value()); }
+
+#[test]
+fn through_a_namesake_that_does_not_check() { settle(fixture::value()); }
+
+#[test]
+fn through_an_imported_external_namesake() {
+    let (mut left, mut right) = (fixture::value(), 1);
+    swap(&mut left, &mut right);
+}
+
+#[test]
+fn through_a_qualified_external_namesake() {
+    let (mut left, mut right) = (fixture::value(), 1);
+    std::mem::swap(&mut left, &mut right);
+}
+"#;
+
+/// The journey's support module: helpers that check, and one that does not.
+const HELPER_FIXTURE_CHECKS: &str = r#"pub fn verify(found: u8) { assert_eq!(found, 42); }
+pub fn inspect(found: u8) { assert!(found > 0); }
+pub fn settle(found: u8) -> u8 { found }
+pub fn swap(left: &mut u8, right: &mut u8) { assert_ne!(left, right); }
+pub fn audit(found: u8) { crate::record(found); }
+"#;

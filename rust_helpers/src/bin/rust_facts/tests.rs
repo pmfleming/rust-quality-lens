@@ -229,3 +229,52 @@ fn items_declared_in_a_function_belong_to_themselves() {
     // The nested helper's assertion is its own; the closure's is the test's.
     assert_eq!((test.assertion_count, test.sut_call_count), (1, 2));
 }
+
+/// A body's checks, and the calls test-quality may resolve to helpers: a bare
+/// name through the file's imports, a qualifier through an imported module.
+/// Method calls, calls of a parameter or of a closure bound with `let`, names
+/// two imports bind differently and a nested function's body are not the
+/// body's; a function with checks of its own records no calls.
+#[test]
+fn bodies_record_their_checks_and_the_calls_that_may_reach_helpers() {
+    let source = "use support::{verify, inspect as look};\nuse std::mem;\nuse crate::a::clash;\nmod m { use crate::b::clash; }\n#[test]\nfn t(given: u8) -> Result<(), String> {\n    fn nested() { assert!(true); other(); }\n    let local = |v: u8| v;\n    verify(1); look(2); mem::swap(&mut 1, &mut 2); checks::verify(3); local(4); given(5); clash(); bare(); bare(); Vec::<u8>::new(); value.push(6); assert_close(1.0, 1.0);\n    anyhow::ensure!(true); ensure_eq!(1, 1); bail!(\"no\");\n    Ok(())\n}\nfn helper() -> u8 { assert_eq!(1, 1); other() }\nfn plain() { other(); other(); }\n";
+    let facts = facts(source);
+    let [test] = facts.tests.as_slice() else {
+        panic!("one test: {}", facts.tests.len());
+    };
+    assert_eq!(test.assertion_count, 3);
+    assert_eq!(
+        test.calls,
+        [
+            "support::verify",
+            "support::inspect",
+            "mem::swap",
+            "checks::verify",
+            "bare",
+            "bare",
+            "Vec::new",
+            "Ok"
+        ]
+    );
+    let functions = facts
+        .functions
+        .iter()
+        .map(|function| {
+            let calls = function.calls.iter().map(String::as_str);
+            (
+                function.name.as_str(),
+                function.check_count,
+                calls.collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        functions,
+        [
+            ("t", 3, vec![]),
+            ("nested", 1, vec![]),
+            ("helper", 1, vec![]),
+            ("plain", 0, vec!["other"]),
+        ]
+    );
+}

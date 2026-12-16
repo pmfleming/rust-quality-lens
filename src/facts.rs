@@ -269,6 +269,14 @@ pub(crate) struct FunctionFact {
     #[serde(default)]
     pub(crate) cognitive_complexity: usize,
     pub(crate) halstead: Option<HalsteadMetrics>,
+    /// Checks in the body: assertion, snapshot and `ensure` macros and
+    /// `assert_*` calls.
+    #[serde(default)]
+    pub(crate) check_count: usize,
+    /// The distinct calls the body makes by path, when it has no check of
+    /// its own.
+    #[serde(default)]
+    pub(crate) calls: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -308,6 +316,9 @@ pub(crate) struct TestFact {
     pub(crate) qualified_name: String,
     pub(crate) path: String,
     pub(crate) line: usize,
+    /// The line of the closing brace of the test's body.
+    #[serde(default)]
+    pub(crate) end_line: usize,
     #[serde(default)]
     pub(crate) module_key: String,
     #[serde(default)]
@@ -316,6 +327,10 @@ pub(crate) struct TestFact {
     pub(crate) sut_call_count: usize,
     #[serde(default)]
     pub(crate) ignored: bool,
+    /// The calls the body makes by path, as `qualifier::name` or `name`,
+    /// repeats included.
+    #[serde(default)]
+    pub(crate) calls: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

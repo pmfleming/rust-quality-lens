@@ -103,9 +103,9 @@
       "tool": "test-quality",
       "prerequisites": ["Current, validated, complete artifact", "Readable sources and test catalog"],
       "applicability": "Syntactically discovered test functions; configured rule limits only.",
-      "scope": "Ignored-test annotations and observed assertion/subject-call syntax in the configured test scope.",
+      "scope": "Ignored-test annotations, observed check and subject-call syntax in the configured test scope, and calls resolved by name to test helpers that check.",
       "rationale": "Make missing test intent evidence reviewable without treating heuristics as proof of ineffective tests.",
-      "limitations": ["Indirect assertions and custom harnesses can escape syntax recognition", "No exhaustive per-rule positive/negative/unavailable certification"],
+      "limitations": ["Helper calls are resolved by name, not type: method calls, shared names and checks through Result or custom harnesses escape recognition", "No exhaustive per-rule positive/negative/unavailable certification"],
       "cases": {"positive": [], "negative": [], "unavailable": []},
       "case_coverage": "Pending per-rule cases"
     },
