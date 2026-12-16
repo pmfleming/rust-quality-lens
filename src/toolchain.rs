@@ -125,9 +125,7 @@ pub(crate) fn parse_version(value: &str) -> Option<(u64, u64, u64)> {
 /// the active toolchain is taken not to change while rqlens runs.
 fn command_lines(current_dir: &Path, program: &str, args: &[&str]) -> Vec<String> {
     let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-    let mut request = CommandRequest::new(program, &args, current_dir);
-    request.timeout = std::time::Duration::from_secs(3);
-    let output = run_once(request);
+    let output = run_once(CommandRequest::new(program, &args, current_dir));
     if output.status != CommandStatus::Passed {
         return Vec::new();
     }

@@ -39,7 +39,7 @@ fn configure(
     root.write(
         "rqlens.toml",
         &format!(
-            "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n[verification]\ntimeout_seconds=30\n{profile}{rules}{extra}"
+            "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n[verification]\n{profile}{rules}{extra}"
         ),
     )?;
     Ok(())

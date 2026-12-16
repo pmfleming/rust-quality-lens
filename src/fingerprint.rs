@@ -2,7 +2,6 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use walkdir::WalkDir;
 
 use crate::command_runner::{CommandRequest, CommandStatus, run, run_once};
@@ -84,8 +83,7 @@ fn rustdoc_version(config: &LensConfig) -> Option<String> {
     }
     let program = std::env::var("RUSTDOC").unwrap_or_else(|_| "rustdoc".into());
     let arguments = vec!["--version".into(), "--verbose".into()];
-    let mut request = CommandRequest::new(&program, &arguments, &config.project_root);
-    request.timeout = Duration::from_secs(3);
+    let request = CommandRequest::new(&program, &arguments, &config.project_root);
     let outcome = run_once(request);
     (outcome.status == CommandStatus::Passed && outcome.completed())
         .then(|| outcome.stdout.trim().to_string())
@@ -198,7 +196,6 @@ fn shallow_state(
 fn git(config: &LensConfig, args: &[&str]) -> crate::command_runner::CommandOutcome {
     let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
     let mut request = CommandRequest::new("git", &args, &config.project_root);
-    request.timeout = Duration::from_secs(3);
     request
         .environment
         .insert("LC_ALL".to_string(), "C".to_string());

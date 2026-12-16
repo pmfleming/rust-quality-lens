@@ -23,7 +23,7 @@ fn config(root: &Project, profile: Option<&str>) -> Result<()> {
     root.write(
         "rqlens.toml",
         &format!(
-            "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n[verification]\ntimeout_seconds=30\n{selection}"
+            "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n[verification]\n{selection}"
         ),
     )?;
     Ok(())

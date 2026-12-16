@@ -16,9 +16,7 @@ fn fixture(source: &str, rules: &str) -> Result<Project> {
     Project::analysed(
         "style-enforcement-fixture",
         source,
-        &format!(
-            "[rust]\nidentity_resolution = 'disabled'\n[verification]\ntimeout_seconds = 30\n{rules}"
-        ),
+        &format!("[rust]\nidentity_resolution = 'disabled'\n{rules}"),
     )
 }
 

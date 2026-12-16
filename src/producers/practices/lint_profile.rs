@@ -138,7 +138,7 @@ fn inspect_backend(config: &LensConfig) -> Backend {
 fn command(config: &LensConfig, program: &str, args: &[&str]) -> CommandOutcome {
     let args = args.iter().map(|arg| (*arg).into()).collect::<Vec<_>>();
     let mut request = CommandRequest::new(program, &args, &config.project_root);
-    request.timeout = Duration::from_secs(config.verification.timeout_seconds.min(15));
+    request.timeout = Duration::from_secs(config.verification.timeout_seconds);
     run(request)
 }
 

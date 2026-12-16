@@ -134,6 +134,7 @@ All notable changes to this project will be documented here. The format follows 
 
 ### Fixed
 
+- On a busy machine, evidence no longer turns incomplete because `rustc --version`, `cargo --version`, `rustdoc --version` or a Git probe of the input fingerprint took longer than 3 seconds, or because the lint-profile inventory took longer than 15 seconds. These probes now have the same bound as the commands whose results they label (the default command bound, or `verification.timeout_seconds` for the lint inventory).
 - Measurement corrections found by measuring rqlens with itself:
   - Reliability evidence is no longer made partial by public-API documentation scope, which does not decide whether a file calls `unwrap` or leaves an unsafe block without a rationale. Only safety-rationale and unsafe-contract gaps limit it, so configured reliability rules are evaluated instead of reported incomplete.
   - A `use` path no longer adds a dependency on every module it passes through: `use crate::schema::{Row}` depends on the module defining `Row`, not also on a `schema` that re-exports it. This removed double-counted edges that inflated facade modules' inbound counts and their dependants' outbound counts in locality, leverage and the map.
