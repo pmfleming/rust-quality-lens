@@ -463,6 +463,13 @@ they were analysed. Writing is best effort: a failure is reported on stderr
 and the measurement continues. The hit or miss is execution telemetry
 (`contracts/determinism.md`), never evidence.
 
+Positions are counted in UTF-16 code units, the protocol's default and the only
+encoding rqlens offers when it initializes rust-analyzer; a server that chose
+another would be reported unavailable. The facts helper records each
+reference's column in those units, so a reference after a character outside
+the Basic Multilingual Plane on its line (an emoji, two units) is asked where
+it is.
+
 Definition requests are pipelined: up to 64 wait for their responses at once,
 responses are matched by id, requests the server sends in between are answered,
 and results are recorded in reference order. One absolute deadline covers loading

@@ -3,7 +3,9 @@
 use super::checks::{BodyChecks, Imports};
 use super::complexity::{FunctionComplexity, NestedItems, StandardComplexity};
 use super::references;
-use super::syntax::{is_linkage_attribute, is_test_attribute, path_to_string, span_start_line};
+use super::syntax::{
+    is_linkage_attribute, is_test_attribute, path_to_string, span_start_line, utf16_column,
+};
 use super::{
     DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, ImportedName, LineSpan,
     LocationFact, NamedSite, QualityFinding, TestFact,
@@ -51,6 +53,7 @@ impl FactVisitor {
     }
 
     pub(super) fn into_facts_with_status(mut self, parse_status: String) -> FileFacts {
+        self.count_columns_in_utf16();
         self.dependencies.sort();
         self.dependencies.dedup();
         self.dependency_references.sort_by(|left, right| {
@@ -95,6 +98,19 @@ impl FactVisitor {
         self.rationales = None;
         self.module_stack = Vec::new();
         self
+    }
+
+    /// Restates the columns of dependency references, method calls and field
+    /// accesses, recorded in characters, in UTF-16 units, where the resolver
+    /// is asked for them.
+    fn count_columns_in_utf16(&mut self) {
+        let lines = &self.source_lines;
+        for reference in &mut self.dependency_references {
+            reference.column = utf16_column(lines, reference.line, reference.column);
+        }
+        for site in self.method_calls.iter_mut().chain(&mut self.field_accesses) {
+            site.column = utf16_column(lines, site.line, site.column);
+        }
     }
 
     /// Merges nested and overlapping test-only spans, then counts the

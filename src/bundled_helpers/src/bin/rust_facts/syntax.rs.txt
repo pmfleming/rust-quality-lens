@@ -334,3 +334,14 @@ pub(super) fn span_line_span(span: Span) -> usize {
     let end = span.end().line;
     end.saturating_sub(start) + 1
 }
+
+/// The column, in UTF-16 code units, of the character at `column` (counted
+/// in characters, as spans count them) of line `line` (from 1) of `lines`:
+/// the unit in which the language server protocol counts columns unless a
+/// client and server agree on another. A character outside the Basic
+/// Multilingual Plane is one character and two units.
+pub(super) fn utf16_column(lines: &[String], line: usize, column: usize) -> usize {
+    lines.get(line.saturating_sub(1)).map_or(column, |text| {
+        text.chars().take(column).map(char::len_utf16).sum()
+    })
+}

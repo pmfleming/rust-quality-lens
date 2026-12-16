@@ -3,7 +3,7 @@
 use super::syntax::{
     child_module_key, collect_use_tree, has_test_attrs, impl_type_path, is_public,
     is_test_generating_macro, module_file_path, path_ends_with, path_to_string,
-    returns_container_ref, span_line_span, span_start_line, test_only_attrs,
+    returns_container_ref, span_line_span, span_start_line, test_only_attrs, utf16_column,
 };
 use super::{FactVisitor, ImplFact, MacroInvocation, ModuleFileFact, TypeFact};
 use proc_macro2::Span;
@@ -254,12 +254,7 @@ impl FactVisitor {
             .last()
             .map_or(mac.path.span(), |part| part.ident.span())
             .start();
-        let column_utf16 = self
-            .source_lines
-            .get(start.line.saturating_sub(1))
-            .map_or(start.column, |line| {
-                line.chars().take(start.column).map(char::len_utf16).sum()
-            });
+        let column_utf16 = utf16_column(&self.source_lines, start.line, start.column);
         self.macro_invocations.push(MacroInvocation {
             kind: kind.to_string(),
             macro_path: path_to_string(&mac.path),

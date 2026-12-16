@@ -167,6 +167,14 @@ changed which references are asked and how a module answer is read:
   name tells a field of a workspace tuple struct from one of a tuple, which
   has no declaration, so the analyzer's empty answer for the second would
   read as a gap.
+- Each reference is asked at its column counted in UTF-16 units, the unit
+  the language server protocol uses. Until the correction the helper counted
+  characters, so on a line holding a character outside the Basic
+  Multilingual Plane (an emoji is one character and two units) the analyzer
+  was asked one unit too early per such character: at the `.` before a
+  method, or inside the receiver's name. The reference then went unresolved
+  or resolved to the wrong item; this predates model 2 and affected paths
+  too. One reference of this repository was affected.
 
 A reference the analyzer cannot resolve is an unresolved reference, counted
 in `semantic_identity.unresolved_by_status` and making the evidence partial,

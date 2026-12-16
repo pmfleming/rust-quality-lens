@@ -38,6 +38,10 @@ pub(super) enum Answer {
     Located(Vec<DefinitionLocation>),
 }
 
+/// The unit positions are counted in, both ways: the protocol's default, and
+/// the only one the client offers.
+const POSITION_ENCODING: &str = "utf-16";
+
 /// How many definition requests may wait for their responses at once.
 /// rust-analyzer answers them on its worker threads.
 pub(super) const DEFINITION_WINDOW: usize = 64;
@@ -198,19 +202,29 @@ impl LspClient {
         Ok(client)
     }
 
+    /// Initializes the server, offering UTF-16 positions only: the facts
+    /// helper counts reference columns, and [`super::definitions`] reads
+    /// answers, in UTF-16 units.
     pub(super) fn initialize(&mut self, config: &LensConfig, deadline: Instant) -> Result<()> {
         let root_uri = file_uri(&config.project_root);
-        self.request(
+        let initialized = self.request(
             "initialize",
             json!({
                 "processId": Value::Null,
                 "rootUri": root_uri,
                 "workspaceFolders": [{"uri": root_uri, "name": config.project_name}],
-                "capabilities": {"experimental": {"serverStatusNotification": true}},
+                "capabilities": {
+                    "general": {"positionEncodings": [POSITION_ENCODING]},
+                    "experimental": {"serverStatusNotification": true},
+                },
                 "initializationOptions": self.configuration,
             }),
             deadline,
         )?;
+        let encoding = &initialized["capabilities"]["positionEncoding"];
+        if !(encoding.is_null() || encoding == POSITION_ENCODING) {
+            bail!("rust-analyzer chose position encoding {encoding}, not {POSITION_ENCODING}");
+        }
         self.notify("initialized", json!({}))?;
         self.notify(
             "workspace/didChangeConfiguration",

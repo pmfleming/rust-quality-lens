@@ -130,3 +130,28 @@ fn definitions_after_the_deadline_are_skipped_unsent() -> anyhow::Result<()> {
     assert_eq!(client.next_id, 1, "no request was sent");
     Ok(())
 }
+
+/// Positions are UTF-16 both ways: a server that answers without choosing
+/// an encoding, or chooses UTF-16, is used; one that chooses another is not.
+#[test]
+fn initialization_accepts_only_utf16_positions() -> anyhow::Result<()> {
+    let config = crate::config::LensConfig::test_config("encoding", std::path::Path::new("/tmp"));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    for (encoding, accepted) in [
+        (Value::Null, true),
+        (json!("utf-16"), true),
+        (json!("utf-8"), false),
+    ] {
+        let (mut client, script) = scripted_client()?;
+        let capabilities = json!({"positionEncoding": encoding});
+        script.send(Ok(
+            json!({"id": 1, "result": {"capabilities": capabilities}}),
+        ))?;
+        assert_eq!(
+            client.initialize(&config, deadline).is_ok(),
+            accepted,
+            "{encoding}"
+        );
+    }
+    Ok(())
+}

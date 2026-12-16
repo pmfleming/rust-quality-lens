@@ -155,6 +155,33 @@ fn method_calls_and_named_field_accesses_are_recorded_at_their_name() {
     assert_eq!(facts.declared_fields, ["radius", "root"]);
 }
 
+/// A crab is one character and two UTF-16 units; `é` is one of each. Paths,
+/// imports, method calls and field accesses after them are positioned in
+/// UTF-16 units, as the resolver counts.
+#[test]
+fn reference_columns_count_utf16_units() {
+    let source = "use crate::a::B;\nfn f(c: C) -> u8 {\n    let _ = \"é🦀🦀\"; crate::a::run(c.input(), c.root)\n}\n";
+    let facts = facts(source);
+    let units = |prefix: &str| prefix.encode_utf16().count();
+    let line = "    let _ = \"é🦀🦀\"; crate::a::run(c.input(), c.root)";
+    let column = |name: &str| units(&line[..line.find(name).unwrap_or_default()]);
+    let reference = |raw: &str| {
+        let found = facts.dependency_references.iter();
+        let mut found = found.filter(|reference| reference.raw_path == raw);
+        found
+            .next()
+            .map(|reference| (reference.line, reference.column))
+    };
+    assert_eq!(reference("crate::a::B"), Some((1, 14)));
+    assert_eq!(reference("crate::a::run"), Some((3, column("run("))));
+    // Bytes less one for `é` and two for each crab.
+    assert_eq!(column("run("), line.find("run(").unwrap_or_default() - 5);
+    let calls = &facts.method_calls;
+    assert_eq!((calls[0].line, calls[0].column), (3, column("input")));
+    let fields = &facts.field_accesses;
+    assert_eq!((fields[0].line, fields[0].column), (3, column("root")));
+}
+
 #[test]
 fn glob_navigation_points_to_the_module_but_escape_evidence_points_to_the_star() {
     let source = "use self::__interfaces::*;\nuse crate::protocol::{\n    *, nested::{*}\n};\n";

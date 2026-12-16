@@ -111,6 +111,8 @@ fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
+/// A path the file writes, at its last segment: `line` from 1, `column` in
+/// UTF-16 units from 0, as the resolver is asked.
 #[derive(Serialize)]
 struct DependencyReferenceFact {
     raw_path: String,
@@ -119,7 +121,7 @@ struct DependencyReferenceFact {
 }
 
 /// A name written at a position of the file: a method call's or a named
-/// field access's name.
+/// field access's name, `line` from 1, `column` in UTF-16 units from 0.
 #[derive(Serialize)]
 struct NamedSite {
     name: String,

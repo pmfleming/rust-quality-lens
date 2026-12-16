@@ -13,7 +13,9 @@ use std::process::Command;
 /// through `use crate::types::Widget` where `make` is defined in an impl
 /// block of a child module of `types`; and `audit`, which reaches `settings`
 /// only through a method call and a field access on a value `report` gives
-/// it.
+/// it. `flow::analyze` and `audit`'s members follow crabs on their line,
+/// characters outside the Basic Multilingual Plane, which are one character
+/// but two UTF-16 units each.
 fn fixture(resolution: &str) -> anyhow::Result<Project> {
     let lib = "pub mod audit;\npub mod balance;\npub mod checks;\npub mod report;\npub mod settings;\npub mod types;\n";
     let project = Project::library("edges", lib)?;
@@ -34,7 +36,7 @@ fn fixture(resolution: &str) -> anyhow::Result<Project> {
         )?
         .write(
             "src/balance/inventory.rs",
-            "use super::{Pair, flow};\n\npub fn count(pair: Pair) -> usize {\n    flow::analyze(&pair)\n}\n",
+            "use super::{Pair, flow};\n\npub fn count(pair: Pair) -> usize {\n    let _ = \"🦀\"; flow::analyze(&pair)\n}\n",
         )?
         .write(
             "src/checks/mod.rs",
@@ -59,7 +61,7 @@ fn fixture(resolution: &str) -> anyhow::Result<Project> {
         )?
         .write(
             "src/audit.rs",
-            "pub fn audit() -> usize {\n    let settings = crate::report::settings();\n    settings.fingerprint() + settings.root\n}\n",
+            "pub fn audit() -> usize {\n    let settings = crate::report::settings();\n    let _ = \"🦀🦀\"; settings.fingerprint() + settings.root\n}\n",
         )?;
     project.commit_all("initial")?;
     project.run(&["measure", "map"])?;
@@ -124,7 +126,8 @@ fn resolved_edges_include_imports_modules_macro_arguments_and_members() -> anyho
     )?;
     assert_eq!(
         audit["symbol_identities"],
-        "edges::edges::settings::fingerprint,edges::edges::settings::root"
+        "edges::edges::settings::fingerprint,edges::edges::settings::root",
+        "each reference is asked where it is, after the crabs"
     );
     Ok(())
 }
