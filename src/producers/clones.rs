@@ -168,6 +168,11 @@ fn duplication_summary(
     }
 }
 
+/// How many different items `items` yields, such as a group's files.
+fn distinct<T: Eq + std::hash::Hash>(items: impl Iterator<Item = T>) -> usize {
+    items.collect::<HashSet<_>>().len()
+}
+
 fn ast_clone_rows<'a>(
     groups: &mut Groups,
     config: &LensConfig,
@@ -198,11 +203,7 @@ fn ast_clone_row(
     if facts.len() < 2 || max_line_span < MIN_CLONE_LINE_SPAN {
         return;
     }
-    let file_count = facts
-        .iter()
-        .map(|fact| normalize_slashes(&fact.file))
-        .collect::<HashSet<_>>()
-        .len();
+    let file_count = distinct(facts.iter().map(|fact| normalize_slashes(&fact.file)));
     let base = facts.len() as f64 * max_line_span as f64;
     let (engine, score, signals) = ast_score(is_test, file_count, base);
     let mut row = group(engine, hash, score, facts.len(), file_count, signals);

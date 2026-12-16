@@ -8,6 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use super::VerificationConfig;
+use crate::measurement::field::each;
 use crate::util::{absolutize, resolve_project_path};
 
 /// Nearest manifest is an ownership boundary, even if its Cargo metadata fails.
@@ -50,10 +51,7 @@ pub(super) fn source_project_metadata(
             let metadata = cargo_metadata(root, offline, false, &verification)
                 .or_else(|| cargo_metadata(root, offline, true, &verification))?;
             known.extend(
-                metadata["packages"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
+                each(&metadata["packages"])
                     .filter_map(|package| package["manifest_path"].as_str())
                     .map(PathBuf::from),
             );
@@ -81,10 +79,7 @@ pub(crate) fn helper_metadata(manifest: &Path, offline: bool) -> Option<Value> {
 
 pub(super) fn unresolved_paths(metadata: &Value) -> bool {
     metadata["resolve"].is_null()
-        && metadata["packages"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        && each(&metadata["packages"])
             .flat_map(|package| package["dependencies"].as_array().into_iter().flatten())
             .any(|dependency| dependency["path"].is_string())
 }
@@ -174,10 +169,7 @@ pub(crate) fn cargo_metadata(
 
 pub(super) fn metadata_source_roots(project_root: &Path, metadata: &Value) -> BTreeSet<PathBuf> {
     let project_root = absolutize(project_root);
-    metadata["packages"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    each(&metadata["packages"])
         .filter_map(|package| {
             let manifest = PathBuf::from(package["manifest_path"].as_str()?);
             let package_root = manifest.parent()?.to_path_buf();

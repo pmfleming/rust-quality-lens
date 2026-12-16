@@ -6,13 +6,15 @@
 //! and windows that never repeat allocate nothing. Members are kept as line
 //! spans; snippets are cut once, for the groups that survive, from the copy of
 //! the file read for its tokens.
-use super::{CLONE_WINDOW_TOKENS, CloneInstance, Groups, MIN_CLONE_LINE_SPAN, group, instance};
+use super::{
+    CLONE_WINDOW_TOKENS, CloneInstance, Groups, MIN_CLONE_LINE_SPAN, distinct, group, instance,
+};
 use crate::facts::FileFacts;
 use crate::measurement::source_scan_confidence_with_errors;
 use crate::util::{normalize_slashes, round2, stable_hash};
 use anyhow::Result;
 use regex::Regex;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 
 const TOKEN_PATTERN: &str =
@@ -311,11 +313,7 @@ pub(super) fn token_clone_row(groups: &mut Groups, key: &str, instances: Vec<Clo
     if instances.len() < 2 {
         return;
     }
-    let file_count = instances
-        .iter()
-        .map(|instance| &instance.file_path)
-        .collect::<HashSet<_>>()
-        .len();
+    let file_count = distinct(instances.iter().map(|instance| &instance.file_path));
     let max_line_span = instances
         .iter()
         .map(|instance| instance.end_line - instance.start_line + 1)

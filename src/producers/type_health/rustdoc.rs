@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::LensConfig;
 use crate::facts::{FileFacts, RunContext, TypeFact};
+use crate::measurement::field::each;
 use crate::producers::semantic_api::capture;
 use crate::util::canonical_key;
 
@@ -174,12 +175,7 @@ fn parse_types(
             impl_blocks: 0,
             impl_files: BTreeSet::new(),
         };
-        for implementation in inner["impls"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|id| index.get(&id.to_string()))
-        {
+        for implementation in each(&inner["impls"]).filter_map(|id| index.get(&id.to_string())) {
             doc_type.add_impl(implementation, index, resolve, facts);
         }
         inventory.types.push(doc_type);
@@ -225,10 +221,7 @@ impl DocType {
             return;
         }
         self.impl_blocks += 1;
-        self.method_count += body["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        self.method_count += each(&body["items"])
             .filter(|id| {
                 index
                     .get(&id.to_string())

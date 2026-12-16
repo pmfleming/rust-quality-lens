@@ -19,7 +19,7 @@ use turso::{Builder, Connection, Database, IoBackend, Value};
 
 mod columns;
 mod occupancy;
-pub(crate) use columns::{ColumnSpec, Kind, columns as traced_columns, decode, encode};
+pub(crate) use columns::{ColumnSpec, column_ddl, columns as traced_columns, decode, encode};
 
 /// File name of the evidence database inside the configured output directory.
 pub(crate) const FILE_NAME: &str = "lens.db";
@@ -100,23 +100,6 @@ impl TableSpec {
             self.name
         ))
     }
-}
-
-/// One column's definition: its storage class, nullability and, for booleans,
-/// the 0-or-1 check.
-pub(crate) fn column_ddl(column: &ColumnSpec) -> String {
-    let (sql, check) = match column.kind {
-        Kind::Text => ("TEXT", None),
-        Kind::Integer => ("INTEGER", None),
-        Kind::Real => ("REAL", None),
-        Kind::Bool => (
-            "INTEGER",
-            Some(format!("CHECK(\"{0}\" IN (0, 1))", column.name)),
-        ),
-    };
-    let null = if column.nullable { "" } else { " NOT NULL" };
-    let check = check.map(|check| format!(" {check}")).unwrap_or_default();
-    format!("\"{}\" {sql}{null}{check}", column.name)
 }
 
 /// The complete schema of this binary.

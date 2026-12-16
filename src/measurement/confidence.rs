@@ -47,45 +47,19 @@ pub(crate) fn source_confidence_from_inventory(
         missing.push("Rust syntax fact extraction returned no files");
     }
     let mut unsupported = unsupported_patterns(facts);
-    let identity_fallback_files = facts
-        .iter()
-        .filter(|fact| {
-            !matches!(
-                fact.identity_backend.as_str(),
-                "cargo_metadata" | "cargo_manifest"
-            )
-        })
-        .count();
+    let count = |test: fn(&FileFacts) -> bool| facts.iter().filter(|fact| test(fact)).count();
+    let identity_fallback_files = count(|fact| {
+        !matches!(
+            fact.identity_backend.as_str(),
+            "cargo_metadata" | "cargo_manifest"
+        )
+    });
     if identity_fallback_files > 0 {
         unsupported.push(format!(
             "{identity_fallback_files} files used path-based identity fallback"
         ));
     }
     let complete = missing.is_empty() && unsupported.is_empty();
-    let cargo_metadata_identity_files = facts
-        .iter()
-        .filter(|fact| fact.identity_backend == "cargo_metadata")
-        .count();
-    let syntax_fact_files = facts
-        .iter()
-        .filter(|fact| fact.parse_status == "ok")
-        .count();
-    let partial_source_metric_files = facts
-        .iter()
-        .filter(|fact| fact.parse_status != "ok" && fact.source_metrics_available)
-        .count();
-    let unreadable_source_files = facts
-        .iter()
-        .filter(|fact| !fact.source_metrics_available)
-        .count();
-    let tree_sitter_fallback_files = facts
-        .iter()
-        .filter(|fact| fact.syntax_backend == "tree-sitter-rust")
-        .count();
-    let tree_sitter_error_nodes = facts
-        .iter()
-        .map(|fact| fact.syntax_error_count)
-        .sum::<usize>();
     json!({
         "complete": complete,
         "partial": !complete,
@@ -94,13 +68,13 @@ pub(crate) fn source_confidence_from_inventory(
         "required_inputs": ["rust_source_files", "rust_syntax_facts"],
         "observed_inputs": {
             "rust_source_files": files.len(),
-            "rust_syntax_fact_files": syntax_fact_files,
-            "partial_source_metric_files": partial_source_metric_files,
-            "unreadable_source_files": unreadable_source_files,
-            "tree_sitter_fallback_files": tree_sitter_fallback_files,
-            "tree_sitter_error_nodes": tree_sitter_error_nodes,
-            "cargo_metadata_identity_files": cargo_metadata_identity_files,
-            "cargo_manifest_identity_files": facts.iter().filter(|fact| fact.identity_backend == "cargo_manifest").count(),
+            "rust_syntax_fact_files": count(|fact| fact.parse_status == "ok"),
+            "partial_source_metric_files": count(|fact| fact.parse_status != "ok" && fact.source_metrics_available),
+            "unreadable_source_files": count(|fact| !fact.source_metrics_available),
+            "tree_sitter_fallback_files": count(|fact| fact.syntax_backend == "tree-sitter-rust"),
+            "tree_sitter_error_nodes": facts.iter().map(|fact| fact.syntax_error_count).sum::<usize>(),
+            "cargo_metadata_identity_files": count(|fact| fact.identity_backend == "cargo_metadata"),
+            "cargo_manifest_identity_files": count(|fact| fact.identity_backend == "cargo_manifest"),
             "identity_fallback_files": identity_fallback_files,
         },
         "missing_input": missing,

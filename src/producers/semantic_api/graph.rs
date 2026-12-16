@@ -1,4 +1,5 @@
 use super::joins::{Joins, source};
+use crate::measurement::field::each;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -239,12 +240,7 @@ impl Graph<'_> {
             debug = json!({"status":"not-applicable"});
         }
         self.join_limitations.extend(unknown);
-        if node["attrs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|attr| attr == &json!({"other":"#[doc(hidden)]"}))
-        {
+        if each(&node["attrs"]).any(|attr| attr == &json!({"other":"#[doc(hidden)]"})) {
             self.limitations.insert(format!(
                 "hidden definition {id} appears in export graph; rendering context unsupported"
             ));
@@ -303,22 +299,12 @@ impl Graph<'_> {
         for child in children {
             self.child(owner, &child, &path, stack, inherited);
         }
-        for id in body["impls"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_u64)
-        {
+        for id in each(&body["impls"]).filter_map(Value::as_u64) {
             let implementation = &self.joins.document["index"][id.to_string()]["inner"]["impl"];
             if !implementation["trait"].is_null() {
                 continue;
             }
-            for child in implementation["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_u64)
-            {
+            for child in each(&implementation["items"]).filter_map(Value::as_u64) {
                 self.child(owner, &child.to_string(), &path, stack, false);
             }
         }

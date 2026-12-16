@@ -9,19 +9,7 @@ use super::schema::{Finding, FindingEvent, event_kind, finding_status, resolutio
 use super::store::RunStore;
 
 /// A finding as one publication reported it.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Seen {
-    pub(super) finding_id: String,
-    pub(super) identity_version: String,
-    pub(super) rule_id: String,
-    pub(super) severity: String,
-    pub(super) path: Option<String>,
-    pub(super) line: Option<i64>,
-    pub(super) module_key: Option<String>,
-    pub(super) message: String,
-    pub(super) scope: Option<String>,
-    pub(super) policy_selected: bool,
-}
+pub(super) type Seen = crate::schema::Finding;
 
 /// The publication that reported a set of findings.
 pub(super) struct Sighting<'a> {
@@ -106,8 +94,8 @@ pub(super) fn follow(store: &RunStore, sighting: &Sighting<'_>, seen: Vec<Seen>)
     };
     let mut reported = BTreeSet::new();
     for item in seen {
-        if reported.insert(item.finding_id.clone()) {
-            changes.report(known.get(&item.finding_id), item);
+        if reported.insert(item.id.clone()) {
+            changes.report(known.get(&item.id), item);
         }
     }
     known
@@ -163,7 +151,7 @@ impl Changes<'_> {
             Some(_) => None,
         };
         if let Some(kind) = kind {
-            self.event(&item.finding_id, kind, &item.severity, None);
+            self.event(&item.id, kind, &item.severity, None);
         }
         let sighting = self.sighting;
         let (first_run_id, first_seen) = previous.map_or_else(
@@ -174,7 +162,7 @@ impl Changes<'_> {
         self.findings.push(Finding {
             project_id: sighting.project_id.into(),
             path_digest,
-            finding_id: item.finding_id,
+            finding_id: item.id,
             tool: sighting.tool.into(),
             rule_id: item.rule_id,
             severity: item.severity,
@@ -256,16 +244,16 @@ mod tests {
 
     fn seen(id: &str, path: &str, severity: &str) -> Seen {
         Seen {
-            finding_id: id.into(),
+            id: id.into(),
             identity_version: "source-anchor-v1".into(),
             rule_id: "rust.reliability.unwrap".into(),
             severity: severity.into(),
             path: Some(path.into()),
             line: Some(1),
-            module_key: None,
             message: "unwrap may panic".into(),
             scope: Some("production".into()),
             policy_selected: true,
+            ..Seen::default()
         }
     }
 

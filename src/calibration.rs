@@ -1,12 +1,11 @@
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::config::LensConfig;
-use crate::facts::RunContext;
+use crate::facts::{FileFacts, RunContext};
 use crate::measurement::Rows;
 use crate::schema::{
     CalibrationDistribution, CalibrationHotspot, CalibrationProject, CalibrationThreshold,
@@ -198,46 +197,31 @@ fn project_row(
     context: &RunContext,
     evidence: &Value,
 ) -> CalibrationProject {
-    let identity_backends =
-        context
-            .source_facts
-            .iter()
-            .fold(BTreeMap::<String, usize>::new(), |mut counts, fact| {
-                *counts.entry(fact.identity_backend.clone()).or_default() += 1;
-                counts
-            });
-    let function_count = context
-        .source_facts
+    let facts = &context.source_facts;
+    let total = |count: fn(&FileFacts) -> usize| facts.iter().map(count).sum::<usize>();
+    let cargo_identity = facts
         .iter()
-        .map(|fact| fact.items.functions.len())
-        .sum::<usize>();
-    let sloc = context
-        .source_facts
+        .filter(|fact| fact.identity_backend == "cargo_metadata")
+        .count();
+    let nodes = evidence["map_node"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let unknown_modules = nodes
         .iter()
-        .map(|fact| fact.source.source_nonblank_line_count)
-        .sum::<usize>();
-    let module_count = evidence["map_node"].as_array().map_or(0, Vec::len);
-    let unknown_modules = evidence["map_node"].as_array().map_or(0, |nodes| {
-        nodes
-            .iter()
-            .filter(|node| node["unknown_metrics"] != "")
-            .count()
-    });
+        .filter(|node| node["unknown_metrics"] != "")
+        .count();
     let identity = &context.identity_resolution;
     CalibrationProject {
         name: name.into(),
         path: crate::util::normalize_slashes(root),
         git_revision: git_revision(&config.project_root),
-        rust_file_count: context.source_facts.len() as u64,
-        function_count: function_count as u64,
-        module_count: module_count as u64,
-        source_nonblank_lines: sloc as u64,
-        cargo_identity_percent: percent(
-            *identity_backends.get("cargo_metadata").unwrap_or(&0),
-            context.source_facts.len(),
-        ),
+        rust_file_count: facts.len() as u64,
+        function_count: total(|fact| fact.items.functions.len()) as u64,
+        module_count: nodes.len() as u64,
+        source_nonblank_lines: total(|fact| fact.source.source_nonblank_line_count) as u64,
+        cargo_identity_percent: percent(cargo_identity, facts.len()),
         unknown_module_count: unknown_modules as u64,
-        unknown_module_percent: percent(unknown_modules, module_count),
+        unknown_module_percent: percent(unknown_modules, nodes.len()),
         change_entropy: evidence["cohesion_summary"][0]["change_entropy"].as_f64(),
         identity_backend: identity.backend.clone(),
         identity_complete: identity.complete,

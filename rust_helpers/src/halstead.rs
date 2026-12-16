@@ -216,7 +216,7 @@ impl Counts {
             }
             TokenTree::Ident(ident) => {
                 let spelling = ident.to_string();
-                if is_keyword_operator(&spelling) {
+                if KEYWORD_OPERATORS.contains(&spelling.as_str()) {
                     self.operator(spelling);
                 } else {
                     self.operand("ident", spelling);
@@ -295,7 +295,7 @@ fn punctuation(tokens: &[TokenTree]) -> (String, usize) {
             break;
         };
         spelling.push(punct.as_char());
-        if index == 0 || is_compound_operator(&spelling) {
+        if index == 0 || COMPOUND_OPERATORS.contains(&spelling.as_str()) {
             selected = (spelling.clone(), index + 1);
         }
         if punct.spacing() != Spacing::Joint {
@@ -305,89 +305,21 @@ fn punctuation(tokens: &[TokenTree]) -> (String, usize) {
     selected
 }
 
-fn is_compound_operator(value: &str) -> bool {
-    matches!(
-        value,
-        "+=" | "-="
-            | "*="
-            | "/="
-            | "%="
-            | "^="
-            | "&="
-            | "|="
-            | "<<="
-            | ">>="
-            | "=="
-            | "!="
-            | "<="
-            | ">="
-            | "&&"
-            | "||"
-            | "<<"
-            | ">>"
-            | "::"
-            | "->"
-            | "=>"
-            | ".."
-            | "..="
-            | "..."
-    )
-}
+/// Punctuation that forms one operator.
+const COMPOUND_OPERATORS: &[&str] = &[
+    "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<=", ">>=", "==", "!=", "<=", ">=", "&&",
+    "||", "<<", ">>", "::", "->", "=>", "..", "..=", "...",
+];
 
-fn is_keyword_operator(value: &str) -> bool {
-    // self/Self, booleans, primitive type names and raw identifiers are operands.
-    // Include reserved keywords for opaque macro input, without expanding it.
-    matches!(
-        value,
-        "as" | "async"
-            | "await"
-            | "break"
-            | "const"
-            | "continue"
-            | "crate"
-            | "dyn"
-            | "else"
-            | "enum"
-            | "extern"
-            | "fn"
-            | "for"
-            | "if"
-            | "impl"
-            | "in"
-            | "let"
-            | "loop"
-            | "match"
-            | "mod"
-            | "move"
-            | "mut"
-            | "pub"
-            | "ref"
-            | "return"
-            | "static"
-            | "struct"
-            | "super"
-            | "trait"
-            | "type"
-            | "unsafe"
-            | "use"
-            | "where"
-            | "while"
-            | "abstract"
-            | "become"
-            | "box"
-            | "do"
-            | "final"
-            | "gen"
-            | "macro"
-            | "override"
-            | "priv"
-            | "try"
-            | "typeof"
-            | "unsized"
-            | "virtual"
-            | "yield"
-    )
-}
+// self/Self, booleans, primitive type names and raw identifiers are operands.
+// Include reserved keywords for opaque macro input, without expanding it.
+const KEYWORD_OPERATORS: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+    "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+    "return", "static", "struct", "super", "trait", "type", "unsafe", "use", "where", "while",
+    "abstract", "become", "box", "do", "final", "gen", "macro", "override", "priv", "try",
+    "typeof", "unsized", "virtual", "yield",
+];
 
 #[cfg(test)]
 mod tests {

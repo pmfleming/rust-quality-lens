@@ -1,10 +1,10 @@
 //! Module-responsibility clones: files whose public surface, functions, type
 //! and impl shapes and dependencies match.
-use super::{Groups, MIN_RESPONSIBILITY_LINES, group, instance};
+use super::{Groups, MIN_RESPONSIBILITY_LINES, distinct, group, instance};
 use crate::facts::FileFacts;
 use crate::schema::{CloneGroup, CloneInstance as InstanceRow};
 use crate::util::{normalize_slashes, round2, stable_hash};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 pub(super) fn module_responsibility_rows(groups: &mut Groups, facts: &[FileFacts]) {
     let mut by_signature: BTreeMap<String, Vec<&FileFacts>> = BTreeMap::new();
@@ -106,11 +106,7 @@ pub(super) fn module_responsibility_row(
     if facts.len() < 2 {
         return;
     }
-    let file_count = facts
-        .iter()
-        .map(|fact| normalize_slashes(&fact.path))
-        .collect::<HashSet<_>>()
-        .len();
+    let file_count = distinct(facts.iter().map(|fact| normalize_slashes(&fact.path)));
     let largest =
         |count: fn(&FileFacts) -> usize| facts.iter().map(|fact| count(fact)).max().unwrap_or(0);
     let max_public_api_count = largest(|fact| fact.graph.public_api_count);

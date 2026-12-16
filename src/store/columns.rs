@@ -40,6 +40,23 @@ impl ColumnSpec {
     }
 }
 
+/// One column's definition: its storage class, nullability and, for booleans,
+/// the 0-or-1 check.
+pub(crate) fn column_ddl(column: &ColumnSpec) -> String {
+    let (sql, check) = match column.kind {
+        Kind::Text => ("TEXT", None),
+        Kind::Integer => ("INTEGER", None),
+        Kind::Real => ("REAL", None),
+        Kind::Bool => (
+            "INTEGER",
+            Some(format!("CHECK(\"{0}\" IN (0, 1))", column.name)),
+        ),
+    };
+    let null = if column.nullable { "" } else { " NOT NULL" };
+    let check = check.map(|check| format!(" {check}")).unwrap_or_default();
+    format!("\"{}\" {sql}{null}{check}", column.name)
+}
+
 /// Columns of `T`, traced once per type and cached for the process.
 pub(crate) fn columns<T: DeserializeOwned + 'static>() -> Result<&'static [ColumnSpec]> {
     static CACHE: OnceLock<Mutex<HashMap<TypeId, &'static [ColumnSpec]>>> = OnceLock::new();
@@ -509,10 +526,7 @@ mod tests {
             _identity: Identity,
         }
         assert!(super::columns::<Twice>().is_err(), "one level only");
-        assert!(
-            super::columns::<Clash>().is_err(),
-            "column names stay unique"
-        );
+        assert!(super::columns::<Clash>().is_err(), "names stay unique");
         Ok(())
     }
 }

@@ -1,3 +1,4 @@
+use crate::measurement::field::each;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -73,10 +74,7 @@ impl Joins<'_> {
             .artifacts
             .iter()
             .filter(|artifact| {
-                artifact["filenames"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
+                each(&artifact["filenames"])
                     .filter_map(Value::as_str)
                     .any(|file| std::fs::canonicalize(file).ok().as_ref() == Some(&path))
             })
@@ -104,10 +102,7 @@ impl Joins<'_> {
     }
     pub fn implementations(&self, owner: &str, body: &Value) -> (Vec<Value>, Value, Vec<String>) {
         let mut unknown = Vec::new();
-        let rows = body["impls"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let rows = each(&body["impls"])
             .filter_map(|id| self.implementation(owner, id, &mut unknown))
             .collect::<Vec<_>>();
         let debug = rows
@@ -208,12 +203,7 @@ impl Joins<'_> {
         refs: &mut BTreeMap<u64, DependencyReferences>,
     ) {
         let implementation = &row["implementation"];
-        for id in implementation["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_u64)
-        {
+        for id in each(&implementation["items"]).filter_map(Value::as_u64) {
             let member = &self.document["index"][id.to_string()];
             if implementation["trait"].is_null() && member["visibility"] != "public" {
                 continue;

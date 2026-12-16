@@ -34,19 +34,8 @@ pub(crate) fn run(config: &LensConfig, require_complete: bool) -> Result<PathBuf
         .iter()
         .map(|profile| resources::measure(config, profile))
         .collect();
-    let mut reasons = Vec::new();
     let rows: Vec<_> = compatibility.iter().chain(&resources).collect();
-    for row in &rows {
-        if row["measurement_confidence"]["complete"] != true {
-            reasons.push(format!(
-                "profile {} is incomplete; see its measurement_confidence",
-                row["id"]
-            ));
-        }
-    }
-    if snapshot.fingerprint["complete"] != true {
-        reasons.push("project input fingerprint is incomplete".into());
-    }
+    let reasons = incomplete(&rows, &snapshot.fingerprint);
     let failed = rows
         .iter()
         .filter(|row| {
@@ -81,6 +70,23 @@ pub(crate) fn run(config: &LensConfig, require_complete: bool) -> Result<PathBuf
     Ok(path)
 }
 
+/// Why the profile set is incomplete: each incomplete profile, and an
+/// incomplete input fingerprint.
+fn incomplete(rows: &[&Value], fingerprint: &Value) -> Vec<String> {
+    let profiles = rows
+        .iter()
+        .filter(|row| row["measurement_confidence"]["complete"] != true)
+        .map(|row| {
+            format!(
+                "profile {} is incomplete; see its measurement_confidence",
+                row["id"]
+            )
+        });
+    let inputs = (fingerprint["complete"] != true)
+        .then(|| "project input fingerprint is incomplete".to_string());
+    profiles.chain(inputs).collect()
+}
+
 fn compiler_environment() -> BTreeMap<String, String> {
     [
         "RUSTFLAGS",
@@ -101,27 +107,19 @@ fn compiler_environment() -> BTreeMap<String, String> {
 }
 
 fn summary(rows: &[Value], profile_count: usize, failed: usize) -> ProfileSummary {
+    let count = |test: fn(&Value) -> bool| rows.iter().filter(|row| test(row)).count();
     let declared = rows.len();
-    let passed = rows.iter().filter(|row| row["status"] == "passed").count();
-    let executed = rows.iter().filter(|row| row["executed"] == true).count();
-    let tests_declared = rows
-        .iter()
-        .filter(|row| row["profile"]["operation"] == "test")
-        .count();
-    let tests_passed = rows
-        .iter()
-        .filter(|row| row["profile"]["operation"] == "test" && row["status"] == "passed")
-        .count();
+    let passed = count(|row| row["status"] == "passed");
+    let tests_declared = count(|row| row["profile"]["operation"] == "test");
+    let tests_passed =
+        count(|row| row["profile"]["operation"] == "test" && row["status"] == "passed");
     ProfileSummary {
         profile_count: profile_count as u64,
         failed_or_unavailable: failed as u64,
         declared_compatibility: declared as u64,
-        executed_compatibility: executed as u64,
+        executed_compatibility: count(|row| row["executed"] == true) as u64,
         passed_compatibility: passed as u64,
-        compilation_confirmed: rows
-            .iter()
-            .filter(|row| row["compilation_confirmed"] == true)
-            .count() as u64,
+        compilation_confirmed: count(|row| row["compilation_confirmed"] == true) as u64,
         test_profiles_declared: tests_declared as u64,
         test_profiles_passed: tests_passed as u64,
         pass_percent: (declared > 0).then(|| round2(100.0 * passed as f64 / declared as f64)),

@@ -222,46 +222,29 @@ fn manifest_targets(config: &LensConfig) -> Vec<CargoTarget> {
     let Ok(manifest) = toml::from_str::<toml::Value>(&contents) else {
         return Vec::new();
     };
-    let package_name = manifest["package"]["name"]
-        .as_str()
-        .unwrap_or("unknown")
-        .to_string();
+    let package_name = manifest["package"]["name"].as_str().unwrap_or("unknown");
+    let target = |path: &str, name: &str, kind: &str| CargoTarget {
+        src_path: config.project_root.join(path),
+        manifest_dir: config.project_root.clone(),
+        package_name: package_name.to_string(),
+        target_name: name.to_string(),
+        kind: kind.to_string(),
+        identity_backend: "cargo_manifest".to_string(),
+    };
     let mut targets = Vec::new();
     for (kind, default_path) in [("lib", "src/lib.rs"), ("bin", "src/main.rs")] {
-        let path = config.project_root.join(default_path);
-        if path.is_file() {
-            targets.push(CargoTarget {
-                src_path: path,
-                manifest_dir: config.project_root.clone(),
-                package_name: package_name.clone(),
-                target_name: package_name.clone(),
-                kind: kind.to_string(),
-                identity_backend: "cargo_manifest".to_string(),
-            });
+        if config.project_root.join(default_path).is_file() {
+            targets.push(target(default_path, package_name, kind));
         }
     }
     for kind in ["bin", "test", "bench", "example"] {
-        for target in manifest
-            .get(kind)
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let Some(path) = target.get("path").and_then(toml::Value::as_str) else {
+        let declared = manifest.get(kind).and_then(toml::Value::as_array);
+        for declared in declared.into_iter().flatten() {
+            let Some(path) = declared.get("path").and_then(toml::Value::as_str) else {
                 continue;
             };
-            targets.push(CargoTarget {
-                src_path: config.project_root.join(path),
-                manifest_dir: config.project_root.clone(),
-                package_name: package_name.clone(),
-                target_name: target
-                    .get("name")
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or(kind)
-                    .to_string(),
-                kind: kind.to_string(),
-                identity_backend: "cargo_manifest".to_string(),
-            });
+            let name = declared.get("name").and_then(toml::Value::as_str);
+            targets.push(target(path, name.unwrap_or(kind), kind));
         }
     }
     targets

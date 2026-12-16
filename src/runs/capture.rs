@@ -337,20 +337,10 @@ fn findings(transaction: &Transaction<'_>, config: &LensConfig, tool: &str) -> R
         .rows::<Finding>(tool)?
         .into_iter()
         .filter(|finding| check_ran(finding.status.as_deref()))
-        .map(|finding| Seen {
-            path: finding
-                .path
-                .filter(|path| !path.is_empty())
-                .map(|path| relative(config, &path)),
-            finding_id: finding.id,
-            identity_version: finding.identity_version,
-            rule_id: finding.rule_id,
-            severity: finding.severity,
-            line: finding.line,
-            module_key: finding.module_key,
-            message: finding.message,
-            scope: finding.scope,
-            policy_selected: finding.policy_selected,
+        .map(|mut finding| {
+            let path = finding.path.filter(|path| !path.is_empty());
+            finding.path = path.map(|path| relative(config, &path));
+            finding
         })
         .collect())
 }
