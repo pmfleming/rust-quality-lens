@@ -63,35 +63,14 @@ pub(crate) fn review(
     confidence: &mut MeasurementConfidence,
     findings: &mut Vec<Value>,
 ) -> Result<Value> {
-    let mut review = Review {
-        version: 1,
-        status: "not_configured".into(),
-        manifest: None,
-        execution_evidence: "not_requested".into(),
-        execution_context: Value::Null,
-        behaviors: Vec::new(),
-        candidates: Vec::new(),
-        contextual_evidence: Vec::new(),
-        sensitivity: json!({"status": "not_configured", "records": [], "subject_fingerprint": null}),
-        limitations: vec![
-            "Declarations are reviewed claims, not proof of behavior or boundary coverage.".into(),
-            "Aggregate coverage and syntax cannot establish test-specific protection or redundancy.".into(),
-            "Only exact discovered Rust tests are supported; external harnesses remain unresolved.".into(),
-        ],
-    };
+    let mut review = Review::not_configured();
     if let Some(settings) = &config.testing_policy {
         review.manifest = Some(settings.manifest.clone());
         match load(config, settings) {
             Ok(manifest) => {
                 let execution = ownership::Execution::load(evidence, fingerprint);
                 review.execution_evidence = execution.status.clone();
-                review.execution_context = json!({
-                    "artifact": "correctness-run",
-                    "configured_command": std::iter::once("cargo".to_string())
-                        .chain(config.verification.cargo_test_arguments()).collect::<Vec<_>>(),
-                    "verification_scope": config.verification,
-                    "limitation": "Configured context, not certification of every environment named in the manifest. Execution availability is reported separately.",
-                });
+                review.execution_context = execution_context(config);
                 review.status = "reviewed".into();
                 for behavior in manifest.behaviors {
                     review.behaviors.push(ownership::review_behavior(
@@ -131,6 +110,39 @@ pub(crate) fn review(
         }
     }
     Ok(serde_json::to_value(review)?)
+}
+
+impl Review {
+    /// A review of no manifest, with the limits every review states.
+    fn not_configured() -> Self {
+        Self {
+            version: 1,
+            status: "not_configured".into(),
+            manifest: None,
+            execution_evidence: "not_requested".into(),
+            execution_context: Value::Null,
+            behaviors: Vec::new(),
+            candidates: Vec::new(),
+            contextual_evidence: Vec::new(),
+            sensitivity: json!({"status": "not_configured", "records": [], "subject_fingerprint": null}),
+            limitations: vec![
+                "Declarations are reviewed claims, not proof of behavior or boundary coverage.".into(),
+                "Aggregate coverage and syntax cannot establish test-specific protection or redundancy.".into(),
+                "Only exact discovered Rust tests are supported; external harnesses remain unresolved.".into(),
+            ],
+        }
+    }
+}
+
+/// The configured test command and scope that owner executions are judged in.
+fn execution_context(config: &LensConfig) -> Value {
+    json!({
+        "artifact": "correctness-run",
+        "configured_command": std::iter::once("cargo".to_string())
+            .chain(config.verification.cargo_test_arguments()).collect::<Vec<_>>(),
+        "verification_scope": config.verification,
+        "limitation": "Configured context, not certification of every environment named in the manifest. Execution availability is reported separately.",
+    })
 }
 
 fn load(config: &LensConfig, settings: &Config) -> Result<Manifest> {

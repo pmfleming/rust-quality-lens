@@ -83,7 +83,23 @@ impl TaskDefinition {
     }
 }
 
+/// The catalog's quality tasks, then its correctness tasks, then the map.
 fn task_definitions() -> Vec<TaskDefinition> {
+    let mut tasks = quality_tasks();
+    tasks.extend(correctness_tasks());
+    tasks.push(TaskDefinition {
+        tool: MeasureTool::Map,
+        id: "map.architecture",
+        aliases: vec![],
+        category: "map",
+        subcategory: "architecture",
+        title: "Architecture Map",
+        description: "Builds module health, dependency, and risk map data.",
+    });
+    tasks
+}
+
+fn quality_tasks() -> Vec<TaskDefinition> {
     vec![
         TaskDefinition {
             tool: MeasureTool::Hotspots,
@@ -229,6 +245,11 @@ fn task_definitions() -> Vec<TaskDefinition> {
             title: "Module Cohesion and Change Entropy",
             description: "Reports declaration diversity, shared-field/internal-call cohesion, Git change entropy, temporal coupling, change amplification and ownership concentration without treating them as defect predictions.",
         },
+    ]
+}
+
+fn correctness_tasks() -> Vec<TaskDefinition> {
+    vec![
         TaskDefinition {
             tool: MeasureTool::Correctness,
             id: "correctness.catalog",
@@ -264,15 +285,6 @@ fn task_definitions() -> Vec<TaskDefinition> {
             subcategory: "risk",
             title: "Function Risk",
             description: "Combines function cyclomatic complexity with fresh executable-line coverage using the CRAP formula.",
-        },
-        TaskDefinition {
-            tool: MeasureTool::Map,
-            id: "map.architecture",
-            aliases: vec![],
-            category: "map",
-            subcategory: "architecture",
-            title: "Architecture Map",
-            description: "Builds module health, dependency, and risk map data.",
         },
     ]
 }

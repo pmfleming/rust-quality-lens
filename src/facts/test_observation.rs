@@ -165,23 +165,12 @@ impl RunContext {
         let from_coverage = Cell::new(false);
         let fallback = || {
             *key.borrow_mut() = stored::Key::now(&project, material.as_deref());
-            let reusable = self.tests.reuse_stored && !stored::flaky(evidence);
-            let found = key
-                .borrow()
-                .as_ref()
-                .filter(|_| reusable)
-                .and_then(|key| stored::find(evidence, key));
-            if let Some(outcome) = &found {
-                let run = outcome.run.as_deref().unwrap_or("not recorded");
-                let at = &outcome.started_at;
-                crate::runs::phase("observation-stored")
-                    .detail(format!("observed {at} in run {run}"));
-                return found;
-            }
-            let coverage = self.tests.instrumented.get().filter(|_| instrumented)?;
-            crate::runs::phase("observation-from-coverage").detail(coverage.command.join(" "));
-            from_coverage.set(true);
-            Some(coverage.clone())
+            let found = self.stored_observation(evidence, key.borrow().as_ref());
+            found.or_else(|| {
+                let coverage = self.coverage_observation(instrumented)?;
+                from_coverage.set(true);
+                Some(coverage)
+            })
         };
         let inputs = self.snapshot.complete_digest();
         let observed = run_shared(request, inputs, checkpoints, check, fallback)?;
@@ -201,5 +190,27 @@ impl RunContext {
             notes.insert(tool.to_string(), observation.note());
         }
         Ok(observation)
+    }
+
+    /// A passed observation an earlier command stored under `key`, unless
+    /// reuse is off or the slow tier saw flaky tests.
+    fn stored_observation(
+        &self,
+        evidence: &Transaction<'_>,
+        key: Option<&stored::Key>,
+    ) -> Option<CommandOutcome> {
+        let reusable = self.tests.reuse_stored && !stored::flaky(evidence);
+        let outcome = stored::find(evidence, key.filter(|_| reusable)?)?;
+        let run = outcome.run.as_deref().unwrap_or("not recorded");
+        let at = &outcome.started_at;
+        crate::runs::phase("observation-stored").detail(format!("observed {at} in run {run}"));
+        Some(outcome)
+    }
+
+    /// This run's coverage run, when `instrumented` and coverage offered it.
+    fn coverage_observation(&self, instrumented: bool) -> Option<CommandOutcome> {
+        let coverage = self.tests.instrumented.get().filter(|_| instrumented)?;
+        crate::runs::phase("observation-from-coverage").detail(coverage.command.join(" "));
+        Some(coverage.clone())
     }
 }

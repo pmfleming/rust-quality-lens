@@ -107,82 +107,94 @@ impl ProfileConfig {
                 "profile IDs must be unique non-empty ASCII tokens"
             );
         }
-        for profile in &self.compatibility {
-            ensure!(token(&profile.toolchain), "invalid profile toolchain");
-            ensure!(
-                profile.host_os.as_deref().is_none_or(token)
-                    && profile.target.as_deref().is_none_or(token),
-                "invalid profile host_os or target"
-            );
-            ensure!(
-                !(profile.all_features
-                    && (profile.no_default_features || !profile.features.is_empty())),
-                "all_features cannot be combined with explicit feature selection in a compatibility profile"
-            );
-            ensure!(
-                profile
-                    .features
+        self.compatibility
+            .iter()
+            .try_for_each(CompatibilityProfile::validate)?;
+        self.resources
+            .iter()
+            .try_for_each(ResourceProfile::validate)
+    }
+}
+
+impl CompatibilityProfile {
+    fn validate(&self) -> Result<()> {
+        ensure!(token(&self.toolchain), "invalid profile toolchain");
+        ensure!(
+            self.host_os.as_deref().is_none_or(token) && self.target.as_deref().is_none_or(token),
+            "invalid profile host_os or target"
+        );
+        ensure!(
+            !(self.all_features && (self.no_default_features || !self.features.is_empty())),
+            "all_features cannot be combined with explicit feature selection in a compatibility profile"
+        );
+        ensure!(
+            self.features
+                .iter()
+                .all(|name| !name.trim().is_empty() && !name.starts_with('-')),
+            "invalid feature name"
+        );
+        Ok(())
+    }
+}
+
+impl ResourceProfile {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            (1..=100).contains(&self.runs),
+            "resource runs must be in 1..=100"
+        );
+        ensure!(
+            self.target.as_deref().is_none_or(token),
+            "invalid resource target"
+        );
+        match self.kind {
+            ResourceKind::Command => {
+                ensure!(
+                    self.command.first().is_some_and(|arg| !arg.is_empty()),
+                    "command resource profiles need a command argv"
+                );
+                ensure!(
+                    !self.release && self.target.is_none(),
+                    "release and target apply only to build profiles"
+                );
+            }
+            ResourceKind::Build => ensure!(
+                self.command.is_empty() && self.instrumented_metrics.is_empty() && self.runs == 1,
+                "build profiles use one cold/warm pair, no custom command or instrumented metrics"
+            ),
+        }
+        let unique: BTreeSet<_> = self.instrumented_metrics.iter().collect();
+        ensure!(
+            unique.len() == self.instrumented_metrics.len()
+                && self
+                    .instrumented_metrics
                     .iter()
-                    .all(|name| !name.trim().is_empty() && !name.starts_with('-')),
-                "invalid feature name"
-            );
-        }
-        for profile in &self.resources {
-            ensure!(
-                (1..=100).contains(&profile.runs),
-                "resource runs must be in 1..=100"
-            );
-            ensure!(
-                profile.target.as_deref().is_none_or(token),
-                "invalid resource target"
-            );
-            match profile.kind {
-                ResourceKind::Command => {
-                    ensure!(
-                        profile.command.first().is_some_and(|arg| !arg.is_empty()),
-                        "command resource profiles need a command argv"
-                    );
-                    ensure!(
-                        !profile.release && profile.target.is_none(),
-                        "release and target apply only to build profiles"
-                    );
-                }
-                ResourceKind::Build => ensure!(
-                    profile.command.is_empty()
-                        && profile.instrumented_metrics.is_empty()
-                        && profile.runs == 1,
-                    "build profiles use one cold/warm pair, no custom command or instrumented metrics"
-                ),
-            }
-            let unique: BTreeSet<_> = profile.instrumented_metrics.iter().collect();
-            ensure!(
-                unique.len() == profile.instrumented_metrics.len()
-                    && profile
-                        .instrumented_metrics
-                        .iter()
-                        .all(|metric| INSTRUMENTED.contains(&metric.as_str())),
-                "unsupported or duplicate instrumented metric"
-            );
-            for metric in profile.budgets.keys() {
-                ensure!(
-                    METRICS.contains(&metric.as_str()),
-                    "unsupported resource budget metric {metric}"
-                );
-                ensure!(
-                    metric != "peak_rss_bytes" || profile.peak_rss,
-                    "peak_rss_bytes budget requires peak_rss=true"
-                );
-                ensure!(
-                    metric != "artifact_bytes" || profile.kind == ResourceKind::Build,
-                    "artifact_bytes budget requires a build profile"
-                );
-                ensure!(
-                    !INSTRUMENTED.contains(&metric.as_str())
-                        || profile.instrumented_metrics.contains(metric),
-                    "budget requires requested instrumentation for {metric}"
-                );
-            }
-        }
+                    .all(|metric| INSTRUMENTED.contains(&metric.as_str())),
+            "unsupported or duplicate instrumented metric"
+        );
+        self.budgets
+            .keys()
+            .try_for_each(|metric| self.validate_budget(metric))
+    }
+
+    /// A budget needs a known metric that this profile measures.
+    fn validate_budget(&self, metric: &String) -> Result<()> {
+        ensure!(
+            METRICS.contains(&metric.as_str()),
+            "unsupported resource budget metric {metric}"
+        );
+        ensure!(
+            metric != "peak_rss_bytes" || self.peak_rss,
+            "peak_rss_bytes budget requires peak_rss=true"
+        );
+        ensure!(
+            metric != "artifact_bytes" || self.kind == ResourceKind::Build,
+            "artifact_bytes budget requires a build profile"
+        );
+        ensure!(
+            !INSTRUMENTED.contains(&metric.as_str()) || self.instrumented_metrics.contains(metric),
+            "budget requires requested instrumentation for {metric}"
+        );
         Ok(())
     }
 }

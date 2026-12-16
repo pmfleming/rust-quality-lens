@@ -24,47 +24,21 @@ pub(super) fn produce(
     run: bool,
 ) -> Result<Produced> {
     let mut confidence = context.correctness_confidence();
-    let (statuses, observation) = if run {
-        let checkpoints = ["before the test run", "after the test run"];
-        let tool = "correctness-run";
-        let observation = context.observe_tests(config, evidence, tool, checkpoints, true)?;
-        (test_statuses(&observation.outcome), Some(observation))
-    } else {
-        (HashMap::new(), None)
-    };
+    let checkpoints = ["before the test run", "after the test run"];
+    let observation = run
+        .then(|| context.observe_tests(config, evidence, "correctness-run", checkpoints, true))
+        .transpose()?;
+    let statuses = observation
+        .as_ref()
+        .map(|observation| test_statuses(&observation.outcome))
+        .unwrap_or_default();
     let build = observation.as_ref().map(|observation| observation.build);
-    let coverage = coverage::state(evidence, &context.snapshot.fingerprint);
-    if coverage.status == InputStatus::Stale {
-        mark_stale_coverage(&mut confidence);
-    }
-    // Files with executed lines in fresh aggregate coverage.
-    let mut covered = if coverage.status == InputStatus::Available {
-        coverage::file_metrics(evidence)?
-    } else {
-        Vec::new()
-    };
-    covered.retain(|file| file.covered > 0);
-    let covered_modules = Covered {
-        source_modules: context
-            .source_facts
-            .iter()
-            .filter(|fact| fact.parse_status == "ok")
-            .map(|fact| fact.module_key.clone())
-            .collect(),
-        keys: covered
-            .iter()
-            .filter_map(|file| file.module_key.as_deref())
-            .collect(),
-        ids: covered
-            .iter()
-            .filter_map(|file| file.module_id.as_deref())
-            .collect(),
-    };
+    let covered = Covered::load(context, evidence, &mut confidence)?;
     let tests = context
         .correctness_facts
         .iter()
         .filter(|fact| fact.parse_status == "ok")
-        .flat_map(|fact| file_tests(config, context, fact, &statuses, &covered_modules))
+        .flat_map(|fact| file_tests(config, context, fact, &statuses, &covered))
         .map(|mut test| {
             test.test_build = build
                 .filter(|_| test.last_status != "unknown")
@@ -73,7 +47,7 @@ pub(super) fn produce(
         })
         .collect::<Vec<_>>();
     let layers = layer_rows(&tests);
-    let mut summary = run_summary(&tests, layers.len(), &statuses, covered.len());
+    let mut summary = run_summary(&tests, layers.len(), &statuses, covered.files);
     if let Some(observation) = &observation {
         summary.test_build = Some(observation.build.to_string());
         summary.observation = Some(observation.origin.to_string());
@@ -86,12 +60,51 @@ pub(super) fn produce(
     Ok(Produced::rows_with_confidence(rows, confidence))
 }
 
-/// Measured production modules, and those with executed lines by key and
-/// by identity.
-struct Covered<'a> {
+/// Measured production modules, and those with executed lines in fresh
+/// aggregate coverage by key and by identity.
+struct Covered {
     source_modules: BTreeSet<String>,
-    keys: BTreeSet<&'a str>,
-    ids: BTreeSet<&'a str>,
+    keys: BTreeSet<String>,
+    ids: BTreeSet<String>,
+    /// Files with executed lines.
+    files: usize,
+}
+
+impl Covered {
+    /// Stale coverage counts nothing as covered and marks `confidence` partial.
+    fn load(
+        context: &RunContext,
+        evidence: &Transaction<'_>,
+        confidence: &mut Value,
+    ) -> Result<Self> {
+        let coverage = coverage::state(evidence, &context.snapshot.fingerprint);
+        if coverage.status == InputStatus::Stale {
+            mark_stale_coverage(confidence);
+        }
+        let mut covered = if coverage.status == InputStatus::Available {
+            coverage::file_metrics(evidence)?
+        } else {
+            Vec::new()
+        };
+        covered.retain(|file| file.covered > 0);
+        Ok(Self {
+            source_modules: context
+                .source_facts
+                .iter()
+                .filter(|fact| fact.parse_status == "ok")
+                .map(|fact| fact.module_key.clone())
+                .collect(),
+            keys: covered
+                .iter()
+                .filter_map(|file| file.module_key.clone())
+                .collect(),
+            ids: covered
+                .iter()
+                .filter_map(|file| file.module_id.clone())
+                .collect(),
+            files: covered.len(),
+        })
+    }
 }
 
 /// Rows for the tests in one file, with the production modules they test and
@@ -101,7 +114,7 @@ fn file_tests(
     context: &RunContext,
     fact: &FileFacts,
     statuses: &HashMap<String, TestStatus>,
-    covered: &Covered<'_>,
+    covered: &Covered,
 ) -> Vec<TestCase> {
     let tested = tested_modules(config, fact, &covered.source_modules);
     let tested_ids = context
@@ -114,7 +127,7 @@ fn file_tests(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    let observed = |modules: &[String], covered: &BTreeSet<&str>| {
+    let observed = |modules: &[String], covered: &BTreeSet<String>| {
         let seen = modules
             .iter()
             .filter(|module| covered.contains(module.as_str()));

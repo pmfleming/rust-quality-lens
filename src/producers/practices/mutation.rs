@@ -92,31 +92,10 @@ fn normalize(document: &Value) -> Result<Value> {
         ("timeout", 0),
         ("unviable", 0),
     ]);
-    for outcome in outcomes {
-        if outcome["scenario"] == "Baseline" {
-            continue;
-        }
-        let mutant = &outcome["scenario"]["Mutant"];
-        ensure!(mutant.is_object(), "unsupported mutation scenario");
-        let status = match outcome["summary"].as_str() {
-            Some("CaughtMutant") => "killed",
-            Some("MissedMutant") => "survived",
-            Some("Timeout") => "timeout",
-            Some("Unviable") => "unviable",
-            _ => anyhow::bail!("unsupported mutation outcome: {}", outcome["summary"]),
-        };
-        let path = mutant["file"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .context("mutant file missing")?;
-        let line = mutant["span"]["start"]["line"]
-            .as_u64()
-            .filter(|line| *line > 0)
-            .context("mutant source line missing")?;
+    for outcome in outcomes.iter().filter(|row| row["scenario"] != "Baseline") {
+        let (status, record) = mutant_record(outcome)?;
         *counts.entry(status).or_default() += 1;
-        records.push(json!({"status": status, "path": path, "line": line,
-            "package": mutant["package"], "function": mutant["function"]["function_name"],
-            "mutation": mutant, "phase_results": outcome["phase_results"]}));
+        records.push(record);
     }
     ensure!(
         document["total_mutants"].as_u64() == Some(records.len() as u64),
@@ -132,6 +111,33 @@ fn normalize(document: &Value) -> Result<Value> {
             "excluded_mutants": null, "equivalent_mutants": null},
         "records": records, "tool_version": document["cargo_mutants_version"]}),
     )
+}
+
+/// The status of one mutant's outcome and its record.
+fn mutant_record(outcome: &Value) -> Result<(&'static str, Value)> {
+    let mutant = &outcome["scenario"]["Mutant"];
+    ensure!(mutant.is_object(), "unsupported mutation scenario");
+    let status = match outcome["summary"].as_str() {
+        Some("CaughtMutant") => "killed",
+        Some("MissedMutant") => "survived",
+        Some("Timeout") => "timeout",
+        Some("Unviable") => "unviable",
+        _ => anyhow::bail!("unsupported mutation outcome: {}", outcome["summary"]),
+    };
+    let path = mutant["file"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .context("mutant file missing")?;
+    let line = mutant["span"]["start"]["line"]
+        .as_u64()
+        .filter(|line| *line > 0)
+        .context("mutant source line missing")?;
+    Ok((
+        status,
+        json!({"status": status, "path": path, "line": line,
+            "package": mutant["package"], "function": mutant["function"]["function_name"],
+            "mutation": mutant, "phase_results": outcome["phase_results"]}),
+    ))
 }
 
 #[cfg(test)]

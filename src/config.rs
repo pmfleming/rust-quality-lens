@@ -27,37 +27,37 @@ pub(crate) use verification::VerificationConfig;
 pub(crate) const CONFIG_FILE_NAME: &str = "rqlens.toml";
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 struct RawConfig {
     project_name: Option<String>,
     project_root: Option<PathBuf>,
     source_roots: Option<Vec<String>>,
-    fingerprint_inputs: Option<Vec<String>>,
+    fingerprint_inputs: Vec<String>,
     output_dir: Option<PathBuf>,
-    rust: Option<RawRustConfig>,
+    rust: RawRustConfig,
     verification: Option<VerificationConfig>,
-    architecture: Option<ArchitectureConfig>,
-    history: Option<HistoryConfig>,
-    profiles: Option<ProfileConfig>,
-    policy: Option<PolicyConfig>,
+    architecture: ArchitectureConfig,
+    history: HistoryConfig,
+    profiles: ProfileConfig,
+    policy: PolicyConfig,
     testing_policy: Option<crate::testing_policy::Config>,
     design_review: Option<crate::design_review::Config>,
-    balance_risk: Option<crate::balance_risk::Config>,
-    adoption: Option<crate::adoption::Config>,
-    runs: Option<RunsConfig>,
-    limits: Option<crate::limits::Config>,
+    balance_risk: crate::balance_risk::Config,
+    adoption: crate::adoption::Config,
+    runs: RunsConfig,
+    limits: crate::limits::Config,
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 struct RawRustConfig {
     helper_manifest: Option<PathBuf>,
-    identity_resolution: Option<SemanticIdentityMode>,
+    identity_resolution: SemanticIdentityMode,
     rust_analyzer: Option<PathBuf>,
     identity_timeout_seconds: Option<u64>,
     identity_offline: Option<bool>,
-    identity_build_macros: Option<bool>,
-    type_inventory: Option<TypeInventory>,
+    identity_build_macros: bool,
+    type_inventory: TypeInventory,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -323,11 +323,11 @@ impl LensConfig {
                     .collect(),
             ),
             output_dir: Some(absolutize(output)),
-            rust: Some(RawRustConfig {
+            rust: RawRustConfig {
                 helper_manifest: Some(helper.to_path_buf()),
                 identity_timeout_seconds: Some(90),
                 ..Default::default()
-            }),
+            },
             ..Default::default()
         };
         Self::from_raw(raw, root, None)
@@ -337,7 +337,7 @@ impl LensConfig {
         let project_root =
             resolve_config_path(raw.project_root.unwrap_or_else(|| ".".into()), &config_dir);
         let project_root = fs::canonicalize(&project_root).unwrap_or(project_root);
-        let rust = raw.rust.unwrap_or_default();
+        let rust = raw.rust;
         let identity_offline = rust.identity_offline.unwrap_or(true);
         let verification = raw.verification.unwrap_or_default().normalized();
         verification.validate()?;
@@ -346,19 +346,7 @@ impl LensConfig {
         // when optional dependencies are unavailable offline.
         let cargo_metadata = cargo_metadata(&project_root, identity_offline, false, &verification)
             .or_else(|| cargo_metadata(&project_root, identity_offline, true, &verification));
-        let source_roots = raw.source_roots.map_or_else(
-            || discover_rust_source_roots(&project_root, cargo_metadata.as_ref()),
-            |roots| {
-                roots
-                    .into_iter()
-                    .map(|path| {
-                        resolve_project_path(PathBuf::from(path), &project_root)
-                            .to_string_lossy()
-                            .to_string()
-                    })
-                    .collect()
-            },
-        );
+        let source_roots = source_roots(raw.source_roots, &project_root, cargo_metadata.as_ref());
         let source_metadata = source_project_metadata(
             &source_roots,
             cargo_metadata.as_ref(),
@@ -367,7 +355,6 @@ impl LensConfig {
         );
         let fingerprint_inputs = raw
             .fingerprint_inputs
-            .unwrap_or_default()
             .into_iter()
             .map(|path| resolve_fingerprint_input(path, &project_root))
             .collect::<Result<Vec<_>>>()?;
@@ -383,20 +370,10 @@ impl LensConfig {
         // Resolve helper dependencies (and initialize their lockfile) before any
         // measurement snapshot, just as for the measured project's Cargo graph.
         let helper_metadata = helper_metadata(&helper_manifest, identity_offline);
-        let identity_resolution = rust.identity_resolution.unwrap_or_default();
-        let rust_analyzer = rust
-            .rust_analyzer
-            .unwrap_or_else(|| PathBuf::from("rust-analyzer"));
-        let identity_timeout_seconds = rust.identity_timeout_seconds.unwrap_or(60).max(1);
-        let project_name = raw.project_name.unwrap_or_else(|| {
-            project_root
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string()
-        });
         let config = Self {
-            project_name,
+            project_name: raw
+                .project_name
+                .unwrap_or_else(|| directory_name(&project_root)),
             project_root,
             source_roots,
             fingerprint_inputs,
@@ -405,23 +382,23 @@ impl LensConfig {
             helper_metadata,
             output_dir,
             helper_manifest,
-            identity_resolution,
-            rust_analyzer,
-            identity_timeout_seconds,
+            identity_resolution: rust.identity_resolution,
+            rust_analyzer: rust.rust_analyzer.unwrap_or_else(|| "rust-analyzer".into()),
+            identity_timeout_seconds: rust.identity_timeout_seconds.unwrap_or(60).max(1),
             identity_offline,
-            identity_build_macros: rust.identity_build_macros.unwrap_or(false),
-            type_inventory: rust.type_inventory.unwrap_or_default(),
+            identity_build_macros: rust.identity_build_macros,
+            type_inventory: rust.type_inventory,
             verification,
-            architecture: raw.architecture.unwrap_or_default(),
-            history: raw.history.unwrap_or_default(),
-            profiles: raw.profiles.unwrap_or_default(),
-            policy: raw.policy.unwrap_or_default(),
+            architecture: raw.architecture,
+            history: raw.history,
+            profiles: raw.profiles,
+            policy: raw.policy,
             testing_policy: raw.testing_policy,
             design_review: raw.design_review,
-            balance_risk: raw.balance_risk.unwrap_or_default(),
-            adoption: raw.adoption.unwrap_or_default(),
-            runs: raw.runs.unwrap_or_default(),
-            limits: raw.limits.unwrap_or_default(),
+            balance_risk: raw.balance_risk,
+            adoption: raw.adoption,
+            runs: raw.runs,
+            limits: raw.limits,
             config_file,
         };
         config.validate_sections()?;
@@ -459,6 +436,34 @@ pub(crate) fn discover_config(start: impl AsRef<Path>) -> Option<PathBuf> {
             return None;
         }
     }
+}
+
+/// The configured source roots resolved against the project root, or the
+/// discovered ones.
+fn source_roots(
+    configured: Option<Vec<String>>,
+    project_root: &Path,
+    cargo_metadata: Option<&Value>,
+) -> Vec<String> {
+    let Some(roots) = configured else {
+        return discover_rust_source_roots(project_root, cargo_metadata);
+    };
+    roots
+        .into_iter()
+        .map(|path| {
+            resolve_project_path(PathBuf::from(path), project_root)
+                .to_string_lossy()
+                .to_string()
+        })
+        .collect()
+}
+
+/// The last component of `path`, for a project without a configured name.
+fn directory_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string()
 }
 
 /// Review-only inspection must not run Cargo, build scripts or helper discovery.

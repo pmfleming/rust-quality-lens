@@ -212,25 +212,12 @@ fn ast_clone_row(
         groups.component(&row, "test_instances_x_span", base, score);
     } else {
         groups.component(&row, "instances_x_span", base, round2(base));
-        groups.component(
-            &row,
-            "cross_file_factor",
-            file_count as f64,
-            round2(score - base),
-        );
+        let spread = round2(score - base);
+        groups.component(&row, "cross_file_factor", file_count as f64, spread);
     }
     for fact in facts {
-        let snippet = groups.snippet(&fact.file, fact.start_line, fact.end_line);
-        groups.instances.push(InstanceRow {
-            module_path: Some(project_relative_path(&config.project_root, &fact.file)),
-            name: Some(fact.name.clone()),
-            qualified_name: Some(fact.qualified_name.clone()),
-            start_line: Some(fact.start_line),
-            end_line: Some(fact.end_line),
-            node_count: Some(fact.node_count),
-            snippet: Some(snippet),
-            ..instance(&row, normalize_slashes(&fact.file))
-        });
+        let member = groups.ast_member(config, &row, fact);
+        groups.instances.push(member);
     }
     groups.groups.push(row);
 }
@@ -295,6 +282,25 @@ impl Groups {
                 .collect::<Vec<_>>()
                 .join("\n")
         })
+    }
+
+    /// One member of a syntax-tree clone group, with its source lines.
+    fn ast_member(
+        &mut self,
+        config: &LensConfig,
+        row: &CloneGroup,
+        fact: &AstCloneFact,
+    ) -> InstanceRow {
+        InstanceRow {
+            module_path: Some(project_relative_path(&config.project_root, &fact.file)),
+            name: Some(fact.name.clone()),
+            qualified_name: Some(fact.qualified_name.clone()),
+            start_line: Some(fact.start_line),
+            end_line: Some(fact.end_line),
+            node_count: Some(fact.node_count),
+            snippet: Some(self.snippet(&fact.file, fact.start_line, fact.end_line)),
+            ..instance(row, normalize_slashes(&fact.file))
+        }
     }
 }
 

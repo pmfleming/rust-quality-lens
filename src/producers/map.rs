@@ -43,21 +43,11 @@ fn node(
     let (outbound, inbound) = graph.dependency_counts(&module.key);
     let scores = map.risk_scores(graph, module);
     let path = normalize_slashes(&module.path);
-    for (category, items) in scores.score_components.as_object().into_iter().flatten() {
-        for item in items.as_array().into_iter().flatten() {
-            components.push(ScoreComponent {
-                kind: format!("map:{category}"),
-                path: path.clone(),
-                subject: module.key.clone(),
-                signal: item["signal"].as_str().unwrap_or_default().into(),
-                raw: item["raw"]
-                    .as_f64()
-                    .or_else(|| item["raw"].as_bool().map(f64::from))
-                    .unwrap_or_default(),
-                contribution: item["contribution"].as_f64().unwrap_or_default(),
-            });
-        }
-    }
+    components.extend(score_components(
+        &scores.score_components,
+        &path,
+        &module.key,
+    ));
     let artifacts = &map.artifacts;
     let metric = |index: &Option<std::collections::BTreeMap<String, f64>>| {
         index
@@ -111,6 +101,32 @@ fn node(
         defect_commit_count: git.defects,
         cochange_count: git.cochanges,
     }
+}
+
+/// Rows for the components each of a module's scores sums, by score.
+fn score_components<'a>(
+    components: &'a serde_json::Value,
+    path: &'a str,
+    module: &'a str,
+) -> impl Iterator<Item = ScoreComponent> + 'a {
+    let scores = components.as_object().into_iter().flatten();
+    scores.flat_map(move |(category, items)| {
+        items
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(move |item| ScoreComponent {
+                kind: format!("map:{category}"),
+                path: path.into(),
+                subject: module.into(),
+                signal: item["signal"].as_str().unwrap_or_default().into(),
+                raw: item["raw"]
+                    .as_f64()
+                    .or_else(|| item["raw"].as_bool().map(f64::from))
+                    .unwrap_or_default(),
+                contribution: item["contribution"].as_f64().unwrap_or_default(),
+            })
+    })
 }
 
 fn module_edges(graph: &ModuleGraph, module: &ModuleInfo, map: &MapEvidence) -> Vec<MapEdge> {

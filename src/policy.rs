@@ -61,18 +61,21 @@ pub(crate) fn evaluate(
     )?;
     let adoption = crate::adoption::evaluate(config, &evidence);
     let limits = crate::limits::evaluate(config, &evidence);
-    let mut input_failures = inputs.failures(&config.architecture, fail_on, &evidence);
-    input_failures.extend(external_input_failures(config, &external_evidence.reasons));
-    if fail_on.contains(&FailPolicy::Adoption) {
-        input_failures.extend(crate::adoption::failures(&adoption));
-    }
-    let policy_rule_evaluations = evaluate_policy_rules(&config.policy, groups.active(), |rule| {
-        if rule == crate::design_review::RULE {
-            design_review.unavailable.clone()
-        } else {
-            inputs.rule_unavailability(&config.architecture, rule, &evidence)
-        }
-    });
+    let input_failures = input_failures(
+        config,
+        fail_on,
+        &inputs,
+        &evidence,
+        &external_evidence,
+        &adoption,
+    );
+    let policy_rule_evaluations = rule_evaluations(
+        config,
+        &groups,
+        design_review.unavailable.as_deref(),
+        &inputs,
+        &evidence,
+    );
     let partial_artifacts = inputs.partial();
     let test_failures = inputs::test_failures(&evidence);
     let operational_failures = crate::telemetry::breaches(&evidence);
@@ -111,22 +114,34 @@ pub(crate) fn evaluate(
         "external_evidence_reasons": external_evidence.reasons,
         "external_evidence": external_evidence.documents,
         "expired_waivers": config.policy.expired_waivers(),
-        "policy_rule_violations": policy_rule_evaluations
-            .iter()
-            .filter(|evaluation| evaluation["status"] == "exceeded")
-            .collect::<Vec<_>>(),
+        "policy_rule_violations": exceeded(&policy_rule_evaluations),
         "policy_rule_evaluations": policy_rule_evaluations,
         "threshold_violations": threshold_violations,
         "limits": {"max_total_score": max_total_score},
         "limit_warnings": limits.warnings(),
         "metric_limits": limits,
     });
-    if let (Some(report), Value::Object(findings)) = (report.as_object_mut(), groups.report(config))
-    {
-        report.extend(findings);
-    }
+    groups.add_sections(&mut report, config);
     store_outcome(config, &report)?;
     Ok(report)
+}
+
+/// Each configured rule over the active findings; an unavailable design
+/// review or missing inputs make a rule unavailable.
+fn rule_evaluations(
+    config: &LensConfig,
+    groups: &Groups,
+    design_unavailable: Option<&str>,
+    inputs: &inputs::Inputs,
+    evidence: &Evidence,
+) -> Vec<Value> {
+    evaluate_policy_rules(&config.policy, groups.active(), |rule| {
+        if rule == crate::design_review::RULE {
+            design_unavailable.map(str::to_string)
+        } else {
+            inputs.rule_unavailability(&config.architecture, rule, evidence)
+        }
+    })
 }
 
 /// The findings `check` judges, classified per producer.
@@ -181,8 +196,8 @@ impl Groups {
         self.all().into_iter().flat_map(|group| group.active.iter())
     }
 
-    /// The report's finding sections.
-    fn report(&self, config: &LensConfig) -> Value {
+    /// Adds the finding sections to `report`.
+    fn add_sections(&self, report: &mut Value, config: &LensConfig) {
         let view = |findings: &[Finding]| -> Vec<Value> {
             findings
                 .iter()
@@ -202,7 +217,7 @@ impl Groups {
             )
             .cloned()
             .collect::<Vec<_>>();
-        json!({
+        let sections = json!({
             "api_findings": view(&api_findings),
             "design_review_findings": view(&self.design.active),
             "practice_failures": view(&self.practices.errors),
@@ -216,8 +231,19 @@ impl Groups {
             "reliability_out_of_scope": view(&self.reliability.out_of_scope),
             "external_findings": view(&self.external.active),
             "waived_findings": self.all().iter().flat_map(|group| &group.waived).collect::<Vec<_>>(),
-        })
+        });
+        if let (Some(report), Value::Object(sections)) = (report.as_object_mut(), sections) {
+            report.extend(sections);
+        }
     }
+}
+
+/// The rule evaluations whose findings exceed the rule's maximum.
+fn exceeded(evaluations: &[Value]) -> Vec<&Value> {
+    let exceeded = evaluations.iter();
+    exceeded
+        .filter(|evaluation| evaluation["status"] == "exceeded")
+        .collect()
 }
 
 /// Every policy that failed: requested ones, input failures, configured
@@ -307,6 +333,24 @@ fn store_outcome(config: &LensConfig, report: &Value) -> Result<()> {
     })?;
     crate::runs::policy_outcome(config, &outcome, &rules);
     Ok(())
+}
+
+/// Inputs the requested policies need but lack: stale or missing evidence,
+/// external reports and, with `--fail-on adoption`, capabilities in use.
+fn input_failures(
+    config: &LensConfig,
+    fail_on: &[FailPolicy],
+    inputs: &inputs::Inputs,
+    evidence: &Evidence,
+    external: &crate::external::ExternalEvidence,
+    adoption: &[crate::schema::AdoptionCapability],
+) -> Vec<Value> {
+    let mut failures = inputs.failures(&config.architecture, fail_on, evidence);
+    failures.extend(external_input_failures(config, &external.reasons));
+    if fail_on.contains(&FailPolicy::Adoption) {
+        failures.extend(crate::adoption::failures(adoption));
+    }
+    failures
 }
 
 fn external_input_failures(config: &LensConfig, reasons: &[String]) -> Vec<Value> {

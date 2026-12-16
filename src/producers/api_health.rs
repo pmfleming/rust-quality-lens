@@ -32,34 +32,13 @@ pub(super) fn produce(root: &Path, context: &RunContext) -> Result<Value> {
 }
 
 fn record(root: &Path, context: &RunContext, fact: &FileFacts, hidden: &BTreeSet<String>) -> Value {
-    let confidence = context.file_documentation_confidence(fact);
-    let total = fact.graph.documentation_public_api_count.unwrap_or(0);
-    let documented = fact
-        .graph
-        .documentation_documented_public_api_count
-        .unwrap_or(0)
-        .min(total);
-    let missing = total.saturating_sub(documented);
-    let unknown = fact.graph.documentation_scope_unknown
-        || !fact.graph.documentation_limitations.is_empty()
-        || fact.graph.documentation_public_api_count.is_none()
-        || fact
-            .graph
-            .documentation_documented_public_api_count
-            .is_none();
-    let percent = if total == 0 {
-        100.0
-    } else {
-        documented as f64 / total as f64 * 100.0
-    };
-    let crate_root = fact.is_crate_root;
+    let counts = Counts::of(fact);
     let evaluation = policy::evaluation(root, fact, hidden);
-    let signals = [
-                (!unknown && missing > 0).then(|| format!("{missing} syntactically public items without documentation")),
-                unknown.then(|| "documentation totals are unknown; observed literal counts are not complete API coverage".to_string()),
-                (crate_root && !fact.graph.has_crate_docs && !fact.graph.crate_documentation_unknown)
-                    .then(|| "crate-level documentation is missing".to_string()),
-            ].into_iter().flatten().collect::<Vec<_>>();
+    // Totals stay null when any part of the file's documentation is unknown.
+    let known = |value: Value| if counts.unknown { Value::Null } else { value };
+    let crate_docs_known = fact.identity_backend == "cargo_metadata"
+        && fact.is_crate_root
+        && !fact.graph.crate_documentation_unknown;
     json!({
         "findings": policy::findings(&evaluation),
         "documentation_evaluation": evaluation,
@@ -69,20 +48,69 @@ fn record(root: &Path, context: &RunContext, fact: &FileFacts, hidden: &BTreeSet
         "package_name": fact.package_name,
         "target_name": fact.target_name,
         "path": project_relative_path(root, &fact.path),
-        "public_item_count": if unknown { Value::Null } else { json!(total) },
+        "public_item_count": known(json!(counts.total)),
         "visibility_scope": "syntactic_pub_excluding_doc_hidden",
         "documentation_model_version": 2,
-        "documented_public_item_count": if unknown { Value::Null } else { json!(documented) },
-        "missing_documentation_count": if unknown { Value::Null } else { json!(missing) },
-        "documentation_percent": if unknown { Value::Null } else { json!(round2(percent)) },
+        "documented_public_item_count": known(json!(counts.documented)),
+        "missing_documentation_count": known(json!(counts.missing())),
+        "documentation_percent": known(json!(round2(counts.percent()))),
         "observed_public_item_count": fact.graph.documentation_public_api_count,
         "observed_documented_public_item_count": fact.graph.documentation_documented_public_api_count,
         "documentation_limitations": fact.graph.documentation_limitations,
-        "crate_level_documentation": if fact.identity_backend == "cargo_metadata" && crate_root && !fact.graph.crate_documentation_unknown { Value::Bool(fact.graph.has_crate_docs) } else { Value::Null },
-        "signals": signals,
+        "crate_level_documentation": crate_docs_known.then_some(fact.graph.has_crate_docs),
+        "signals": counts.signals(fact),
         "source": "https://rust-lang.github.io/api-guidelines/documentation.html",
-        "measurement_confidence": confidence,
+        "measurement_confidence": context.file_documentation_confidence(fact),
     })
+}
+
+/// One file's documented and undocumented public items.
+struct Counts {
+    total: usize,
+    documented: usize,
+    /// Whether scope or limitations leave the totals unknown.
+    unknown: bool,
+}
+
+impl Counts {
+    fn of(fact: &FileFacts) -> Self {
+        let graph = &fact.graph;
+        let total = graph.documentation_public_api_count.unwrap_or(0);
+        Self {
+            total,
+            documented: graph
+                .documentation_documented_public_api_count
+                .unwrap_or(0)
+                .min(total),
+            unknown: graph.documentation_scope_unknown
+                || !graph.documentation_limitations.is_empty()
+                || graph.documentation_public_api_count.is_none()
+                || graph.documentation_documented_public_api_count.is_none(),
+        }
+    }
+
+    fn missing(&self) -> usize {
+        self.total.saturating_sub(self.documented)
+    }
+
+    fn percent(&self) -> f64 {
+        if self.total == 0 {
+            100.0
+        } else {
+            self.documented as f64 / self.total as f64 * 100.0
+        }
+    }
+
+    fn signals(&self, fact: &FileFacts) -> Vec<String> {
+        let missing = self.missing();
+        let graph = &fact.graph;
+        [
+            (!self.unknown && missing > 0).then(|| format!("{missing} syntactically public items without documentation")),
+            self.unknown.then(|| "documentation totals are unknown; observed literal counts are not complete API coverage".to_string()),
+            (fact.is_crate_root && !graph.has_crate_docs && !graph.crate_documentation_unknown)
+                .then(|| "crate-level documentation is missing".to_string()),
+        ].into_iter().flatten().collect()
+    }
 }
 
 // Out-of-line modules inherit explicit hidden ancestry, even when configured as

@@ -62,7 +62,7 @@ pub(crate) fn architecture_risk_scores(inputs: ArchitectureRiskInputs) -> Archit
         .map(|complexity| maintainability_score(&inputs, outbound, complexity));
     let change = inputs.change.as_ref().map(change_score);
     let correctness = inputs.correctness.as_ref().map(correctness_score);
-    let architecture = architecture_score(&inputs, outbound, violations);
+    let (architectural_risk, architecture) = architecture_score(&inputs, outbound, violations);
     let risk = |score: &Option<Score>| score.as_ref().map(|score| score.0);
     let (maintainability_risk, change_risk, correctness_risk) =
         (risk(&maintainability), risk(&change), risk(&correctness));
@@ -77,44 +77,64 @@ pub(crate) fn architecture_risk_scores(inputs: ArchitectureRiskInputs) -> Archit
     let total_score = [change_risk, correctness_risk, quality_risk]
         .into_iter()
         .sum::<Option<f64>>()
-        .map(|sum| round2(sum + architecture.0));
-    let unknown_metrics = [
-        ("maintainability_risk", maintainability_risk),
-        ("change_risk", change_risk),
-        ("correctness_risk", correctness_risk),
-        ("quality_risk", quality_risk),
-        ("total_score", total_score),
-    ]
-    .into_iter()
-    .filter(|(_, value)| value.is_none())
-    .map(|(name, _)| name.to_string())
-    .collect();
-    let score_components = serde_json::json!({
-        "maintainability_risk": maintainability.map(|score| score.1),
-        "change_risk": change.map(|score| score.1),
-        "correctness_risk": correctness.map(|score| score.1),
-        "architectural_risk": architecture.1,
-        "quality_risk": [
-            optional("maintainability_risk", maintainability_risk),
-            optional("locality_risk", inputs.locality_risk),
-            optional("leverage_pressure", inputs.leverage_pressure),
-        ],
-        "total_score": [
-            optional("quality_risk", quality_risk),
-            optional("change_risk", change_risk),
-            optional("correctness_risk", correctness_risk),
-            component("architectural_risk", architecture.0, architecture.0),
-        ],
-    });
-    ArchitectureRiskScores {
+        .map(|sum| round2(sum + architectural_risk));
+    let mut scores = ArchitectureRiskScores {
         maintainability_risk,
         change_risk,
         correctness_risk,
-        architectural_risk: architecture.0,
+        architectural_risk,
         quality_risk,
         total_score,
-        unknown_metrics,
-        score_components,
+        unknown_metrics: Vec::new(),
+        score_components: serde_json::Value::Null,
+    };
+    scores.unknown_metrics = scores.unknown_metrics();
+    let parts = [maintainability, change, correctness].map(|score| score.map(|score| score.1));
+    scores.score_components = scores.components(&inputs, parts, architecture);
+    scores
+}
+
+impl ArchitectureRiskScores {
+    /// The scores that stayed unknown for want of an input.
+    fn unknown_metrics(&self) -> Vec<String> {
+        [
+            ("maintainability_risk", self.maintainability_risk),
+            ("change_risk", self.change_risk),
+            ("correctness_risk", self.correctness_risk),
+            ("quality_risk", self.quality_risk),
+            ("total_score", self.total_score),
+        ]
+        .into_iter()
+        .filter(|(_, value)| value.is_none())
+        .map(|(name, _)| name.to_string())
+        .collect()
+    }
+
+    /// What each score sums: the maintainability, change and correctness
+    /// `parts` and the `architecture` components, then the combined scores.
+    fn components(
+        &self,
+        inputs: &ArchitectureRiskInputs,
+        [maintainability, change, correctness]: [Option<serde_json::Value>; 3],
+        architecture: serde_json::Value,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "maintainability_risk": maintainability,
+            "change_risk": change,
+            "correctness_risk": correctness,
+            "architectural_risk": architecture,
+            "quality_risk": [
+                optional("maintainability_risk", self.maintainability_risk),
+                optional("locality_risk", inputs.locality_risk),
+                optional("leverage_pressure", inputs.leverage_pressure),
+            ],
+            "total_score": [
+                optional("quality_risk", self.quality_risk),
+                optional("change_risk", self.change_risk),
+                optional("correctness_risk", self.correctness_risk),
+                component("architectural_risk", self.architectural_risk, self.architectural_risk),
+            ],
+        })
     }
 }
 
@@ -175,17 +195,6 @@ fn change_score(change: &ChangeFacts) -> Score {
 }
 
 fn correctness_score(correctness: &CorrectnessFacts) -> Score {
-    let run_failure = if correctness.compile_failed {
-        180.0
-    } else if correctness.run_failed && correctness.failed_count == 0 {
-        140.0
-    } else {
-        0.0
-    };
-    let coverage = correctness
-        .line_coverage_percent
-        .map(|coverage| ((70.0 - coverage).max(0.0) * 1.5).min(105.0))
-        .unwrap_or_default();
     let has_evidence = correctness.test_count > 0
         || correctness
             .line_coverage_percent
@@ -199,8 +208,11 @@ fn correctness_score(correctness: &CorrectnessFacts) -> Score {
         (correctness.failed_count as f64 * 45.0).min(120.0),
         (correctness.unknown_count as f64 * 4.0).min(80.0),
         (correctness.skipped_count as f64 * 10.0).min(40.0),
-        run_failure,
-        coverage,
+        run_failure_risk(correctness),
+        correctness
+            .line_coverage_percent
+            .map(|coverage| ((70.0 - coverage).max(0.0) * 1.5).min(105.0))
+            .unwrap_or_default(),
         if has_evidence { 0.0 } else { 90.0 },
     ];
     (
@@ -219,6 +231,17 @@ fn correctness_score(correctness: &CorrectnessFacts) -> Score {
             component("missing_test_evidence", !has_evidence, risks[6]),
         ]),
     )
+}
+
+/// A failed compile, or a failed run without any failed test.
+fn run_failure_risk(correctness: &CorrectnessFacts) -> f64 {
+    if correctness.compile_failed {
+        180.0
+    } else if correctness.run_failed && correctness.failed_count == 0 {
+        140.0
+    } else {
+        0.0
+    }
 }
 
 fn architecture_score(
