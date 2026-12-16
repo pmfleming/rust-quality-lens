@@ -90,7 +90,7 @@ fn stamp_path(binary: &Path) -> PathBuf {
 }
 
 /// The built file as it is now: any rebuild, by any process, changes it.
-fn identity(binary: &Path) -> Option<Value> {
+pub(super) fn identity(binary: &Path) -> Option<Value> {
     let metadata = fs::metadata(binary).ok()?;
     let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some(json!({"len": metadata.len(), "modified_ns": modified.as_nanos().to_string()}))

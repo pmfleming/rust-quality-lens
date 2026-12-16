@@ -92,6 +92,12 @@ unchanged; intentional coverage loss requires review, not silent suppression.
 - Coverage is aggregate execution evidence from `cargo-llvm-cov`. It does not
   prove assertion quality or identify which test covered a line. Unsupported
   branch instrumentation is reported as unavailable, not as 100% coverage.
+  Code counts as executed only in programs whose executables the report
+  reads: the test executables and the workspace binaries under the coverage
+  target directory's `debug` directory. rqlens builds its own helpers there
+  when it runs inside a coverage run, so helper code that tests reach through
+  `rqlens` counts ([helpers built inside a coverage
+  run](evidence-pipeline.md#helpers-built-inside-a-coverage-run)).
 - Architecture percentiles are triage bands from a limited corpus, not defect
   probabilities or ecosystem standards.
 - Criterion records estimates and percentage deltas. Existing results parsed

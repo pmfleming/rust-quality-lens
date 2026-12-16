@@ -9,7 +9,9 @@
 //! kept only when a stamp beside it records the same manifests, lockfile,
 //! toolchain, coverage tool, arguments, build environment and target set,
 //! says the run that wrote it completed, and lists the executables that are
-//! there now. Anything else cleans as before.
+//! there now. Anything else cleans as before. Helpers rqlens linked for an
+//! earlier run's report are removed before every run (see
+//! [`crate::util::coverage_helpers`]).
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -64,8 +66,15 @@ impl Build {
     }
 
     /// Records that a run for this key starts: until [`Self::complete`],
-    /// the next run cleans.
+    /// the next run cleans. Removes the helpers rqlens linked for earlier
+    /// runs' reports, so this run's report reads only those that run in it.
     pub(super) fn start(&self) {
+        let helpers = crate::util::coverage_helpers(&self.directory);
+        if let Err(error) = std::fs::remove_dir_all(&helpers)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("could not remove {}: {error}", helpers.display());
+        }
         self.write(false);
     }
 
@@ -134,28 +143,34 @@ fn key(
     Some(stable_hash(&material.to_string()))
 }
 
-/// Every file in the build's profile directories, with its size and
-/// modification time, sorted: what the export may read.
+/// Every file in the build's profile directories and their subdirectories,
+/// except `build`, `incremental` and `.fingerprint`, which cargo-llvm-cov
+/// does not search either, with its size and modification time, sorted:
+/// what the export may read, helpers rqlens linked there included.
 fn executables(directory: &Path) -> Vec<(String, u64, u128)> {
     let mut files = Vec::new();
     for profile in ["debug", "release"] {
-        for sub in ["", "deps", "examples"] {
-            let Ok(entries) = std::fs::read_dir(directory.join(profile).join(sub)) else {
-                continue;
-            };
-            files.extend(
-                entries
-                    .flatten()
-                    .filter_map(|entry| executable(directory, &entry)),
-            );
-        }
+        let walk = walkdir::WalkDir::new(directory.join(profile)).into_iter();
+        let searched = walk.filter_entry(|entry| {
+            entry.depth() == 0
+                || !entry.file_type().is_dir()
+                || !matches!(
+                    entry.file_name().to_str(),
+                    Some("build" | "incremental" | ".fingerprint")
+                )
+        });
+        files.extend(
+            searched
+                .flatten()
+                .filter_map(|entry| executable(directory, &entry)),
+        );
     }
     files.sort();
     files
 }
 
 /// A file's path under `directory`, size and modification time in nanoseconds.
-fn executable(directory: &Path, entry: &std::fs::DirEntry) -> Option<(String, u64, u128)> {
+fn executable(directory: &Path, entry: &walkdir::DirEntry) -> Option<(String, u64, u128)> {
     let metadata = entry.metadata().ok().filter(std::fs::Metadata::is_file)?;
     let modified = metadata
         .modified()
@@ -192,6 +207,29 @@ mod tests {
         std::fs::create_dir_all(&deps)?;
         std::fs::write(deps.join("stale-0123"), "")?;
         assert!(!current.keep(), "another executable appeared");
+        Ok(())
+    }
+
+    #[test]
+    fn linked_helpers_count_as_executables_and_each_run_starts_without_them() -> anyhow::Result<()>
+    {
+        let directory = tempfile::tempdir()?;
+        let build = Build {
+            directory: directory.path().to_path_buf(),
+            key: Some("key".to_string()),
+        };
+        build.complete();
+        let helpers = crate::util::coverage_helpers(directory.path()).join("d1");
+        std::fs::create_dir_all(&helpers)?;
+        std::fs::write(helpers.join("rust_facts"), "")?;
+        assert!(!build.keep(), "the report would read the linked helper");
+        build.complete();
+        let ignored = directory.path().join("debug/incremental/rust_facts-0123");
+        std::fs::create_dir_all(&ignored)?;
+        std::fs::write(ignored.join("s-0.o"), "")?;
+        assert!(build.keep(), "a directory the report does not search");
+        build.start();
+        assert!(!helpers.exists(), "helpers of earlier runs are removed");
         Ok(())
     }
 }

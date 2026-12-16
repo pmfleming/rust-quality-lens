@@ -177,6 +177,10 @@ only the old profiles (`cargo llvm-cov clean --profraw-only`) and runs
 `cargo llvm-cov --no-clean`, so an unchanged or slightly changed project is not
 compiled again. Otherwise, and with `--no-reuse`, it cleans as before. See
 [Evidence Pipeline](docs/evidence-pipeline.md#keeping-the-coverage-build).
+When rqlens itself runs inside a `cargo llvm-cov` run, it builds its helpers
+in that run's target directory and links them where the report reads
+executables, never in its cache
+([details](docs/evidence-pipeline.md#helpers-built-inside-a-coverage-run)).
 
 For trusted projects with environment-dependent ignored fixtures, opt in explicitly:
 

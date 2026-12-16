@@ -12,6 +12,7 @@ use crate::facts::{AstCloneFact, FileFacts};
 use crate::util::{absolutize, canonical_or_original, normalize_slashes};
 
 mod classes;
+mod instrumented;
 mod stamp;
 mod targets;
 pub(crate) use classes::CodeClass;
@@ -425,7 +426,9 @@ fn helper_binary(config: &LensConfig, bin: &str) -> Result<PathBuf> {
         return Ok(path);
     }
 
-    let target = helper_target_dir(&manifest);
+    let place = instrumented::Place::current();
+    let digest = manifest_digest(&manifest);
+    let target = place.target_dir(&digest);
     let binary = target
         .join("release")
         .join(format!("{bin}{}", env::consts::EXE_SUFFIX));
@@ -448,6 +451,9 @@ fn helper_binary(config: &LensConfig, bin: &str) -> Result<PathBuf> {
             binary.display()
         ));
     }
+    place
+        .publish(&digest, &binary)
+        .with_context(|| format!("linking helper {bin} for the coverage report"))?;
 
     cache
         .lock()
@@ -489,12 +495,15 @@ fn build_helper(config: &LensConfig, manifest: &Path, bin: &str, target: &Path) 
 
 // Ordinary project builds can contain same-named helper executables from another
 // checkout. Keep each manifest's Cargo cache and executable paths isolated.
+fn manifest_digest(manifest: &Path) -> String {
+    crate::util::stable_hash(&normalize_slashes(canonical_or_original(manifest)))
+}
+
+/// Where helpers from `manifest` are built: in the cache, or inside a
+/// coverage run in that run's target directory ([`instrumented`]).
+#[cfg(test)]
 fn helper_target_dir(manifest: &Path) -> PathBuf {
-    crate::util::helper_cache_root()
-        .join("builds")
-        .join(crate::util::stable_hash(&normalize_slashes(
-            canonical_or_original(manifest),
-        )))
+    instrumented::Place::current().target_dir(&manifest_digest(manifest))
 }
 
 #[cfg(test)]

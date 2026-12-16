@@ -161,7 +161,8 @@ tree-sitter-rust = "=0.23.2"
 
 /// Names the directory rqlens keeps its caches in (built helpers, semantic
 /// identity entries) instead of the user cache directory. Tests set it, so
-/// that a test run leaves the owner's caches alone.
+/// that a test run leaves the owner's caches alone. Inside a coverage run,
+/// helpers are built in that run's target directory instead.
 pub(crate) const CACHE_DIR_ENV: &str = "RQLENS_CACHE_DIR";
 
 /// rqlens's cache directory: `$RQLENS_CACHE_DIR` when set, else
@@ -203,6 +204,14 @@ fn test_cache_root() -> Option<PathBuf> {
 
 pub(crate) fn helper_cache_root() -> PathBuf {
     user_cache_root().join("helpers")
+}
+
+/// The directory under a coverage run's target directory `target` into
+/// which rqlens links the helpers it ran inside that run, where
+/// cargo-llvm-cov's report, which reads the executables under `debug`,
+/// finds them; `rqlens measure coverage` empties it before each run.
+pub(crate) fn coverage_helpers(target: &Path) -> PathBuf {
+    target.join("debug").join("rqlens-helpers")
 }
 
 fn write_if_changed(path: &Path, contents: &str) -> Result<()> {

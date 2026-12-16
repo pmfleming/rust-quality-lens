@@ -260,6 +260,45 @@ three processes per checkpoint; the `rustc` and `cargo` version probes run
 once per process and directory, so a toolchain replaced while rqlens runs
 without a change to a toolchain file goes unnoticed until the next command.
 
+### Helpers built inside a coverage run
+
+rqlens runs its helpers (`rust_facts`, `ast_hasher`) as programs it builds
+itself with `cargo build --release`. When rqlens runs inside a
+`cargo llvm-cov` run, as it does when this repository's tests start it, that
+nested build inherits cargo-llvm-cov's compiler wrapper, so a helper of the
+measured workspace is built instrumented and writes its profile where the
+run collects profiles. cargo-llvm-cov's report, however, reads only the
+executables under its target directory's `debug` directory (searched
+recursively for the names of the workspace's targets, except `build`,
+`incremental` and `.fingerprint`), and the helper was built in rqlens's
+cache: it ran, its counts were collected, and its own code was reported as
+never executed by it (here `rust_facts/main.rs` at 22% of lines, from the
+helper's unit tests alone). Cargo also does not rebuild when only the
+compiler wrapper changes, so an instrumented helper left in the cache served
+later ordinary runs, which then wrote `default_*.profraw` files into the
+measured project.
+
+The rule: inside a cargo-llvm-cov run (`CARGO_LLVM_COV` or cargo-llvm-cov's
+compiler wrapper `__CARGO_LLVM_COV_RUSTC_WRAPPER` is set), rqlens builds its
+helpers in that run's target directory, the directory `LLVM_PROFILE_FILE`
+names, under `rqlens-helpers/<manifest digest>`, never in its cache, and
+links each helper it runs into `debug/rqlens-helpers/<manifest digest>/`
+there, where the report reads it. Without an absolute `LLVM_PROFILE_FILE`
+the build goes to `coverage-builds/` in the cache, which ordinary runs never
+use. Nothing else differs inside a coverage run: the same helpers run with
+the same arguments, built by the same command behind the same stamp.
+`rqlens measure coverage` empties `debug/rqlens-helpers` before each run, so
+the report reads only the helpers that ran in it, as they were when they
+ran; their build stays and is rebuilt only when its stamp's inputs change.
+The coverage build's stamp lists the files the report may read the way the
+report searches for them, linked helpers included.
+
+cargo-llvm-cov searches `debug` unless it is given `--release` or a
+profile, which `rqlens measure coverage` never passes. A project whose own
+tests build its binaries with a nested Cargo run elsewhere still has them
+reported as not executed; cargo-llvm-cov's README ("Get coverage of external
+tests") describes where such builds must go.
+
 ## Publication
 
 Evidence lives in `lens.db` (`src/store.rs`). Publishing a tool replaces all
