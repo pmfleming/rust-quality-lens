@@ -360,27 +360,42 @@ mod tests {
         ]}]})
     }
 
-    #[test]
-    fn parses_llvm_coverage_metrics() -> anyhow::Result<()> {
+    /// Projects `contents` (no file when none) as the coverage report of
+    /// the fixture file `/project/src/domain.rs`.
+    fn projected(contents: Option<&str>) -> anyhow::Result<Produced> {
         let config = LensConfig::test_config("demo", Path::new("/project"));
         let mut fact = FileFacts::test_fact("/project/src/domain.rs", "domain");
         fact.module_id = "demo::demo::domain".to_string();
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("report.json");
-        let project = || project_coverage(&config, std::slice::from_ref(&fact), &path, false);
-        let mut document = report();
+        if let Some(contents) = contents {
+            std::fs::write(&path, contents)?;
+        }
+        project_coverage(&config, std::slice::from_ref(&fact), &path, false)
+            .map_err(anyhow::Error::msg)
+    }
+
+    #[test]
+    fn unusable_reports_and_segments_are_errors() {
+        let mut empty = report();
+        empty["data"][0]["files"] = json!([]);
+        let empty = empty.to_string();
         for (contents, problem) in [
             (None, "missing report"),
             (Some("{"), "malformed report"),
             (Some("[]"), "missing data set"),
+            (Some(empty.as_str()), "no Rust files for a nonempty scope"),
         ] {
-            if let Some(contents) = contents {
-                std::fs::write(&path, contents)?;
-            }
-            assert!(project().is_err(), "{problem}");
+            assert!(projected(contents).is_err(), "{problem}");
         }
-        std::fs::write(&path, document.to_string())?;
-        let Produced::Rows(output) = project().map_err(anyhow::Error::msg)? else {
+        assert!(line_hits(&json!([[1, 1, 0, true]])).is_err());
+        let unordered = json!([[2, 1, 0, true, true, false], [1, 1, 0, true, true, false]]);
+        assert!(line_hits(&unordered).is_err());
+    }
+
+    #[test]
+    fn parses_llvm_coverage_metrics() -> anyhow::Result<()> {
+        let Produced::Rows(output) = projected(Some(&report().to_string()))? else {
             anyhow::bail!("coverage did not return typed rows");
         };
         let model = &output.confidence.unwrap_or_default()["observed_inputs"]["line_model"];
@@ -396,12 +411,7 @@ mod tests {
         assert_eq!(metrics[3]["available"], false);
         assert!(metrics[3]["percent"].is_null());
         let lines = rows["coverage_line"].as_array().into_iter().flatten();
-        let covered = lines.map(|row| {
-            (
-                row["line"].as_u64().unwrap_or_default(),
-                row["covered"] == true,
-            )
-        });
+        let covered = lines.map(|row| (row["line"].as_u64(), row["covered"] == true));
         let expected = [
             (1, true),
             (2, true),
@@ -410,13 +420,8 @@ mod tests {
             (7, false),
             (8, false),
         ];
+        let expected = expected.map(|(line, covered)| (Some(line), covered));
         assert_eq!(covered.collect::<Vec<_>>(), expected);
-        assert!(line_hits(&json!([[1, 1, 0, true]])).is_err());
-        let unordered = json!([[2, 1, 0, true, true, false], [1, 1, 0, true, true, false]]);
-        assert!(line_hits(&unordered).is_err());
-        document["data"][0]["files"] = json!([]);
-        std::fs::write(&path, document.to_string())?;
-        assert!(project().is_err(), "no Rust files for a nonempty scope");
         Ok(())
     }
 }

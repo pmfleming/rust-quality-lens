@@ -271,9 +271,13 @@ mod tests {
         let root = tempfile::tempdir()?;
         std::fs::create_dir_all(root.path().join("src"))?;
         std::fs::create_dir_all(root.path().join("tests/fixtures"))?;
-        std::fs::write(root.path().join("src/lib.rs"), "")?;
-        std::fs::write(root.path().join("tests/smoke.rs"), "")?;
-        std::fs::write(root.path().join("tests/fixtures/not_a_target.rs"), "")?;
+        for file in [
+            "src/lib.rs",
+            "tests/smoke.rs",
+            "tests/fixtures/not_a_target.rs",
+        ] {
+            std::fs::write(root.path().join(file), "")?;
+        }
         std::fs::write(
             root.path().join("Cargo.toml"),
             r#"
@@ -311,31 +315,19 @@ path = "tests/integration.rs"
                 .iter()
                 .any(|path| path == &linked_test.to_string_lossy())
         );
-        assert!(
-            paths
-                .iter()
-                .any(|path| normalize_slashes(path).ends_with("src/bin/tool.rs"))
-        );
-        assert!(
-            paths
-                .iter()
-                .any(|path| normalize_slashes(path).ends_with("tests/integration.rs"))
-        );
-        assert!(
-            paths
-                .iter()
-                .any(|path| normalize_slashes(path).ends_with("tests/smoke.rs"))
-        );
-        assert!(
-            !paths
-                .iter()
-                .any(|path| normalize_slashes(path).contains("tests/fixtures"))
-        );
-        assert!(
-            !paths
-                .iter()
-                .any(|path| normalize_slashes(path).contains("not-a-rust-target.rs"))
-        );
+        let normalized = paths.iter().map(normalize_slashes).collect::<Vec<_>>();
+        for target in ["src/bin/tool.rs", "tests/integration.rs", "tests/smoke.rs"] {
+            assert!(
+                normalized.iter().any(|path| path.ends_with(target)),
+                "{target}"
+            );
+        }
+        for other in ["tests/fixtures", "not-a-rust-target.rs"] {
+            assert!(
+                !normalized.iter().any(|path| path.contains(other)),
+                "{other}"
+            );
+        }
         Ok(())
     }
 

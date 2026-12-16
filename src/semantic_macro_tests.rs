@@ -18,38 +18,40 @@ fn resolve_current(
 
 fn macro_fixture() -> anyhow::Result<(tempfile::TempDir, Vec<FileFacts>)> {
     let root = tempfile::tempdir()?;
-    fs::create_dir_all(root.path().join("src"))?;
-    fs::create_dir_all(root.path().join("generator/src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='semantic-macro-fixture'\nversion='0.1.0'\nedition='2024'\n[dependencies]\ngenerator={path='generator'}\n[workspace]\nmembers=['generator']\n",
-    )?;
-    fs::write(
-        root.path().join("build.rs"),
-        "fn main() { println!(\"cargo:rustc-check-cfg=cfg(build_ready)\"); println!(\"cargo:rustc-cfg=build_ready\"); }\n",
-    )?;
-    fs::write(
-        root.path().join("generator/Cargo.toml"),
-        "[package]\nname='generator'\nversion='0.1.0'\nedition='2024'\n[lib]\nproc-macro=true\n",
-    )?;
-    fs::write(
-        root.path().join("generator/src/lib.rs"),
-        r#"
+    let source = "#[cfg(build_ready)]\nmod protocol { generator::protocol!(); }\nuse crate::protocol::generated::{self, Message};\nuse crate::protocol::__interfaces::*;\n";
+    crate::test_support::write_files(
+        root.path(),
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname='semantic-macro-fixture'\nversion='0.1.0'\nedition='2024'\n[dependencies]\ngenerator={path='generator'}\n[workspace]\nmembers=['generator']\n",
+            ),
+            (
+                "build.rs",
+                "fn main() { println!(\"cargo:rustc-check-cfg=cfg(build_ready)\"); println!(\"cargo:rustc-cfg=build_ready\"); }\n",
+            ),
+            (
+                "generator/Cargo.toml",
+                "[package]\nname='generator'\nversion='0.1.0'\nedition='2024'\n[lib]\nproc-macro=true\n",
+            ),
+            (
+                "generator/src/lib.rs",
+                r#"
 extern crate proc_macro;
 #[proc_macro]
 pub fn protocol(_: proc_macro::TokenStream) -> proc_macro::TokenStream {
     "pub mod generated { pub struct Message; } pub mod __interfaces { pub const INTERFACE: u32 = 1; }".parse().unwrap()
 }
 "#,
+            ),
+            ("src/lib.rs", source),
+            (
+                "rqlens.toml",
+                "source_roots=['src']\n[rust]\nidentity_resolution='required'\nidentity_timeout_seconds=90\n",
+            ),
+        ],
     )?;
-    let source = "#[cfg(build_ready)]\nmod protocol { generator::protocol!(); }\nuse crate::protocol::generated::{self, Message};\nuse crate::protocol::__interfaces::*;\n";
     let library = root.path().join("src/lib.rs");
-    fs::write(&library, source)?;
-    let config_path = root.path().join("rqlens.toml");
-    fs::write(
-        &config_path,
-        "source_roots=['src']\n[rust]\nidentity_resolution='required'\nidentity_timeout_seconds=90\n",
-    )?;
     let mut fact = FileFacts::test_fact(&library.to_string_lossy(), "lib");
     fact.package_name = "semantic-macro-fixture".into();
     fact.module_id = "semantic-macro-fixture::lib::lib".into();
@@ -123,31 +125,36 @@ fn generated_include_without_owner_stays_partial_and_cache_preserves_reason() ->
 {
     let root = tempfile::tempdir()?;
     let target = tempfile::tempdir()?;
-    fs::create_dir_all(root.path().join("src"))?;
-    fs::create_dir_all(root.path().join(".cargo"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='include-fixture'\nversion='0.1.0'\nedition='2024'\n",
-    )?;
-    fs::write(
-        root.path().join(".cargo/config.toml"),
-        format!("[build]\ntarget-dir={:?}\n", target.path()),
-    )?;
-    fs::write(
-        root.path().join("build.rs"),
-        r#"fn main() {
+    crate::test_support::write_files(
+        root.path(),
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname='include-fixture'\nversion='0.1.0'\nedition='2024'\n",
+            ),
+            (
+                ".cargo/config.toml",
+                &format!("[build]\ntarget-dir={:?}\n", target.path()),
+            ),
+            (
+                "build.rs",
+                r#"fn main() {
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
         std::fs::write(out.join("config.rs"), "pub const LIMIT: u32 = 1;").unwrap();
     }"#,
+            ),
+            (
+                "src/lib.rs",
+                "mod generated { include!(concat!(env!(\"OUT_DIR\"), \"/config.rs\")); }\nuse crate::generated::LIMIT;\npub fn limit() -> u32 { LIMIT }\n",
+            ),
+            (
+                "rqlens.toml",
+                "source_roots=['src']\n[rust]\nidentity_build_macros=true\nidentity_timeout_seconds=90\n",
+            ),
+        ],
     )?;
-    let source = "mod generated { include!(concat!(env!(\"OUT_DIR\"), \"/config.rs\")); }\nuse crate::generated::LIMIT;\npub fn limit() -> u32 { LIMIT }\n";
     let path = root.path().join("src/lib.rs");
-    fs::write(&path, source)?;
     let config_path = root.path().join("rqlens.toml");
-    fs::write(
-        &config_path,
-        "source_roots=['src']\n[rust]\nidentity_build_macros=true\nidentity_timeout_seconds=90\n",
-    )?;
     let mut config = LensConfig::load(Some(config_path))?;
     let mut fact = FileFacts::test_fact(&path.to_string_lossy(), "lib");
     fact.graph

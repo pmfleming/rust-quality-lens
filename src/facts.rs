@@ -105,6 +105,15 @@ impl FileFacts {
             code_class: CodeClass::Project,
         }
     }
+
+    /// [`Self::test_fact`] in `target` of `package`, whose module id names both.
+    pub(crate) fn target_fact(path: &str, module_key: &str, package: &str, target: &str) -> Self {
+        let mut fact = Self::test_fact(path, module_key);
+        fact.package_name = package.into();
+        fact.target_name = target.into();
+        fact.module_id = format!("{package}::{target}::{module_key}");
+        fact
+    }
 }
 
 fn default_true() -> bool {

@@ -133,19 +133,13 @@ mod tests {
         assert!(!module_matches("app::*::domain", "app::lib::domain::model"));
         assert!(!module_matches("app::bin::**", "app::lib::domain"));
         // Exercise the matching contract through the actual graph evaluator.
-        let mut domain = FileFacts::test_fact("/app/src/domain.rs", "domain");
-        domain.package_name = "app".to_string();
-        domain.target_name = "app".to_string();
-        domain.module_id = "app::app::domain".to_string();
+        let mut domain = FileFacts::target_fact("/app/src/domain.rs", "domain", "app", "app");
         domain
             .graph
             .dependencies
             .push("crate::infrastructure".to_string());
-        let mut infrastructure =
-            FileFacts::test_fact("/app/src/infrastructure.rs", "infrastructure");
-        infrastructure.package_name = "app".to_string();
-        infrastructure.target_name = "app".to_string();
-        infrastructure.module_id = "app::app::infrastructure".to_string();
+        let infrastructure =
+            FileFacts::target_fact("/app/src/infrastructure.rs", "infrastructure", "app", "app");
         let graph = module_graph(&[domain, infrastructure]);
         let evaluation = evaluate(
             &ArchitectureConfig {

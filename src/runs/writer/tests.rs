@@ -37,17 +37,11 @@ fn only_committed_publications_record_project_state() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let root = directory.path().join("project");
     std::fs::create_dir(&root)?;
-    let mut state = State::new(RunStore::open(&directory.path().join("runs.db"), &SCHEMA)?.store);
+    let mut state = started(directory.path(), "measure")?;
     let settled = |transaction, published| Message::Settled {
         transaction,
         published,
     };
-    state.handle(Message::Start(Box::new(Run {
-        run_id: "r1".into(),
-        command: "measure".into(),
-        status: "running".into(),
-        ..Run::default()
-    })))?;
     state.handle(Message::Staged(staged(1, "hotspots", &root)))?;
     state.handle(Message::Timed {
         tool: "hotspots".into(),
@@ -59,13 +53,7 @@ fn only_committed_publications_record_project_state() -> Result<()> {
     state.handle(settled(1, true))?;
     state.handle(settled(2, false))?;
     // Transaction 3 never ends before the run does.
-    state.handle(Message::Finish {
-        ended_at: "2026-11-26T00:00:01Z".into(),
-        duration_ms: 1000,
-        finishing: Instant::now(),
-        status: Status::Succeeded,
-        error: None,
-    })?;
+    finish(&mut state, 1000)?;
     let tools = state.store.query_json(
         "SELECT tool, published, duration_ms, \
          (SELECT COUNT(*) FROM run_gap g WHERE g.run_id = t.run_id AND g.ordinal = t.ordinal) AS gaps, \

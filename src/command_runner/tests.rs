@@ -114,14 +114,7 @@ impl Counted {
     const CHECKS: [&'static str; 2] = ["before", "after"];
 
     fn new() -> anyhow::Result<Self> {
-        let root = tempfile::tempdir()?;
-        fs::create_dir(root.path().join("src"))?;
-        fs::write(root.path().join("src/lib.rs"), "pub fn before() {}")?;
-        fs::write(
-            root.path().join("rqlens.toml"),
-            "source_roots = [\"src\"]\n",
-        )?;
-        let config = LensConfig::load(Some(root.path().join("rqlens.toml")))?;
+        let (root, config) = crate::test_support::source_project(Some("pub fn before() {}"))?;
         let log = tempfile::tempdir()?;
         let runs = log.path().join("runs");
         let script = format!("echo ran >> '{}'; exit 3", runs.display());

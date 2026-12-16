@@ -56,17 +56,7 @@ pub(crate) fn identify(root: &Path) -> Identity {
 #[cfg(test)]
 mod tests {
     use super::identify;
-
-    fn git(root: &std::path::Path, args: &[&str]) -> anyhow::Result<()> {
-        let status = std::process::Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-            .args(args)
-            .status()?;
-        anyhow::ensure!(status.success(), "git {args:?}");
-        Ok(())
-    }
+    use crate::test_support::git;
 
     #[test]
     fn git_projects_keep_their_key_across_clones_and_subdirectories_differ() -> anyhow::Result<()> {

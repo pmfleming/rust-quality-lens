@@ -3,9 +3,8 @@ use super::Strength::{Soft, Strong};
 use super::previous::{compare, limits_from_toml};
 use super::{Config, Observed, Report, STANDARD, Status, find, judge, softenings};
 use crate::facts::CodeClass::{self, ExternalTests, InlineTests, Project};
+use crate::test_support::git;
 use anyhow::Result;
-use std::path::Path;
-use std::process::Command;
 
 fn config(entries: &[(&str, f64)]) -> Config {
     let entries = entries.iter().map(|(id, value)| (Project, *id, *value));
@@ -16,112 +15,79 @@ fn limit(id: &str) -> Result<&'static super::Limit> {
     find(id).ok_or_else(|| anyhow::anyhow!("no limit {id}"))
 }
 
+/// The agreed standard: each limit's strength, bound and value for project
+/// code, inline tests and external tests. Inline tests block at 1.5 times
+/// the per-function standards, external tests never; file size blocks every
+/// class; project-wide limits only block project code; soft limits are the
+/// same for every class.
 #[test]
-fn the_standard_holds_the_agreed_limits() {
-    let standard = |id| find(id).map(|limit| (limit.standard, limit.strength, limit.bound));
-    assert_eq!(
-        standard("max_function_hotspot_score"),
-        Some((70.0, Strong, Max))
-    );
-    assert_eq!(
-        standard("max_function_cyclomatic_complexity"),
-        Some((20.0, Strong, Max))
-    );
-    assert_eq!(
-        standard("max_function_cognitive_complexity"),
-        Some((11.0, Strong, Max))
-    );
-    assert_eq!(
-        standard("max_function_halstead_effort"),
-        Some((100_000.0, Strong, Max))
-    );
-    assert_eq!(
-        standard("soft_max_function_halstead_effort"),
-        Some((50_000.0, Soft, Max))
-    );
-    assert_eq!(
-        standard("max_file_source_lines"),
-        Some((1000.0, Strong, Max))
-    );
-    assert_eq!(
-        standard("soft_max_file_source_lines"),
-        Some((600.0, Soft, Max))
-    );
-    assert_eq!(
-        standard("max_duplication_percent"),
-        Some((16.14, Strong, Max))
-    );
-    assert_eq!(standard("max_ast_clone_groups"), Some((0.0, Strong, Max)));
-    assert_eq!(
-        standard("min_mean_module_locality_score"),
-        Some((97.0, Strong, Min))
-    );
-    assert_eq!(
-        standard("soft_min_module_locality_score"),
-        Some((97.0, Soft, Min))
-    );
-    assert_eq!(STANDARD.len(), 11);
-}
-
-/// Inline tests block at 1.5 times the per-function standards, external
-/// tests never; file size blocks every class; project-wide limits only
-/// block project code; soft limits are the same for every class.
-#[test]
-fn test_classes_have_their_own_standards() {
-    let scale = |id| find(id).map(|limit| CodeClass::ALL.map(|class| limit.standard_for(class)));
+fn the_standard_holds_the_agreed_limits_for_each_class() {
     let expected = [
         (
             "max_function_hotspot_score",
+            Strong,
+            Max,
             [Some(70.0), Some(105.0), None],
         ),
         (
             "max_function_cyclomatic_complexity",
+            Strong,
+            Max,
             [Some(20.0), Some(30.0), None],
         ),
         (
             "max_function_cognitive_complexity",
+            Strong,
+            Max,
             [Some(11.0), Some(16.0), None],
         ),
         (
             "max_function_halstead_effort",
+            Strong,
+            Max,
             [Some(100_000.0), Some(150_000.0), None],
         ),
-        ("soft_max_function_halstead_effort", [Some(50_000.0); 3]),
-        ("max_file_source_lines", [Some(1000.0); 3]),
-        ("soft_max_file_source_lines", [Some(600.0); 3]),
-        ("max_duplication_percent", [Some(16.14), None, None]),
-        ("max_ast_clone_groups", [Some(0.0), None, None]),
-        ("min_mean_module_locality_score", [Some(97.0), None, None]),
-        ("soft_min_module_locality_score", [Some(97.0); 3]),
+        (
+            "soft_max_function_halstead_effort",
+            Soft,
+            Max,
+            [Some(50_000.0); 3],
+        ),
+        ("max_file_source_lines", Strong, Max, [Some(1000.0); 3]),
+        ("soft_max_file_source_lines", Soft, Max, [Some(600.0); 3]),
+        (
+            "max_duplication_percent",
+            Strong,
+            Max,
+            [Some(16.14), None, None],
+        ),
+        ("max_ast_clone_groups", Strong, Max, [Some(0.0), None, None]),
+        (
+            "min_mean_module_locality_score",
+            Strong,
+            Min,
+            [Some(97.0), None, None],
+        ),
+        ("soft_min_module_locality_score", Soft, Min, [Some(97.0); 3]),
     ];
-    for (id, classes) in expected {
-        assert_eq!(scale(id), Some(classes), "{id}");
+    for (id, strength, bound, classes) in expected {
+        let limit = find(id).unwrap_or_else(|| panic!("no limit {id}"));
+        assert_eq!((limit.strength, limit.bound), (strength, bound), "{id}");
+        assert_eq!(Some(limit.standard), classes[0], "{id}");
+        let standards = CodeClass::ALL.map(|class| limit.standard_for(class));
+        assert_eq!(standards, classes, "{id}");
     }
+    assert_eq!(STANDARD.len(), expected.len());
 }
 
 #[test]
 fn configured_limits_must_be_known_and_in_range() -> Result<()> {
-    assert!(
-        config(&[("max_file_source_lines", 400.0)])
-            .validate()
-            .is_ok()
-    );
-    assert!(config(&[("max_lines", 400.0)]).validate().is_err());
-    assert!(
-        config(&[("max_file_source_lines", -1.0)])
-            .validate()
-            .is_err()
-    );
-    assert!(
-        config(&[("max_duplication_percent", 101.0)])
-            .validate()
-            .is_err()
-    );
-    assert!(
-        config(&[("min_mean_module_locality_score", f64::NAN)])
-            .validate()
-            .is_err()
-    );
+    let valid = |id, value| config(&[(id, value)]).validate().is_ok();
+    assert!(valid("max_file_source_lines", 400.0));
+    assert!(!valid("max_lines", 400.0));
+    assert!(!valid("max_file_source_lines", -1.0));
+    assert!(!valid("max_duplication_percent", 101.0));
+    assert!(!valid("min_mean_module_locality_score", f64::NAN));
     // Each test class takes the same keys in its own table.
     let parsed: Config = toml::from_str(
         "max_file_source_lines = 800\n[inline_tests]\nmax_function_cognitive_complexity = 11\n[external_tests]\nmax_function_cognitive_complexity = 20\n",
@@ -393,17 +359,6 @@ fn previous_limits_are_read_from_the_config_text() -> Result<()> {
         Config::default()
     );
     assert!(limits_from_toml("[limits\n").is_err());
-    Ok(())
-}
-
-fn git(root: &Path, args: &[&str]) -> Result<()> {
-    crate::command_runner::checked_output(
-        Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-            .args(args)
-            .current_dir(root),
-        std::time::Duration::from_secs(10),
-    )?;
     Ok(())
 }
 

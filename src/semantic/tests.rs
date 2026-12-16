@@ -64,75 +64,72 @@ fn required_config(root: &std::path::Path, name: &str) -> anyhow::Result<LensCon
     LensConfig::load(Some(path))
 }
 
+/// A fact of the `public_api` target of `semantic-fixture` for the file at
+/// `path`, which refers to `references` as (path, line, column).
+fn fixture_fact(
+    path: &std::path::Path,
+    module: &str,
+    kind: &str,
+    references: &[(&str, usize, usize)],
+) -> FileFacts {
+    let path = path.to_string_lossy();
+    let mut fact = FileFacts::target_fact(&path, module, "semantic-fixture", "public_api");
+    fact.target_kind = kind.into();
+    fact.graph.dependency_references = references
+        .iter()
+        .map(|(raw, line, column)| DependencyReferenceFact {
+            raw_path: (*raw).into(),
+            line: *line,
+            column: *column,
+        })
+        .collect();
+    fact
+}
+
 #[test]
 fn detached_project_resolves_and_caches_local_definitions() -> anyhow::Result<()> {
     if !super::analyzer_available() {
         return Ok(());
     }
     let root = tempfile::tempdir()?;
-    fs::create_dir_all(root.path().join("src"))?;
-    fs::write(
-        root.path().join("src/lib.rs"),
-        "mod domain;\npub fn run() { domain::go(); }\n",
+    let source = |name: &str| root.path().join("src").join(name);
+    let main = "fn main() { public_api::run(); }\n";
+    crate::test_support::write_files(
+        root.path(),
+        &[
+            (
+                "src/lib.rs",
+                "mod domain;\npub fn run() { domain::go(); }\n",
+            ),
+            ("src/domain.rs", "pub fn go() {}\n"),
+            ("src/main.rs", main),
+        ],
     )?;
-    fs::write(root.path().join("src/domain.rs"), "pub fn go() {}\n")?;
     let mut config = required_config(root.path(), "semantic-fixture")?;
     config.identity_timeout_seconds = 20;
-    let library_path = root.path().join("src/lib.rs").to_string_lossy().to_string();
-    let mut library = FileFacts::test_fact(&library_path, "lib");
-    library.package_name = "semantic-fixture".to_string();
-    library.target_name = "public_api".to_string();
-    library.module_id = "semantic-fixture::public_api::lib".to_string();
-    library.target_kind = "lib".to_string();
-    library
-        .graph
-        .dependency_references
-        .push(DependencyReferenceFact {
-            raw_path: "domain::go".to_string(),
-            line: 2,
-            column: 23,
-        });
-    let domain_path = root
-        .path()
-        .join("src/domain.rs")
-        .to_string_lossy()
-        .to_string();
-    let mut domain = FileFacts::test_fact(&domain_path, "domain");
-    domain.package_name = "semantic-fixture".to_string();
-    domain.target_name = "public_api".to_string();
-    domain.module_id = "semantic-fixture::public_api::domain".to_string();
-    let body = "fn main() { public_api::run(); }\n";
-    let main_path = root.path().join("src/main.rs");
-    fs::write(&main_path, body)?;
-    let mut binary = FileFacts::test_fact(&main_path.to_string_lossy(), "main");
-    binary.package_name = library.package_name.clone();
-    binary.target_name = library.target_name.clone();
-    binary.target_kind = "bin".into();
-    binary.module_id = "semantic-fixture::public_api::main".into();
-    binary
-        .graph
-        .dependency_references
-        .push(DependencyReferenceFact {
-            raw_path: "public_api::run".into(),
-            line: 1,
-            column: body.find("run").context("call position")?,
-        });
-    let mut facts = vec![library, domain, binary];
+    let run = main.find("run").context("call position")?;
+    let mut facts = vec![
+        fixture_fact(&source("lib.rs"), "lib", "lib", &[("domain::go", 2, 23)]),
+        fixture_fact(&source("domain.rs"), "domain", "module", &[]),
+        fixture_fact(
+            &source("main.rs"),
+            "main",
+            "bin",
+            &[("public_api::run", 1, run)],
+        ),
+    ];
 
     let store = super::cache::Store::at(root.path().join("cache"));
     let first = super::resolve_current(&config, &store, &mut facts)?;
     assert_eq!(first.local_definition_count, 2);
     assert!(first.complete);
+    let resolved = |fact: usize| &facts[fact].graph.resolved_dependencies[0];
     assert_eq!(
-        facts[0].graph.resolved_dependencies[0]
-            .symbol_identity
-            .as_deref(),
+        resolved(0).symbol_identity.as_deref(),
         Some("semantic-fixture::public_api::domain::go")
     );
     assert_eq!(
-        facts[2].graph.resolved_dependencies[0]
-            .target_module_id
-            .as_deref(),
+        resolved(2).target_module_id.as_deref(),
         Some("semantic-fixture::public_api::lib")
     );
     let second = super::resolve_current(&config, &store, &mut facts)?;

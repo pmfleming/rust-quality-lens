@@ -331,36 +331,38 @@ mod tests {
     use serde_json::{Value, json};
     use std::fs;
 
+    /// A project with one source file in `src`, configured by `config_file`.
+    fn source_project(config_file: &str) -> anyhow::Result<(tempfile::TempDir, LensConfig)> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("src"))?;
+        fs::write(root.path().join("src/lib.rs"), "pub fn value() {}")?;
+        let path = root.path().join(config_file);
+        fs::write(&path, "source_roots = [\"src\"]\n")?;
+        let config = LensConfig::load(Some(path))?;
+        Ok((root, config))
+    }
+
+    /// Each `git` command in the project, as a fixed test identity, passes.
+    fn git_passes(config: &LensConfig, commands: &[&[&str]]) {
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+        for args in commands {
+            let args = [&identity[..], args].concat();
+            assert_eq!(git(config, &args).status, CommandStatus::Passed, "{args:?}");
+        }
+    }
+
     #[test]
     fn shallow_clones_record_their_boundary() -> anyhow::Result<()> {
-        let origin = tempfile::tempdir()?;
-        fs::create_dir(origin.path().join("src"))?;
-        fs::write(origin.path().join("src/lib.rs"), "pub fn value() {}")?;
-        fs::write(
-            origin.path().join("rqlens.toml"),
-            "source_roots = [\"src\"]\n",
-        )?;
-        let config = LensConfig::load(Some(origin.path().join("rqlens.toml")))?;
-        let commit = [
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-        ];
-        assert_eq!(git(&config, &["init", "-q"]).status, CommandStatus::Passed);
-        assert_eq!(git(&config, &["add", "."]).status, CommandStatus::Passed);
-        for message in ["first", "second"] {
-            let args = [&commit[..], &["commit", "--allow-empty", "-qm", message]].concat();
-            assert_eq!(git(&config, &args).status, CommandStatus::Passed);
-        }
+        let (origin, config) = source_project("rqlens.toml")?;
+        let commit = ["commit", "--allow-empty", "-qm", "commit"];
+        git_passes(&config, &[&["init", "-q"], &["add", "."], &commit, &commit]);
         let full = project(&config);
         assert_eq!(full["git"]["shallow"], "false");
         assert!(full["git"].get("shallow_boundary").is_none());
         let clone = origin.path().join("clone");
         let url = format!("file://{}", origin.path().display());
         let cloned = clone.to_string_lossy();
-        let args = ["clone", "-q", "--depth", "1", &url, &cloned];
-        assert_eq!(git(&config, &args).status, CommandStatus::Passed);
+        git_passes(&config, &[&["clone", "-q", "--depth", "1", &url, &cloned]]);
         let shallow = project(&LensConfig::load(Some(clone.join("rqlens.toml")))?);
         assert_eq!(shallow["complete"], true, "{shallow}");
         assert_eq!(shallow["git"]["shallow"], "true");
@@ -371,12 +373,8 @@ mod tests {
 
     #[test]
     fn custom_effective_configuration_and_git_history_change_fingerprints() -> anyhow::Result<()> {
-        let root = tempfile::tempdir()?;
-        fs::create_dir(root.path().join("src"))?;
-        fs::write(root.path().join("src/lib.rs"), "pub fn value() {}")?;
+        let (root, config) = source_project("custom-settings.toml")?;
         let config_path = root.path().join("custom-settings.toml");
-        fs::write(&config_path, "source_roots = [\"src\"]\n")?;
-        let config = LensConfig::load(Some(config_path.clone()))?;
         let initial = project(&config);
         assert_eq!(initial["complete"], true);
         fs::write(
@@ -386,39 +384,10 @@ mod tests {
         let changed = project(&LensConfig::load(Some(config_path))?);
         assert_ne!(initial["digest"], changed["digest"]);
         assert_eq!(initial["source_digest"], changed["source_digest"]);
-        for args in [
-            vec!["init", "-q"],
-            vec![
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "commit",
-                "--allow-empty",
-                "-qm",
-                "first",
-            ],
-        ] {
-            assert_eq!(git(&config, &args).status, CommandStatus::Passed);
-        }
+        let commit = ["commit", "--allow-empty", "-qm", "commit"];
+        git_passes(&config, &[&["init", "-q"], &commit]);
         let first_commit = project(&config);
-        assert_eq!(
-            git(
-                &config,
-                &[
-                    "-c",
-                    "user.name=Test",
-                    "-c",
-                    "user.email=test@example.invalid",
-                    "commit",
-                    "--allow-empty",
-                    "-qm",
-                    "second"
-                ]
-            )
-            .status,
-            CommandStatus::Passed
-        );
+        git_passes(&config, &[&commit]);
         let second_commit = project(&config);
         assert_ne!(first_commit["digest"], second_commit["digest"]);
         assert_eq!(

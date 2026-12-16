@@ -37,3 +37,27 @@ pub(crate) fn publish_rows(
         )
     })
 }
+
+/// `git <args>` in `root` as a fixed test identity; fails unless it succeeds.
+pub(crate) fn git(root: &std::path::Path, args: &[&str]) -> Result<()> {
+    crate::command_runner::checked_output(
+        std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(root),
+        std::time::Duration::from_secs(10),
+    )?;
+    Ok(())
+}
+
+/// Writes each `(path, text)` under `root`, creating parent directories.
+pub(crate) fn write_files(root: &std::path::Path, files: &[(&str, &str)]) -> Result<()> {
+    for (path, text) in files {
+        let path = root.join(path);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, text)?;
+    }
+    Ok(())
+}

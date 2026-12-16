@@ -80,49 +80,21 @@ fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()>
     };
     publish_run(passed.clone(), true)?;
     assert!(run_check(&config, &[FailPolicy::TestFailure], 600.0).is_ok());
-    for (run, complete) in [
-        (
-            crate::schema::TestRun {
-                run_status: None,
-                ..passed.clone()
-            },
-            true,
-        ),
-        (
-            crate::schema::TestRun {
-                unknown: 1,
-                ..passed.clone()
-            },
-            true,
-        ),
-        (
-            crate::schema::TestRun {
-                failed: 1,
-                ..passed.clone()
-            },
-            true,
-        ),
-        (
-            crate::schema::TestRun {
-                run_failed: true,
-                ..passed.clone()
-            },
-            true,
-        ),
-        (
-            crate::schema::TestRun {
-                compile_failed: true,
-                ..passed.clone()
-            },
-            true,
-        ),
-        (passed.clone(), false),
-    ] {
-        publish_run(run.clone(), complete)?;
-        assert!(
-            run_check(&config, &[FailPolicy::TestFailure], 600.0).is_err(),
-            "{run:?} complete={complete}"
-        );
+    type Change = fn(&mut crate::schema::TestRun);
+    let cases: [(&str, Change); 6] = [
+        ("no status", |run| run.run_status = None),
+        ("unknown", |run| run.unknown = 1),
+        ("failed", |run| run.failed = 1),
+        ("run failed", |run| run.run_failed = true),
+        ("compile failed", |run| run.compile_failed = true),
+        ("incomplete", |_| {}),
+    ];
+    for (case, change) in cases {
+        let mut run = passed.clone();
+        change(&mut run);
+        publish_run(run, case != "incomplete")?;
+        let checked = run_check(&config, &[FailPolicy::TestFailure], 600.0);
+        assert!(checked.is_err(), "{case}");
     }
     publish_run(passed, true)?;
     fs::write(root.path().join("src/lib.rs"), "pub fn changed() {}")?;

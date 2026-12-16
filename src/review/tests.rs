@@ -6,7 +6,7 @@ use crate::schema::{CoverageLine, ReviewRun};
 use crate::store::Store;
 use crate::test_support::source_project;
 use anyhow::Result;
-use std::{fs, process::Command};
+use std::fs;
 
 #[test]
 fn git_quoted_unicode_filename_is_included_in_scope() -> Result<()> {
@@ -17,23 +17,12 @@ fn git_quoted_unicode_filename_is_included_in_scope() -> Result<()> {
     let source = root.path().join("src/café file.rs");
     fs::write(&source, "pub fn before() {}\n")?;
     for args in [
-        vec!["init", "-q"],
-        vec!["config", "core.quotePath", "true"],
-        vec!["add", "."],
-        vec![
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-            "commit",
-            "-qm",
-            "initial",
-        ],
+        &["init", "-q"][..],
+        &["config", "core.quotePath", "true"],
+        &["add", "."],
+        &["commit", "-qm", "initial"],
     ] {
-        crate::command_runner::checked_output(
-            Command::new("git").args(args).current_dir(root.path()),
-            std::time::Duration::from_secs(10),
-        )?;
+        crate::test_support::git(root.path(), args)?;
     }
     fs::write(source, "pub fn after_() {}\n")?;
     let text = diff::read(root.path(), Some("HEAD"), None)?;

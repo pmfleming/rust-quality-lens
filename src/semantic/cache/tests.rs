@@ -36,11 +36,12 @@ fn load(root: &Path) -> anyhow::Result<LensConfig> {
 fn fixture_facts(root: &Path) -> Vec<FileFacts> {
     let fact = |file: &str, module: &str| {
         let path = root.join("src").join(file);
-        let mut fact = FileFacts::test_fact(&path.to_string_lossy(), module);
-        fact.package_name = "cache-fixture".into();
-        fact.target_name = "cache_fixture".into();
-        fact.module_id = format!("cache-fixture::cache_fixture::{module}");
-        fact
+        FileFacts::target_fact(
+            &path.to_string_lossy(),
+            module,
+            "cache-fixture",
+            "cache_fixture",
+        )
     };
     let mut library = fact("lib.rs", "lib");
     library.target_kind = "lib".into();

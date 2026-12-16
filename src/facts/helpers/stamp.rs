@@ -153,14 +153,7 @@ mod tests {
 
     /// A project's configuration and its bundled helper's manifest.
     fn project() -> anyhow::Result<(tempfile::TempDir, LensConfig, PathBuf)> {
-        let root = tempfile::tempdir()?;
-        fs::create_dir(root.path().join("src"))?;
-        fs::write(root.path().join("src/lib.rs"), "pub fn value() {}")?;
-        fs::write(
-            root.path().join("rqlens.toml"),
-            "source_roots = [\"src\"]\n",
-        )?;
-        let config = LensConfig::load(Some(root.path().join("rqlens.toml")))?;
+        let (root, config) = crate::test_support::source_project(Some("pub fn value() {}"))?;
         let manifest = crate::util::canonical_or_original(&config.helper_manifest);
         Ok((root, config, manifest))
     }
