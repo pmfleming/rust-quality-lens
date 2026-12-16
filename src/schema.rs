@@ -102,6 +102,9 @@ impl Table for ArtifactGap {
 /// method calls and field accesses it found no definition for, their sites
 /// in `unresolved_without_macros` (`path:line:column name, …`) and a note
 /// in `unresolved_without_macros_note`. They count in `unresolved_count`.
+/// Evidence whose graph the syntax fallback made, without rust-analyzer
+/// (`backend` `syntax_fallback`), also has `syntax_fallback_version`, the
+/// version of the rule that read its paths into edges.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ArtifactInput {
     pub(crate) name: String,

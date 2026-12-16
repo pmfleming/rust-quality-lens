@@ -218,6 +218,10 @@ pub(crate) struct NamedSite {
 pub(crate) struct ImportedName {
     pub(crate) name: String,
     pub(crate) path: String,
+    /// The inline module the declaration is in, as `a::b` below the file's
+    /// own module; empty at the file's top level.
+    #[serde(default)]
+    pub(crate) inline_module: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -228,6 +232,10 @@ pub(crate) struct DependencyReferenceFact {
     /// The `cfg` conditions of the code it is in.
     #[serde(default)]
     pub(crate) cfg: Option<Cfg>,
+    /// The inline module it is written in, as `a::b` below the file's own
+    /// module; empty at the file's top level.
+    #[serde(default)]
+    pub(crate) inline_module: String,
     /// The condition, shown, under which it is in code the measured target
     /// does not compile; set by identity resolution.
     #[serde(skip)]

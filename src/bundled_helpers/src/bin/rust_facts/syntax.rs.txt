@@ -84,6 +84,7 @@ pub(super) fn push_dependency_reference(
         line: start.line,
         column: start.column,
         cfg: None,
+        inline_module: String::new(),
     });
 }
 

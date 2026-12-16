@@ -69,6 +69,16 @@ pub(crate) struct IdentityResolutionSummary {
     pub(crate) reason: Option<String>,
 }
 
+/// Version of the syntax fallback's reading of paths into dependency edges
+/// (`facts::graph`), published as `semantic_identity.syntax_fallback_version`
+/// with evidence whose graph it made. Version 2: a path from `crate`,
+/// `self` or `super` names its longest measured module prefix, an ancestor
+/// or the crate root included, counted from the inline module it is written
+/// in and from where a `#[path]` file is mounted; version 1 named no
+/// ancestor of the writing module through `super::` and never the crate
+/// root.
+pub(crate) const SYNTAX_FALLBACK_VERSION: u64 = 2;
+
 impl IdentityResolutionSummary {
     pub(crate) fn disabled(mode: SemanticIdentityMode, reference_count: usize) -> Self {
         Self {
@@ -138,6 +148,10 @@ impl IdentityResolutionSummary {
                 "resolution_scope".to_string(),
                 json!("collected_dependency_references_only_not_inventory_completeness"),
             );
+            if self.backend == "syntax_fallback" {
+                let version = SYNTAX_FALLBACK_VERSION;
+                object.insert("syntax_fallback_version".to_string(), json!(version));
+            }
             // Rows keep scalars: the conditions as text, `condition: count; …`.
             let conditions = self.inactive_conditions.iter();
             let conditions = conditions.map(|(condition, count)| format!("{condition}: {count}"));

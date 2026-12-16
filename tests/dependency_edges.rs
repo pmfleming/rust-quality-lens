@@ -15,9 +15,10 @@ use std::process::Command;
 /// only through a method call and a field access on a value `report` gives
 /// it. `flow::analyze` and `audit`'s members follow crabs on their line,
 /// characters outside the Basic Multilingual Plane, which are one character
-/// but two UTF-16 units each.
+/// but two UTF-16 units each. The modules of [`RELATIVE`] reach their
+/// ancestors and the crate root through `super::`, `crate::` and `self::`.
 fn fixture(resolution: &str) -> anyhow::Result<Project> {
-    let lib = "pub mod audit;\npub mod balance;\npub mod checks;\npub mod report;\npub mod settings;\npub mod types;\n";
+    let lib = "pub mod audit;\npub mod balance;\npub mod checks;\npub mod nested;\npub mod report;\npub mod rooted;\npub mod settings;\npub mod types;\npub mod upward;\n\npub const LIMIT: usize = 3;\n\npub fn version() -> usize {\n    self::checks::all().len()\n}\n";
     let project = Project::library("edges", lib)?;
     project
         .write(
@@ -62,6 +63,24 @@ fn fixture(resolution: &str) -> anyhow::Result<Project> {
         .write(
             "src/audit.rs",
             "pub fn audit() -> usize {\n    let settings = crate::report::settings();\n    let _ = \"🦀🦀\"; settings.fingerprint() + settings.root\n}\n",
+        )?
+        .write("src/rooted.rs", "pub fn limit() -> usize {\n    crate::LIMIT\n}\n")?
+        .write("src/upward.rs", "pub fn limit() -> usize {\n    super::LIMIT\n}\n")?
+        .write(
+            "src/nested.rs",
+            "pub mod deep;\n#[path = \"nested_extra.rs\"]\npub mod extra;\n\npub struct Shared;\n\npub fn base() -> usize {\n    1\n}\n\npub fn helper() -> usize {\n    inner::twice()\n}\n\nmod inner {\n    use super::*;\n\n    pub fn twice() -> usize {\n        let _ = Shared;\n        super::base() * 2\n    }\n}\n",
+        )?
+        .write(
+            "src/nested_extra.rs",
+            "pub fn more() -> usize {\n    super::base() + self::less()\n}\n\nfn less() -> usize {\n    0\n}\n",
+        )?
+        .write(
+            "src/nested/deep.rs",
+            "pub mod leaf;\n\npub fn depth() -> usize {\n    inline::up()\n}\n\nmod inline {\n    pub fn up() -> usize {\n        super::super::base()\n    }\n}\n",
+        )?
+        .write(
+            "src/nested/deep/leaf.rs",
+            "use super::super::*;\nuse crate::*;\n\npub fn leaf() -> usize {\n    super::depth() + base() + LIMIT\n}\n",
         )?;
     project.commit_all("initial")?;
     project.run(&["measure", "map"])?;
@@ -92,6 +111,47 @@ fn edges(project: &Project) -> anyhow::Result<Vec<Value>> {
         .collect())
 }
 
+/// Each module of the fixture that names its ancestors or the crate root
+/// relatively, with every module it depends on in the resolved graph. A
+/// child depends on its parent like on any other module (`use super::Pair`,
+/// `impl super::Widget`, `super::super::base()`, a glob of `super::super`);
+/// an item of the crate root is the root's (`crate::LIMIT`, `super::LIMIT`
+/// from a top-level module), and `self::` in the root names its children.
+/// `super::` in an inline module is relative to that module, so `nested`'s
+/// own `mod inner` adds nothing. A glob of `super` or `crate` alone, and a
+/// name it brings into scope (`base()`), are not resolved, so `leaf` does
+/// not depend on the root. `nested_extra`, mounted with `#[path]` as
+/// `nested::extra`, counts from where it is mounted.
+const RELATIVE: [(&str, &[&str]); 10] = [
+    ("balance::flow", &["balance"]),
+    ("balance::inventory", &["balance", "balance::flow"]),
+    ("lib", &["checks"]),
+    ("nested", &[]),
+    ("nested::deep", &["nested"]),
+    ("nested::deep::leaf", &["nested", "nested::deep"]),
+    ("nested_extra", &["nested"]),
+    ("rooted", &["lib"]),
+    ("types::widget_ops", &["types"]),
+    ("upward", &["lib"]),
+];
+
+/// Asserts that the modules of [`RELATIVE`] have exactly its edges, each
+/// from `backend`.
+fn assert_relative_edges(edges: &[Value], backend: &str) {
+    for (source, expected) in RELATIVE {
+        let found = edges
+            .iter()
+            .filter(|edge| edge[0] == source)
+            .map(|edge| (edge[1].as_str().unwrap_or_default(), edge[2].clone()))
+            .collect::<Vec<_>>();
+        let wanted = expected
+            .iter()
+            .map(|target| (*target, json!(backend)))
+            .collect::<Vec<_>>();
+        assert_eq!(found, wanted, "{source} in {edges:?}");
+    }
+}
+
 #[test]
 fn resolved_edges_include_imports_modules_macro_arguments_and_members() -> anyhow::Result<()> {
     let mut version = Command::new("rust-analyzer");
@@ -113,6 +173,12 @@ fn resolved_edges_include_imports_modules_macro_arguments_and_members() -> anyho
             "{source} -> {target} in {edges:?}"
         );
     }
+    assert_relative_edges(&edges, "rust_analyzer");
+    let inputs = semantic_inputs(&project)?;
+    assert!(
+        !inputs.contains_key("syntax_fallback_version"),
+        "{inputs:?}"
+    );
     let symbols = project.row(
         "SELECT symbol_identities FROM map_edge WHERE source = 'edges::edges::balance::inventory' AND target = 'edges::edges::balance::flow'",
     )?;
@@ -133,8 +199,9 @@ fn resolved_edges_include_imports_modules_macro_arguments_and_members() -> anyho
 }
 
 /// Without resolution the same paths are read through the file's imports and
-/// marked as syntax evidence; an impl block's module, and what a method call
-/// or field access reaches, are not guessed.
+/// marked as syntax evidence, and a path names the module it reaches however
+/// it is written, an ancestor or the crate root included; an impl block's
+/// module, and what a method call or field access reaches, are not guessed.
 #[test]
 fn syntax_fallback_reads_imports_and_macro_arguments() -> anyhow::Result<()> {
     let project = fixture("disabled")?;
@@ -149,6 +216,10 @@ fn syntax_fallback_reads_imports_and_macro_arguments() -> anyhow::Result<()> {
             "{source} -> {target} in {edges:?}"
         );
     }
+    assert_relative_edges(&edges, "syntax_fallback");
+    let inputs = semantic_inputs(&project)?;
+    assert_eq!(inputs["syntax_fallback_version"], 2, "{inputs:?}");
+    assert_eq!(inputs["resolved_count"], 0, "{inputs:?}");
     assert!(!edges.iter().any(|edge| edge[1] == "types::widget_ops"));
     assert!(!edges.contains(&json!(["audit", "settings", "syntax_fallback"])));
     Ok(())

@@ -92,6 +92,7 @@ fn fixture_fact(
             line: *line,
             column: *column,
             cfg: None,
+            inline_module: String::new(),
             inactive: None,
         })
         .collect();

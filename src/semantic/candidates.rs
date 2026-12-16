@@ -122,6 +122,7 @@ impl<'a> CandidateIndex<'a> {
             line: site.line,
             column: site.column,
             cfg: site.cfg.clone(),
+            inline_module: String::new(),
             inactive: site.inactive.clone(),
         };
         let calls = source.graph.method_calls.iter();
@@ -253,11 +254,13 @@ mod tests {
             line: 1,
             column: 0,
             cfg: None,
+            inline_module: String::new(),
             inactive: None,
         };
         let import = |name: &str, path: &str| ImportedName {
             name: name.into(),
             path: path.into(),
+            inline_module: String::new(),
         };
         for fact in &mut facts {
             fact.graph.dependency_references = RAWS.iter().map(reference).collect();

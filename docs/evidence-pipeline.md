@@ -562,6 +562,18 @@ and do not count as unresolved: the evidence is complete for that one
 target, and these rows say so. A `cfg` condition the lens cannot evaluate
 leaves its references candidates.
 
+Without rust-analyzer (`identity_resolution = "disabled"`, or `auto` with no
+analyzer) the graph comes from the syntax fallback: `semantic_identity.backend`
+is `syntax_fallback`, every candidate reference is unresolved
+(`resolution_not_run`), the evidence is partial, and each edge it adds says
+`syntax_fallback` in the map's `identity_backends`.
+`semantic_identity.syntax_fallback_version` (2) identifies the rule that read
+the paths, and appears only on such evidence: since version 2 a path from
+`crate`, `self` or `super` names its longest measured module prefix, a parent
+or the crate root included, counted from the inline module it is written in
+and from where a `#[path]` file is mounted ([relative paths in the syntax
+fallback](measurement-upgrades.md#relative-paths-in-the-syntax-fallback)).
+
 ## Typed boundaries
 
 - `MeasurementConfidence` represents either complete or partial evidence. Its

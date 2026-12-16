@@ -97,6 +97,43 @@ fn imported_names_keep_the_full_path_they_import() {
     );
 }
 
+/// `super::` in an inline module is relative to it, and a name a `use`
+/// binds there is bound there, so each reference and each imported name
+/// says which inline module it is written in.
+#[test]
+fn references_and_imports_name_the_inline_module_they_are_written_in() {
+    let facts = facts(
+        "use super::Top;\nmod tests {\n    use super::*;\n    use crate::tool::Tool;\n    mod deeper { fn f() { super::super::up(); } }\n    fn g() { vec![super::Top] }\n}\n",
+    );
+    let found = facts
+        .dependency_references
+        .iter()
+        .map(|reference| {
+            (
+                reference.raw_path.as_str(),
+                reference.inline_module.as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        [
+            ("crate::tool::Tool", "tests"),
+            ("super::*", "tests"),
+            ("super::Top", ""),
+            ("super::Top", "tests"),
+            ("super::super::up", "tests::deeper"),
+            ("vec", "tests"),
+        ]
+    );
+    let imported = facts
+        .imported_names
+        .iter()
+        .map(|import| (import.name.as_str(), import.inline_module.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(imported, [("Tool", "tests"), ("Top", "")]);
+}
+
 #[test]
 fn paths_in_expression_macro_arguments_are_references_at_their_last_segment() {
     let source = "fn f() {\n    let v = vec![slow::check(), crate::fast::run(x)];\n    assert_eq!(format!(\"{}\", a::B), <T as c::Trait>::NAME);\n    json!({\"k\": d::e()});\n}\n";

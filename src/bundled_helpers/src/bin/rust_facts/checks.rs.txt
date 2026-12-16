@@ -20,7 +20,10 @@ use syn::{ExprCall, Item, Pat, UseTree};
 #[derive(Default)]
 pub(super) struct Imports {
     calls: BTreeMap<String, Option<String>>,
-    paths: BTreeSet<(String, String)>,
+    /// (name, full path, inline module of the declaration).
+    paths: BTreeSet<(String, String, String)>,
+    /// The inline modules enclosing the visit.
+    modules: Vec<String>,
 }
 
 impl Imports {
@@ -32,9 +35,18 @@ impl Imports {
 
     /// Each name a `use` binds with the full path it imports, as written:
     /// `use super::{flow, Pair as P}` gives (`flow`, `super::flow`) and
-    /// (`P`, `super::Pair`). Glob imports bind no name.
-    pub(super) fn paths(&self) -> impl Iterator<Item = &(String, String)> {
-        self.paths.iter()
+    /// (`P`, `super::Pair`), each with the inline module the declaration is
+    /// in (empty at the file's top level). Glob imports bind no name.
+    pub(super) fn names(&self) -> Vec<super::ImportedName> {
+        let names = self
+            .paths
+            .iter()
+            .map(|(name, path, module)| super::ImportedName {
+                name: name.clone(),
+                path: path.clone(),
+                inline_module: module.clone(),
+            });
+        names.collect()
     }
 
     fn bind(&mut self, prefix: &str, tree: &UseTree) {
@@ -73,7 +85,8 @@ impl Imports {
             (_, "self") => (local, prefix.to_string()),
             _ => (local, join_path(prefix, name)),
         };
-        self.paths.insert((local.to_string(), path));
+        let module = self.modules.join("::");
+        self.paths.insert((local.to_string(), path, module));
     }
 
     /// The key of a call of `path`; `None` when an import makes it ambiguous.
@@ -98,6 +111,17 @@ impl Imports {
 impl<'ast> Visit<'ast> for Imports {
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         self.bind("", &item.tree);
+    }
+
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        let inline = module.content.is_some();
+        if inline {
+            self.modules.push(module.ident.to_string());
+        }
+        visit::visit_item_mod(self, module);
+        if inline {
+            self.modules.pop();
+        }
     }
 }
 

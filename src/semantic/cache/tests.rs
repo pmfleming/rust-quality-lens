@@ -53,6 +53,7 @@ fn fixture_facts(root: &Path) -> Vec<FileFacts> {
             line: 2,
             column: 23,
             cfg: None,
+            inline_module: String::new(),
             inactive: None,
         });
     vec![library, fact("domain.rs", "domain")]

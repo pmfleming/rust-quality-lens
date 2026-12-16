@@ -72,6 +72,7 @@ pub fn protocol(_: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 .and_then(|line| line.find(token))
                 .ok_or_else(|| anyhow::anyhow!("missing fixture token {token}"))?,
             cfg: None,
+            inline_module: String::new(),
             inactive: None,
         })
     })
@@ -166,6 +167,7 @@ fn generated_include_without_owner_stays_partial_and_cache_preserves_reason() ->
             line: 2,
             column: 22,
             cfg: None,
+            inline_module: String::new(),
             inactive: None,
         });
     let mut facts = [fact];

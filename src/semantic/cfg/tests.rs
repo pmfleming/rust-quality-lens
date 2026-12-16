@@ -155,6 +155,7 @@ fn files_declared_only_in_inactive_code_are_inactive() {
             line: 1,
             column: 0,
             cfg: None,
+            inline_module: String::new(),
             inactive: None,
         });
     let mut facts = vec![lib, win];

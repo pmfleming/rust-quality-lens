@@ -185,13 +185,19 @@ as before, with one exception: a method call or field access it found no
 definition for while the project's build scripts and procedural macros were
 not built is published but leaves the evidence complete, since building them
 may resolve it ([generated semantic
-identities](evidence-pipeline.md#generated-semantic-identities)). Without rust-analyzer the syntax fallback reads a path through the
-import of its first segment when the file imports that name from exactly one
-path (`flow::analyze` as `super::flow::analyze`) and maps it to the longest
-measured module prefix; its edges say `syntax_fallback`, and every candidate
-reference, method calls and field accesses included, still counts as not
-resolved. It cannot tell which module an impl block lives in, nor what a
-method call or field access reaches, so those add no edge.
+identities](evidence-pipeline.md#generated-semantic-identities)).
+
+Without rust-analyzer the syntax fallback reads a path through the import of
+its first segment when the module the path is written in, or the nearest
+module enclosing it that imports that name, imports it from exactly one path
+(`flow::analyze` as `super::flow::analyze`), and maps it to the longest
+measured module prefix of what it denotes; its edges say `syntax_fallback`,
+and every candidate reference, method calls and field accesses included,
+still counts as not resolved. It cannot tell which module an impl block lives
+in, nor what a method call or field access reaches, so those add no edge.
+Since fallback version 2 (`semantic_identity.syntax_fallback_version`), a
+path is mapped the same way however it is written ([relative paths in the
+syntax fallback](#relative-paths-in-the-syntax-fallback)).
 
 On this repository (at the commit before model 2) the paths added 25
 dependency edges (992 to 1,017) and the method calls and field accesses 92
@@ -266,6 +272,55 @@ module declaration is inactive), so such a path used to add an edge: it is
 now left out with the rest of that code. On this repository the four
 references left out, method calls under `cfg(windows)`, were all unresolved
 before, and no edge changed.
+
+#### Relative paths in the syntax fallback
+
+Without rust-analyzer, a path written from `crate`, `self` or `super` names
+the longest measured module prefix of the path it denotes, whatever that
+module is to the one writing it; an edge to an ancestor is an edge like any
+other, and only an edge from a module to itself is dropped. Concretely:
+
+- `super::Pair` in `balance::inventory` depends on `balance`, as
+  `crate::balance::Pair` does, and `super::super::base()` in
+  `nested::deep::leaf` on `nested`.
+- An item of the crate root has no module prefix and is the root's:
+  `crate::LIMIT`, or `super::LIMIT` in a top-level module, depends on
+  `lib` (or `main`, or whichever file is the target's root). `self::checks`
+  in the root depends on `checks`. `super` above the crate root names
+  nothing.
+- `super::` and `self::` count from the inline module they are written in:
+  `use super::*` and `super::base()` in `mod inner { … }` of `nested` name
+  `nested` itself, which is no edge. A name is read through the import of
+  the module it is written in, or of the nearest enclosing module that
+  imports it, never through one of a module nested in it, so an import in a
+  file's inline `mod tests` does not reread the file's own code.
+- A file mounted with `#[path]` counts from where it is mounted:
+  `super::add_findings` in `src/sarif_reporting_tests.rs`, mounted as
+  `sarif::reporting_tests`, depends on `sarif`.
+- A glob of `crate`, `self` or `super` alone (`use super::*`) names no
+  module, as the analyzer is not asked for it either; a glob of a module
+  path (`use super::super::*`) depends on that module.
+
+The resolved graph has the same edges, except where the named module
+re-exports an item another module defines: the fallback depends on the
+module the path names (`use super::InputSnapshot` in `measurement::output`
+on `measurement`), the resolved graph on the defining one
+(`measurement::snapshot`). Version 1 of the fallback skipped every prefix
+that was the writing module or one of its ancestors when the path started
+with `super::`, a rule from when a parent's `mod` declaration was itself a
+dependency edge and every such path closed a parent-child cycle; it gave no
+edge to a parent, none to the crate root, and read `super::` in an inline
+module from the file's module. Correctness's reading of which modules a test
+exercises still uses that rule.
+
+Measured on a frozen copy of this repository (at the commit before version
+2) without resolution against the resolved graph of the same copy, 1,128
+dependency edges: the fallback found 703 of them before (62.3%), with 98
+edges the resolved graph does not have, and finds 765 now (67.8%), with 103.
+Of its 67 new edges, 62 are in the resolved graph; the other 5 depend on a
+parent that re-exports what a child defines. Project code's mean locality
+without resolution falls from 97.59 to 97.44 (95.84 resolved), inline tests'
+from 99.32 to 98.79 (97.36). Resolved evidence is unchanged.
 
 ## Correctness and coverage
 

@@ -239,6 +239,7 @@ mod tests {
             line: 1,
             column: 0,
             cfg: None,
+            inline_module: String::new(),
             inactive: None,
         };
         let cases = [
@@ -307,6 +308,7 @@ mod tests {
             line: 1,
             column: 0,
             cfg: None,
+            inline_module: String::new(),
             inactive: None,
         };
         let mut symbol = |path: &std::path::Path, line, character| {
@@ -359,6 +361,7 @@ mod tests {
             line: 1,
             column: 0,
             cfg: None,
+            inline_module: String::new(),
             inactive: None,
         };
         for reversed in [false, true] {

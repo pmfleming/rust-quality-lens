@@ -7,8 +7,8 @@ use super::syntax::{
     is_linkage_attribute, is_test_attribute, path_to_string, span_start_line, utf16_column,
 };
 use super::{
-    DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, ImportedName, LineSpan,
-    LocationFact, NamedSite, QualityFinding, TestFact,
+    DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, LineSpan, LocationFact,
+    NamedSite, QualityFinding, TestFact,
 };
 use proc_macro2::Span;
 use quote::ToTokens;
@@ -80,11 +80,7 @@ impl FactVisitor {
         });
         self.child_modules.sort();
         self.child_modules.dedup();
-        let imported = self.imports.paths().map(|(name, path)| ImportedName {
-            name: name.clone(),
-            path: path.clone(),
-        });
-        self.imported_names = imported.collect();
+        self.imported_names = self.imports.names();
         self.declared_methods.sort();
         self.declared_methods.dedup();
         self.declared_fields.sort();
@@ -200,6 +196,7 @@ impl FactVisitor {
             line: start.line,
             column: start.column,
             cfg: None,
+            inline_module: self.module_stack.join("::"),
         });
     }
 

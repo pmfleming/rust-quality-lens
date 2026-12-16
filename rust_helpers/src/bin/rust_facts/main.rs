@@ -122,6 +122,11 @@ struct DependencyReferenceFact {
     /// The `cfg` conditions of the code it is in (see module `cfg`).
     #[serde(skip_serializing_if = "Option::is_none")]
     cfg: Option<cfg::Cfg>,
+    /// The inline module it is written in, as `a::b` below the file's own
+    /// module; empty at the file's top level. Its `super::` and `self::`
+    /// are relative to that module.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    inline_module: String,
 }
 
 /// A name written at a position of the file: a method call's or a named
@@ -142,6 +147,10 @@ struct NamedSite {
 struct ImportedName {
     name: String,
     path: String,
+    /// The inline module the declaration is in, as `a::b` below the file's
+    /// own module; empty at the file's top level.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    inline_module: String,
 }
 
 #[derive(Serialize)]

@@ -422,6 +422,7 @@ impl FactVisitor {
     }
 
     pub(super) fn record_use(&mut self, item: &ItemUse) {
+        let first = self.dependency_references.len();
         collect_use_tree(
             ("", None),
             &item.tree,
@@ -430,5 +431,9 @@ impl FactVisitor {
             &mut self.escape_counts,
             &mut self.escape_locations,
         );
+        let module = self.module_stack.join("::");
+        for reference in &mut self.dependency_references[first..] {
+            reference.inline_module.clone_from(&module);
+        }
     }
 }

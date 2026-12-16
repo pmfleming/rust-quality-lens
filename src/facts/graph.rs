@@ -4,6 +4,9 @@ use std::path::PathBuf;
 use crate::facts::{FileFacts, ModuleGraph, ModuleInfo};
 use crate::measurement::classify_module;
 
+mod relative;
+use relative::TargetModules;
+
 impl ModuleInfo {
     pub(crate) fn layer(&self) -> &'static str {
         if self.is_entrypoint {
@@ -173,20 +176,16 @@ fn record_syntax_dependencies(
     edges: &mut HashSet<String>,
     provenance: &mut EdgeProvenance,
 ) {
-    let modules = scoped_facts
-        .iter()
-        .map(|candidate| candidate.module_key.clone())
-        .collect::<Vec<_>>();
-    let inactive = inactive_only(fact);
-    for raw in fact
-        .graph
-        .dependencies
-        .iter()
-        .filter(|raw| !resolved.contains(*raw) && !inactive.contains(raw.as_str()))
+    let modules = TargetModules::new(scoped_facts);
+    for (raw, inline) in active_paths(fact)
+        .into_iter()
+        .filter(|(raw, _)| !resolved.contains(*raw))
     {
-        let imported = through_import(raw, fact);
-        let read = imported.as_deref().unwrap_or(raw);
-        let Some(target_key) = resolve_dependency(read, &fact.module_key, &modules) else {
+        let imported = through_import(raw, fact, inline);
+        let (read, inline) = imported
+            .as_ref()
+            .map_or((raw, inline), |(read, module)| (read.as_str(), *module));
+        let Some(target_key) = modules.module_of(read, &fact.module_key, inline) else {
             continue;
         };
         if target_key == fact.module_key {
@@ -206,39 +205,65 @@ fn record_syntax_dependencies(
     }
 }
 
-/// The paths `fact` writes only in code the measured target does not
-/// compile: outside the measurement, they add no edge.
-fn inactive_only(fact: &FileFacts) -> HashSet<&str> {
-    let (mut inactive, mut active) = (HashSet::new(), HashSet::new());
+/// The paths `fact` writes in code the measured target compiles, each with
+/// the inline module it is written in (empty at the file's top level), once
+/// per inline module. A path written only in code the target does not
+/// compile is outside the measurement and adds no edge; one the facts give
+/// without a position is read at the top level.
+fn active_paths(fact: &FileFacts) -> BTreeSet<(&str, &str)> {
+    let mut paths = BTreeSet::new();
+    let mut placed = HashSet::new();
     for reference in &fact.graph.dependency_references {
-        let set = if reference.inactive.is_some() {
-            &mut inactive
-        } else {
-            &mut active
-        };
-        set.insert(reference.raw_path.as_str());
+        placed.insert(reference.raw_path.as_str());
+        if reference.inactive.is_none() {
+            paths.insert((
+                reference.raw_path.as_str(),
+                reference.inline_module.as_str(),
+            ));
+        }
     }
-    inactive.retain(|raw| !active.contains(raw));
-    inactive
+    let unplaced = fact.graph.dependencies.iter().map(String::as_str);
+    paths.extend(
+        unplaced
+            .filter(|raw| !placed.contains(raw))
+            .map(|raw| (raw, "")),
+    );
+    paths
 }
 
-/// `raw` read through the name the file imports as its first segment:
-/// `flow::analyze` after `use super::flow` is `super::flow::analyze`. `None`
-/// when the file imports no such name, or imports it from several paths.
-fn through_import(raw: &str, fact: &FileFacts) -> Option<String> {
+/// `raw`, written in the inline module `inline`, read through the name it
+/// imports as its first segment, with the inline module of that import:
+/// `flow::analyze` after `use super::flow` is `super::flow::analyze`. The
+/// import is `inline`'s or, when it binds no such name, the nearest
+/// enclosing module's that does, as `use super::*` in an inline test module
+/// brings in its parent's names; an import of a module nested in `inline`
+/// binds nothing there. `None` when no such module imports the name, or it
+/// imports it from several paths.
+fn through_import<'f>(
+    raw: &str,
+    fact: &'f FileFacts,
+    inline: &'f str,
+) -> Option<(String, &'f str)> {
     let (first, rest) = raw
         .split_once("::")
         .map_or((raw, None), |(first, rest)| (first, Some(rest)));
-    let mut paths = fact
-        .graph
-        .imported_names
-        .iter()
-        .filter(|import| import.name == first);
-    let path = &paths.next()?.path;
-    if paths.next().is_some() {
-        return None;
+    let mut scope = inline;
+    loop {
+        let mut paths = fact
+            .graph
+            .imported_names
+            .iter()
+            .filter(|import| import.name == first && import.inline_module == scope);
+        if let Some(import) = paths.next() {
+            let path = &import.path;
+            let read = rest.map_or_else(|| path.clone(), |rest| format!("{path}::{rest}"));
+            return paths.next().is_none().then_some((read, scope));
+        }
+        if scope.is_empty() {
+            return None;
+        }
+        scope = scope.rsplit_once("::").map_or("", |(parent, _)| parent);
     }
-    Some(rest.map_or_else(|| path.clone(), |rest| format!("{path}::{rest}")))
 }
 
 fn reverse_index(
@@ -256,6 +281,11 @@ fn reverse_index(
     reverse_dependencies
 }
 
+/// The module `raw`, written in module `source_module`, names among
+/// `modules`, as correctness reads the modules a test exercises: a `super::`
+/// path never names `source_module` or one of its ancestors. The dependency
+/// graph's syntax fallback reads relative paths with
+/// [`TargetModules::module_of`] instead, and other paths as here.
 pub(crate) fn resolve_dependency(
     raw: &str,
     source_module: &str,
@@ -312,6 +342,7 @@ fn dependency_prefix(raw: &str, modules: &[String], relative_base: Option<&str>)
 
 #[cfg(test)]
 mod tests {
+    use super::relative::tests::fact;
     use super::{module_graph, resolve_dependency};
     use crate::facts::FileFacts;
 
@@ -391,6 +422,7 @@ mod tests {
         let import = |name: &str, path: &str| crate::facts::ImportedName {
             name: name.into(),
             path: path.into(),
+            inline_module: String::new(),
         };
         inventory.graph.imported_names = vec![
             import("flow", "super::flow"),
@@ -409,6 +441,88 @@ mod tests {
         );
         let provenance = &graph.dependency_provenance[&(inventory.module_id, flow)];
         assert_eq!(provenance.iter().collect::<Vec<_>>(), ["syntax_fallback"]);
+    }
+
+    /// The file of module `key` writing each `(path, inline module)` of
+    /// `references` and importing each `(name, path, inline module)`.
+    fn written(
+        key: &str,
+        references: &[(&str, &str)],
+        imports: &[(&str, &str, &str)],
+    ) -> FileFacts {
+        let mut fact = fact(key, false);
+        for (raw, inline) in references {
+            fact.graph.dependencies.push((*raw).into());
+            let reference = crate::facts::DependencyReferenceFact {
+                raw_path: (*raw).into(),
+                line: 1,
+                column: 0,
+                cfg: None,
+                inline_module: (*inline).into(),
+                inactive: None,
+            };
+            fact.graph.dependency_references.push(reference);
+        }
+        for (name, path, inline) in imports {
+            fact.graph.imported_names.push(crate::facts::ImportedName {
+                name: (*name).into(),
+                path: (*path).into(),
+                inline_module: (*inline).into(),
+            });
+        }
+        fact
+    }
+
+    /// The modules `source` depends on without resolution, beside a crate
+    /// root `lib` and modules `domain`, `audit`, `report` and `service`.
+    fn fallback_targets(source: FileFacts) -> Vec<String> {
+        let facts = ["domain", "audit", "report", "service"].map(|key| fact(key, false));
+        let mut all = vec![fact("lib", true), source.clone()];
+        all.extend(
+            facts
+                .into_iter()
+                .filter(|fact| fact.module_key != source.module_key),
+        );
+        let graph = module_graph(&all);
+        let mut targets = graph.dependencies[&source.module_id]
+            .iter()
+            .map(|id| id.replace("test::shared::", ""))
+            .collect::<Vec<_>>();
+        targets.sort();
+        targets
+    }
+
+    /// A path in an inline module is read from that module, so `super::`
+    /// there can name the file's own module, which is no edge.
+    #[test]
+    fn syntax_fallback_reads_relative_paths_from_their_inline_module() {
+        let references = [
+            ("super::helper", "tests"),
+            ("super::super::super::audit::Thing", "tests::deeper"),
+        ];
+        let service = written("service", &references, &[]);
+        assert_eq!(fallback_targets(service), ["audit"]);
+    }
+
+    /// A path read through an imported name reaches the parent like any
+    /// other; a name is read through the import of its own module or an
+    /// enclosing one, from that module, never through one of a module
+    /// nested in it.
+    #[test]
+    fn syntax_fallback_reads_names_through_the_imports_in_scope() {
+        let worker = written(
+            "service::worker",
+            &[("Pair::new", "")],
+            &[("Pair", "super::Pair", "")],
+        );
+        assert_eq!(fallback_targets(worker), ["service"]);
+        let references = [("Shared::new", "tests::deeper"), ("Local::new", "")];
+        let imports = [
+            ("Shared", "super::super::domain::Shared", "tests"),
+            ("Local", "crate::report::Local", "tests"),
+        ];
+        let service = written("service", &references, &imports);
+        assert_eq!(fallback_targets(service), ["domain"]);
     }
 
     #[test]

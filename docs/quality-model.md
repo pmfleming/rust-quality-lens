@@ -117,6 +117,14 @@ unchanged; intentional coverage loss requires review, not silent suppression.
   conditions ([code the measured target does not
   compile](measurement-upgrades.md#code-the-measured-target-does-not-compile)).
   Locality, leverage, the map and architecture rules count these edges.
+  Without rust-analyzer the syntax fallback approximates the graph from the
+  paths alone, as partial evidence marked `syntax_fallback`: a path names
+  the longest measured module prefix of what it denotes however it is
+  written, so `super::Pair` depends on the parent and `crate::LIMIT` on the
+  crate root, as in the resolved graph; it sees no method call or field
+  access, and depends on a module that re-exports an item rather than on
+  the one defining it ([relative paths in the syntax
+  fallback](measurement-upgrades.md#relative-paths-in-the-syntax-fallback)).
 - Architecture percentiles are triage bands from a limited corpus, not defect
   probabilities or ecosystem standards.
 - Criterion records estimates and percentage deltas. Existing results parsed
