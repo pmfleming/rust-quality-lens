@@ -254,7 +254,13 @@ pub(crate) struct FunctionFact {
     pub(crate) path: String,
     pub(crate) start_line: usize,
     pub(crate) end_line: usize,
+    /// Lines from `start_line` to `end_line`, less `nested_item_lines`.
     pub(crate) source_line_count: usize,
+    /// Lines of items declared in the body (functions, impl blocks,
+    /// modules, consts...) that hold none of this function's own code. They
+    /// are measured with those items, not with this function.
+    #[serde(default)]
+    pub(crate) nested_item_lines: Vec<LineSpan>,
     pub(crate) branch_pressure: usize,
     pub(crate) path_pressure: usize,
     pub(crate) max_nesting_depth: usize,

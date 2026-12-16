@@ -1,6 +1,6 @@
 //! The fact visitor's bookkeeping: findings, escapes, dependencies, tests
 //! and per-function metrics.
-use super::complexity::{FunctionComplexity, StandardComplexity, test_body_quality};
+use super::complexity::{FunctionComplexity, NestedItems, StandardComplexity, test_body_quality};
 use super::syntax::{is_linkage_attribute, is_test_attribute, path_to_string, span_start_line};
 use super::{
     DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, LineSpan, LocationFact,
@@ -328,6 +328,7 @@ impl FactVisitor {
             ..StandardComplexity::default()
         };
         standard_complexity.visit_block(body);
+        let (halstead, nested_item_lines) = own_halstead(signature, body);
         let start_line = signature.fn_token.span.start().line;
         let end_line = body.brace_token.span.close().end().line;
         self.functions.push(FunctionFact {
@@ -337,13 +338,30 @@ impl FactVisitor {
             path: self.path.clone(),
             start_line,
             end_line,
-            source_line_count: end_line.saturating_sub(start_line) + 1,
+            source_line_count: LineSpan::own_line_count(start_line, end_line, &nested_item_lines),
+            nested_item_lines,
             branch_pressure: complexity.branch_pressure,
             path_pressure: complexity.path_pressure,
             max_nesting_depth: complexity.max_nesting_depth,
             cyclomatic_complexity: standard_complexity.cyclomatic_complexity,
             cognitive_complexity: standard_complexity.cognitive_complexity,
-            halstead: Some(halstead::measure(&quote::quote!(#signature #body))),
+            halstead: Some(halstead),
         });
     }
+}
+
+/// Halstead counts of a function's signature and body without the items
+/// declared in its body, and the lines those items alone occupy.
+fn own_halstead(
+    signature: &syn::Signature,
+    body: &syn::Block,
+) -> (halstead::HalsteadMetrics, Vec<LineSpan>) {
+    let tokens = quote::quote!(#signature #body);
+    let nested = NestedItems::of(body);
+    if nested.is_empty() {
+        return (halstead::measure(&tokens), Vec::new());
+    }
+    let mut own_lines = std::collections::BTreeSet::new();
+    let own = nested.own_tokens(tokens, &mut own_lines);
+    (halstead::measure(&own), nested.item_lines(&own_lines))
 }

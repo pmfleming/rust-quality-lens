@@ -2,7 +2,7 @@ use rust_quality_lens_helpers::{
     exit_on_error, halstead, paths_argument, safety_comments::Rationales, write_json,
 };
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::env;
 use std::error::Error;
 use std::fs;
@@ -77,7 +77,12 @@ struct FunctionFact {
     path: String,
     start_line: usize,
     end_line: usize,
+    /// Lines from `start_line` to `end_line`, less `nested_item_lines`.
     source_line_count: usize,
+    /// Lines of items declared in the body that hold none of this function's
+    /// own tokens: they belong to those items, not to this function.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    nested_item_lines: Vec<LineSpan>,
     branch_pressure: usize,
     path_pressure: usize,
     max_nesting_depth: usize,
@@ -111,6 +116,32 @@ struct ModuleFileFact {
 struct LineSpan {
     start_line: usize,
     end_line: usize,
+}
+
+impl LineSpan {
+    /// The runs of consecutive `lines`, in ascending order.
+    fn runs(lines: BTreeSet<usize>) -> Vec<Self> {
+        let mut spans: Vec<Self> = Vec::new();
+        for line in lines {
+            match spans.last_mut() {
+                Some(span) if span.end_line + 1 == line => span.end_line = line,
+                _ => spans.push(Self {
+                    start_line: line,
+                    end_line: line,
+                }),
+            }
+        }
+        spans
+    }
+
+    /// Lines `start_line..=end_line` less the lines of `nested` inside them.
+    fn own_line_count(start_line: usize, end_line: usize, nested: &[Self]) -> usize {
+        let nested = nested
+            .iter()
+            .map(|span| span.end_line + 1 - span.start_line)
+            .sum::<usize>();
+        (end_line.saturating_sub(start_line) + 1).saturating_sub(nested)
+    }
 }
 
 #[derive(Serialize)]

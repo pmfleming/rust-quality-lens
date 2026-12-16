@@ -58,8 +58,16 @@ fn function_row(
     coverage: &Lines,
 ) -> FunctionRisk {
     let path = project_relative_path(root, &function.path);
-    let (executable, covered) =
-        coverage.count(&path, function.start_line as u64..=function.end_line as u64);
+    let nested = function
+        .nested_item_lines
+        .iter()
+        .map(|span| span.start_line as u64..=span.end_line as u64)
+        .collect::<Vec<_>>();
+    let (executable, covered) = coverage.count(
+        &path,
+        function.start_line as u64..=function.end_line as u64,
+        &nested,
+    );
     let coverage_percent = (executable > 0).then(|| covered as f64 / executable as f64 * 100.0);
     let crap =
         coverage_percent.map(|coverage| crap_score(function.cyclomatic_complexity, coverage));
@@ -97,10 +105,12 @@ mod tests {
     use crate::schema::{CoverageLine, FunctionRisk};
     use crate::store::Store;
 
+    /// A function's coverage is that of its own lines: a helper declared in
+    /// its body and never called leaves it fully covered.
     #[test]
-    fn crap_uses_the_current_runs_coverage_lines() -> anyhow::Result<()> {
+    fn crap_uses_the_current_runs_coverage_of_each_functions_own_lines() -> anyhow::Result<()> {
         let (_root, config) = crate::test_support::source_project(Some(
-            "pub fn value(flag: bool) -> u8 {\n    if flag { 1 } else { 0 }\n}\n",
+            "pub fn value(flag: bool) -> u8 {\n    fn unused(flag: bool) -> u8 {\n        if flag { 2 } else { 3 }\n    }\n    if flag { 1 } else { 0 }\n}\n",
         ))?;
         let context =
             crate::facts::RunContext::new(&config, &[crate::tool::MeasureTool::FunctionRisk])?;
@@ -116,16 +126,8 @@ mod tests {
                 without.confidence.as_ref().map(|c| c["complete"].clone()),
                 Some(false.into())
             );
-            let mut coverage = Rows::default();
-            coverage.add(
-                (1..=3)
-                    .map(|line| CoverageLine {
-                        path: "src/lib.rs".into(),
-                        line,
-                        covered: true,
-                    })
-                    .collect(),
-            );
+            // Lines 2 to 4, the nested helper, are never run.
+            let coverage = coverage_rows(1..=6, 2..=4);
             let confidence = serde_json::json!({"complete": true, "partial": false, "observed_inputs": {"line_model": crate::schema::LINE_MODEL}});
             publish_in(
                 evidence,
@@ -135,9 +137,40 @@ mod tests {
             )?;
             Ok(risk(evidence)?.rows.json())
         })?;
-        let function: FunctionRisk = serde_json::from_value(rows["function_risk"][0].clone())?;
-        assert_eq!(function.coverage_percent, Some(100.0));
-        assert_eq!(function.crap, Some(function.cyclomatic_complexity as f64));
+        let functions: Vec<FunctionRisk> = serde_json::from_value(rows["function_risk"].clone())?;
+        let (value, unused) = (
+            row(&functions, "lib::value")?,
+            row(&functions, "lib::unused")?,
+        );
+        assert_eq!((value.executable_lines, value.covered_lines), (3, 3));
+        assert_eq!((unused.executable_lines, unused.covered_lines), (3, 0));
+        assert_eq!(value.coverage_percent, Some(100.0));
+        assert_eq!(value.crap, Some(value.cyclomatic_complexity as f64));
         Ok(())
+    }
+
+    /// Coverage of `lines` of `src/lib.rs`, all covered except `uncovered`.
+    fn coverage_rows(
+        lines: std::ops::RangeInclusive<u64>,
+        uncovered: std::ops::RangeInclusive<u64>,
+    ) -> Rows {
+        let mut rows = Rows::default();
+        rows.add(
+            lines
+                .map(|line| CoverageLine {
+                    path: "src/lib.rs".into(),
+                    line,
+                    covered: !uncovered.contains(&line),
+                })
+                .collect(),
+        );
+        rows
+    }
+
+    fn row<'a>(functions: &'a [FunctionRisk], name: &str) -> anyhow::Result<&'a FunctionRisk> {
+        functions
+            .iter()
+            .find(|function| function.qualified_name == name)
+            .ok_or_else(|| anyhow::anyhow!("no function_risk row for {name}"))
     }
 }

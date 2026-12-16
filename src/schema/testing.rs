@@ -14,7 +14,10 @@ pub(crate) struct TestQuality {
     pub(crate) module_id: String,
     pub(crate) package_name: String,
     pub(crate) target_name: String,
+    /// Assertions in the test's own body, closures included; those inside a
+    /// function or other item declared in the body are not the test's.
     pub(crate) assertion_count: u64,
+    /// Calls in the test's own body, counted like `assertion_count`.
     pub(crate) sut_call_count: u64,
     pub(crate) ignored: bool,
 }

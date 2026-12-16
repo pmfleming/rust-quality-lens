@@ -56,9 +56,20 @@ impl Lines {
         Ok(Self { state, hits })
     }
 
-    pub(crate) fn count(&self, path: &str, range: RangeInclusive<u64>) -> (u64, u64) {
+    /// Executable and covered lines of `path` in `range`, except those in
+    /// any of `except`.
+    pub(crate) fn count(
+        &self,
+        path: &str,
+        range: RangeInclusive<u64>,
+        except: &[RangeInclusive<u64>],
+    ) -> (u64, u64) {
         self.hits.get(path).map_or((0, 0), |hits| {
-            count_hits(hits.range(range).map(|(_, covered)| *covered))
+            count_hits(
+                hits.range(range)
+                    .filter(|(line, _)| !except.iter().any(|lines| lines.contains(line)))
+                    .map(|(_, covered)| *covered),
+            )
         })
     }
 

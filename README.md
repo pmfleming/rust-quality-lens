@@ -507,7 +507,9 @@ flags or populate compiler-verified type counts. See
 Cyclomatic complexity counts Rust decisions, match arms and guards, `?`, and
 short-circuit operators. Cognitive complexity also reflects nesting, `else`
 branches, logical sequences, labeled jumps, and closures. These raw metrics do
-not alter the calibrated hotspot score.
+not alter the calibrated hotspot score. Every per-function measure covers the
+function's own code: a function, impl block or other item declared inside it
+is measured on its own and adds nothing to the enclosing function.
 
 Hotspots also report versioned **Halstead** operator/operand counts, volume,
 difficulty, and effort for functions and whole files. `halstead_effort` is

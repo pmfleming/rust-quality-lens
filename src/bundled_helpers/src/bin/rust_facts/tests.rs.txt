@@ -190,3 +190,42 @@ fn test_only_items_are_recorded_as_line_spans() {
     assert!(whole.test_only_file);
     assert!(!facts("#![cfg(any(test, doc))]\nfn helper() {}\n").test_only_file);
 }
+
+/// An item declared in a function body is measured on its own, by syn and
+/// tree-sitter alike: its branches and lines are not the function's, except
+/// a line it shares with the function's own code. Closures stay with it.
+#[test]
+fn items_declared_in_a_function_belong_to_themselves() {
+    let source = "fn outer(flag: bool) -> u8 {\n    fn helper(flag: bool) -> u8 {\n        if flag { 1 } else { 0 }\n    }\n    const LIMIT: u8 = if cfg!(unix) { 3 } else { 4 }; let pick = |v: u8| if v > LIMIT { v } else { 0 };\n    pick(helper(flag))\n}\n#[test]\nfn checks() {\n    fn helper(value: u8) { assert_eq!(value, 1); }\n    let check = |value: u8| assert!(value > 0);\n    helper(1);\n    check(1);\n}\n";
+    let syn_facts = facts(source);
+    let tree_sitter_facts = tree_sitter_fallback("src/lib.rs", source, "forced fallback");
+    for functions in [&syn_facts.functions, &tree_sitter_facts.functions] {
+        let measures = functions
+            .iter()
+            .map(|function| {
+                let nested = function.nested_item_lines.iter();
+                let nested = nested.map(|span| (span.start_line, span.end_line));
+                (
+                    function.name.as_str(),
+                    function.source_line_count,
+                    nested.collect::<Vec<_>>(),
+                    function.cyclomatic_complexity,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            measures,
+            [
+                ("outer", 4, vec![(2, 4)], 2),
+                ("helper", 3, vec![], 2),
+                ("checks", 5, vec![(10, 10)], 1),
+                ("helper", 1, vec![], 1),
+            ]
+        );
+    }
+    let [test] = syn_facts.tests.as_slice() else {
+        panic!("one test: {}", syn_facts.tests.len());
+    };
+    // The nested helper's assertion is its own; the closure's is the test's.
+    assert_eq!((test.assertion_count, test.sut_call_count), (1, 2));
+}

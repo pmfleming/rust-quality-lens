@@ -72,6 +72,12 @@ unchanged; intentional coverage loss requires review, not silent suppression.
 
 ### Heuristic and contextual evidence
 
+- Per-function measures (complexity, pressure, nesting, Halstead counts,
+  lines, covered lines, test assertions) cover the function's own code. An
+  item declared in its body, such as a helper function or an impl block, is
+  measured on its own and adds nothing to the enclosing function; closures
+  belong to the function that contains them
+  ([complexity model v3](measurement-upgrades.md#complexity-model-v3)).
 - Coverage is aggregate execution evidence from `cargo-llvm-cov`. It does not
   prove assertion quality or identify which test covered a line. Unsupported
   branch instrumentation is reported as unavailable, not as 100% coverage.

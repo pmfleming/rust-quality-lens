@@ -65,13 +65,34 @@ Recovery remains partial: calibrated hotspot scores are `null`, and map inputs
 that require complete syntax remain unknown. If Tree-sitter cannot produce a
 tree, RQLens retains text-only evidence.
 
-### Complexity model v2
+### Complexity model v3
 
 Function facts include versioned cyclomatic and cognitive complexity.
 Cyclomatic complexity starts at one and counts Rust decisions, match arms and
 guards, `?`, and short-circuit operators. Cognitive complexity counts nested
 control flow, guards, `else` branches, logical sequences, labeled jumps, and
 closures.
+
+Every per-function measure covers the function's own code. An item declared
+in its body (a function, an impl block with its methods, a module, trait,
+const, static, struct, enum, type, import or `macro_rules!`) is measured on its
+own and adds nothing to the enclosing function's cyclomatic or cognitive
+complexity, branch and path pressure, nesting depth, Halstead counts, lines
+(`sloc`), executable and covered lines in function risk, or a test's
+assertions and calls. A line the item shares with the function's own code
+stays the function's. Closures and blocks belong to the function that contains
+them. `start_line` and `end_line` still span the function's whole text, so
+token-clone windows and code classes are unchanged. A nested const or static
+belongs to no function, like one outside it; a nested trait's default
+methods, like those of any trait, have no function rows. Version 2 counted a
+nested function's branches, tokens and lines in both functions; the
+tree-sitter recovery applies the same rule, except that it leaves a nested
+item's outer attributes and doc comments with the enclosing function.
+
+Syntax-tree clone hashing is unchanged: a function's hash covers its whole
+text, nested items included, and nested items are never hashed on their own,
+so nothing is counted twice there; excluding them would report functions that
+differ only in their nested helpers as clones over lines that differ.
 
 Module hotspot rows aggregate these raw metrics. They do not change the
 calibrated hotspot score.

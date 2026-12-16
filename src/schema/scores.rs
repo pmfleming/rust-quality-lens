@@ -60,9 +60,15 @@ pub(crate) struct FunctionHotspot {
     pub(crate) identity_backend: String,
     pub(crate) qualified_name: String,
     pub(crate) function_name: String,
+    /// The `fn` keyword's line; with `end_line`, the function's whole text.
     pub(crate) start_line: usize,
     pub(crate) end_line: usize,
+    /// Lines from `start_line` to `end_line`, less the lines of items
+    /// declared in the body (functions, impl blocks, modules, consts,
+    /// imports...) that hold none of the function's own code.
     pub(crate) sloc: usize,
+    /// Of the function's own code, like the measures below: closures count,
+    /// items declared in the body are measured on their own.
     pub(crate) cyclomatic_complexity: usize,
     pub(crate) cognitive_complexity: usize,
     pub(crate) branch_pressure: Option<usize>,
@@ -99,8 +105,9 @@ impl Table for ScoreComponent {
     const NAME: &'static str = "score_component";
 }
 
-/// Halstead counts for a function (signature and body) or a whole file.
-/// Absent rows mean the counts are unavailable, never zero.
+/// Halstead counts for a function (signature and body, without the items
+/// declared in the body) or a whole file. Absent rows mean the counts are
+/// unavailable, never zero.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Halstead {
     pub(crate) kind: String,

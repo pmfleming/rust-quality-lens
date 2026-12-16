@@ -50,7 +50,10 @@ pub(crate) struct FunctionRisk {
     pub(crate) end_line: usize,
     pub(crate) cyclomatic_complexity: usize,
     pub(crate) cognitive_complexity: usize,
+    /// Executable lines from `start_line` to `end_line`, except lines of
+    /// items declared in the body, which count for those items.
     pub(crate) executable_lines: usize,
+    /// Covered lines among `executable_lines`.
     pub(crate) covered_lines: usize,
     /// Null without fresh coverage for the function's lines.
     pub(crate) coverage_percent: Option<f64>,

@@ -1,8 +1,10 @@
 # Rust Halstead measurement
 
-`hotspots` evidence reports model **`rqlens.rust_halstead`, version `1`** for files
-and extracted functions. This is a syntax-token measurement, not an estimate
-from lines of code or cyclomatic complexity. It runs in the bundled Rust
+`hotspots` evidence reports model **`rqlens.rust_halstead`, version `2`** for files
+and extracted functions (`halstead` rows). Version 2 measures a function without
+the items declared in its body; version 1 counted them in the enclosing function
+as well, so the two must not be compared for functions that declare items. This
+is a syntax-token measurement, not an estimate from lines of code or cyclomatic complexity. It runs in the bundled Rust
 extractor; no external executable or compiler execution is needed.
 
 ## Research and design
@@ -118,9 +120,13 @@ architecture-risk and standard-complexity models.
 
 ## Scope and aggregation
 
-- Function scope (`function_signature_and_body`) includes the signature and
-  body, including argument and return types, generics, closures, and nested
-  declarations. It excludes the function's visibility and attributes. It uses
+- Function scope (`function_signature_and_body_without_items`) includes the
+  signature and body, including argument and return types, generics and
+  closures. It excludes the function's visibility and attributes, and every
+  item declared in the body (a function, an impl block with its methods, a
+  module, trait, const, static, type, import or `macro_rules!`), with its
+  attributes: a nested function or method has a row of its own, and a nested
+  const or static, like one outside the function, belongs to no function. It uses
   the existing function inventory (free functions and impl methods), not a new
   promise to inventory macro-generated functions or all anonymous closures.
 - Module rows use scope `file`: the entire parsed source file, including
@@ -129,25 +135,24 @@ architecture-risk and standard-complexity models.
 - File counts are collected directly, **not by summing function efforts or
   distinct counts**. The vocabulary is a union over the file's tokens and the
   equations are recomputed from the file counts.
-- Enclosing-function measurements include nested functions and closures. Do not
-  sum all function rows and describe that as non-overlapping project effort.
+- Enclosing-function measurements include closures but not nested items, so
+  no token counts for two functions. Still do not sum all function rows and
+  describe that as project effort: distinct counts do not add up.
   Likewise, a sum of file efforts is not Halstead effort for the union of the
   project; obtaining that would require a project-wide operator/operand union.
 
 ## Output and confidence
 
-Each hotspot row contains:
+Each `halstead` row in `lens.db` holds its `kind` (`function` or `module`),
+`path`, `subject` (the function's qualified name or the file's path), the four
+counts plus `length`, `vocabulary`, `volume`, `difficulty` and `effort`, and
+the `code_class`. The model version is not stored in the rows; evidence from a
+helper with other counting rules has another input fingerprint (its helper
+digest), so it is stale for current inputs and never reused.
 
-- `halstead_metric_model_id`, `halstead_metric_model_version`, `halstead_scope`;
-- `halstead_status`: `measured` or `unavailable`;
-- `halstead`: the four counts plus `length`, `vocabulary`, `volume`, `difficulty`,
-  and `effort`, or `null` if unavailable;
-- `halstead_effort`: a convenience projection of `halstead.effort`.
-
-Unreadable/unparsed files are not silently treated as zero. Text/tree-sitter
-recovery rows have unavailable Halstead metrics, even if raw control-flow
-complexity could be recovered. Older/custom helpers without Halstead output
-also produce `unavailable`, not zero.
+Unreadable/unparsed files are not silently treated as zero: they have no
+`halstead` row. Text/tree-sitter recovery rows have no Halstead metrics, even
+if raw control-flow complexity could be recovered.
 
 `measured` describes the stated syntax scope, not compiler-verified completeness.
 Existing `measurement_confidence` still reports macro extraction limitations,

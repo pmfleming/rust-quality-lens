@@ -1,7 +1,8 @@
 //! Facts from tree-sitter when syn cannot parse a file: functions and their
 //! complexity, without the item inventory.
-use super::{FactVisitor, FileFacts, FunctionFact};
+use super::{FactVisitor, FileFacts, FunctionFact, LineSpan};
 use rust_quality_lens_helpers::{module_key_for_path, normalize_path};
+use std::collections::BTreeSet;
 
 pub(super) fn tree_sitter_fallback(path: &str, content: &str, syn_error: &str) -> FileFacts {
     let mut facts =
@@ -77,6 +78,7 @@ pub(super) fn collect_tree_sitter_functions(
         tree_sitter_complexity(body, 0, &mut complexity);
         let start_line = node.start_position().row + 1;
         let end_line = body.end_position().row + 1;
+        let nested_item_lines = tree_sitter_item_lines(node, body);
         functions.push(FunctionFact {
             name: name.to_string(),
             qualified_name,
@@ -84,7 +86,8 @@ pub(super) fn collect_tree_sitter_functions(
             path: normalize_path(path),
             start_line,
             end_line,
-            source_line_count: end_line.saturating_sub(start_line) + 1,
+            source_line_count: LineSpan::own_line_count(start_line, end_line, &nested_item_lines),
+            nested_item_lines,
             branch_pressure: 0,
             path_pressure: 0,
             max_nesting_depth: 0,
@@ -161,7 +164,87 @@ pub(super) fn tree_sitter_complexity(
     let child_nesting = update_tree_sitter_complexity(node, nesting, metrics);
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        tree_sitter_complexity(child, child_nesting, metrics);
+        if !is_tree_sitter_item(child) {
+            tree_sitter_complexity(child, child_nesting, metrics);
+        }
+    }
+}
+
+/// Whether `node` is an item: declared in a function body, it is measured on
+/// its own and is no part of the function.
+fn is_tree_sitter_item(node: tree_sitter::Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "function_item"
+            | "function_signature_item"
+            | "impl_item"
+            | "trait_item"
+            | "mod_item"
+            | "foreign_mod_item"
+            | "const_item"
+            | "static_item"
+            | "struct_item"
+            | "enum_item"
+            | "union_item"
+            | "type_item"
+            | "use_declaration"
+            | "extern_crate_declaration"
+            | "macro_definition"
+    )
+}
+
+/// The lines of the outermost items declared in `body` that hold no token of
+/// `function` outside them. Unlike syn, tree-sitter leaves an item's outer
+/// attributes outside it, so they stay with the function.
+fn tree_sitter_item_lines(
+    function: tree_sitter::Node<'_>,
+    body: tree_sitter::Node<'_>,
+) -> Vec<LineSpan> {
+    let mut items = Vec::new();
+    collect_tree_sitter_items(body, &mut items);
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let mut own = BTreeSet::new();
+    tree_sitter_own_lines(function, &items, &mut own);
+    LineSpan::runs(
+        items
+            .iter()
+            .flat_map(|item| item.start_position().row + 1..=item.end_position().row + 1)
+            .filter(|line| !own.contains(line))
+            .collect(),
+    )
+}
+
+fn collect_tree_sitter_items<'tree>(
+    node: tree_sitter::Node<'tree>,
+    items: &mut Vec<tree_sitter::Node<'tree>>,
+) {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if is_tree_sitter_item(child) {
+            items.push(child);
+        } else {
+            collect_tree_sitter_items(child, items);
+        }
+    }
+}
+
+fn tree_sitter_own_lines(
+    node: tree_sitter::Node<'_>,
+    items: &[tree_sitter::Node<'_>],
+    lines: &mut BTreeSet<usize>,
+) {
+    if items.contains(&node) {
+        return;
+    }
+    if node.child_count() == 0 {
+        lines.insert(node.start_position().row + 1);
+        lines.insert(node.end_position().row + 1);
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        tree_sitter_own_lines(child, items, lines);
     }
 }
 

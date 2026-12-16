@@ -103,6 +103,58 @@ fn halstead_counts_survive_the_helper_and_artifact_pipeline() -> anyhow::Result<
     Ok(())
 }
 
+/// The same code twice: in `nested` the helpers are declared inside `run`, in
+/// `beside` next to it. Items declared in a function body are measured on
+/// their own, so every function measures the same in both places.
+#[test]
+fn items_declared_in_a_function_are_measured_on_their_own() -> anyhow::Result<()> {
+    const HELPERS: &str = "use std::cmp::max;
+fn helper(value: u32) -> u32 {
+    if value > 1 && value < 9 { value } else { 0 }
+}
+struct Counter(u32);
+impl Counter {
+    fn bump(&mut self, by: u32) -> u32 {
+        match by { 0 => self.0, step => { self.0 = max(self.0, step); self.0 } }
+    }
+}
+const LIMIT: u32 = if cfg!(unix) { 4 } else { 5 };
+";
+    const BODY: &str = "    let pick = |value: u32| if value > LIMIT { value } else { LIMIT };
+    let mut counter = Counter(0);
+    for value in values {
+        counter.bump(helper(pick(*value)));
+    }
+    if flag { counter.0 } else { 0 }
+}
+";
+    let signature = "pub fn run(flag: bool, values: &[u32]) -> u32 {\n";
+    let nested = HELPERS.lines().map(|line| format!("    {line}\n"));
+    let project = fixture("nested-items", "pub mod beside;\npub mod nested;\n")?;
+    project
+        .write("src/beside.rs", &format!("{HELPERS}{signature}{BODY}"))?
+        .write(
+            "src/nested.rs",
+            &format!("{signature}{}{BODY}", nested.collect::<String>()),
+        )?;
+    project.run(&["measure", "hotspots"])?;
+    let measures = |module: &str| {
+        project.query(&format!(
+            "SELECT f.function_name, f.sloc, f.cyclomatic_complexity, f.cognitive_complexity, f.branch_pressure, f.path_pressure, f.max_nesting_depth, f.score, h.distinct_operators, h.total_operators, h.distinct_operands, h.total_operands, h.effort FROM function_hotspot f JOIN halstead h ON h.kind = 'function' AND h.subject = f.qualified_name WHERE f.module_key = '{module}' ORDER BY f.function_name"
+        ))
+    };
+    let beside = measures("beside")?;
+    assert_eq!(
+        beside
+            .iter()
+            .map(|row| row["function_name"].as_str())
+            .collect::<Vec<_>>(),
+        [Some("bump"), Some("helper"), Some("run")]
+    );
+    assert_eq!(measures("nested")?, beside);
+    Ok(())
+}
+
 fn validate_halstead_report(project: &Project, expected: &Value) -> anyhow::Result<()> {
     let rows = project.query(
         "SELECT kind, path, distinct_operators, total_operators, distinct_operands, total_operands, vocabulary, length, volume, difficulty, effort FROM halstead",

@@ -1,10 +1,84 @@
 //! Per-function complexity from syntax: branch and path pressure, nesting,
 //! cyclomatic and cognitive complexity, and test-body assertions.
+//!
+//! An item declared inside a function body (a function, an impl block and its
+//! methods, a module, trait, const, static, type or import) is not part of
+//! that function: it is measured on its own where it has measures, and adds
+//! nothing to the enclosing function's numbers or lines. Closures are part of
+//! the function that contains them.
+use super::LineSpan;
 use super::syntax::path_to_string;
+use proc_macro2::{Group, LineColumn, TokenStream, TokenTree};
+use std::collections::BTreeSet;
+use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
     BinOp, ExprBinary, ExprBreak, ExprCall, ExprClosure, ExprContinue, ExprIf, ExprMatch, ExprTry,
+    Item,
 };
+
+/// Where the outermost items declared in a function body lie, from their
+/// first attribute to their last token.
+#[derive(Default)]
+pub(super) struct NestedItems(Vec<(LineColumn, LineColumn)>);
+
+impl NestedItems {
+    pub(super) fn of(body: &syn::Block) -> Self {
+        visited(body)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn contains(&self, position: LineColumn) -> bool {
+        self.0
+            .iter()
+            .any(|(start, end)| *start <= position && position < *end)
+    }
+
+    /// The tokens of `tokens` outside the nested items, recording the lines
+    /// they lie on in `lines`.
+    pub(super) fn own_tokens(
+        &self,
+        tokens: TokenStream,
+        lines: &mut BTreeSet<usize>,
+    ) -> TokenStream {
+        let own = tokens
+            .into_iter()
+            .filter(|token| !self.contains(token.span().start()));
+        own.map(|token| {
+            lines.insert(token.span().start().line);
+            lines.insert(token.span().end().line);
+            let TokenTree::Group(group) = token else {
+                return token;
+            };
+            let mut kept = Group::new(group.delimiter(), self.own_tokens(group.stream(), lines));
+            kept.set_span(group.span());
+            TokenTree::Group(kept)
+        })
+        .collect()
+    }
+
+    /// The lines of the nested items that hold none of the enclosing
+    /// function's own tokens (`own_lines`), as ascending spans.
+    pub(super) fn item_lines(&self, own_lines: &BTreeSet<usize>) -> Vec<LineSpan> {
+        LineSpan::runs(
+            self.0
+                .iter()
+                .flat_map(|(start, end)| start.line..=end.line)
+                .filter(|line| !own_lines.contains(line))
+                .collect(),
+        )
+    }
+}
+
+impl<'ast> Visit<'ast> for NestedItems {
+    fn visit_item(&mut self, item: &'ast Item) {
+        let span = item.span();
+        self.0.push((span.start(), span.end()));
+    }
+}
 
 #[derive(Default)]
 pub(super) struct TestBodyQuality {
@@ -13,9 +87,14 @@ pub(super) struct TestBodyQuality {
 }
 
 pub(super) fn test_body_quality(body: &syn::Block) -> TestBodyQuality {
-    let mut quality = TestBodyQuality::default();
-    quality.visit_block(body);
-    quality
+    visited(body)
+}
+
+/// A new `V` that has visited `body`.
+fn visited<V: Default + for<'ast> Visit<'ast>>(body: &syn::Block) -> V {
+    let mut visitor = V::default();
+    visitor.visit_block(body);
+    visitor
 }
 
 impl<'ast> Visit<'ast> for TestBodyQuality {
@@ -48,6 +127,10 @@ impl<'ast> Visit<'ast> for TestBodyQuality {
         self.sut_call_count += 1;
         visit::visit_expr_method_call(self, expression);
     }
+
+    // A function declared in the test is a helper of its own, not the test's
+    // direct checks or calls.
+    fn visit_item(&mut self, _item: &'ast Item) {}
 }
 
 #[derive(Default)]
@@ -101,6 +184,8 @@ impl<'ast> Visit<'ast> for FunctionComplexity {
         self.branch_pressure += 1;
         visit::visit_expr_try(self, expression);
     }
+
+    fn visit_item(&mut self, _item: &'ast Item) {}
 }
 
 #[derive(Default)]
@@ -230,4 +315,6 @@ impl<'ast> Visit<'ast> for StandardComplexity {
         self.cognitive_complexity += usize::from(expression.label.is_some());
         visit::visit_expr_continue(self, expression);
     }
+
+    fn visit_item(&mut self, _item: &'ast Item) {}
 }
