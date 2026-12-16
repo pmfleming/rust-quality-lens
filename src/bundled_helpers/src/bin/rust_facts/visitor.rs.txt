@@ -43,9 +43,19 @@ impl FactVisitor {
     }
 
     /// Records the names `file`'s `use` declarations bind, which the calls
-    /// of its bodies are read through.
-    pub(super) fn record_imports(&mut self, file: &syn::File) {
+    /// of its bodies are read through, and the parts of it `cfg` attributes
+    /// make conditional.
+    pub(super) fn record_file_context(&mut self, file: &syn::File) {
         self.imports = Imports::of(file);
+        self.cfg_regions = super::cfg::Regions::of(file);
+    }
+
+    /// The `cfg` conditions of the code at `position`.
+    pub(super) fn conditions_at(
+        &self,
+        position: proc_macro2::LineColumn,
+    ) -> Option<super::cfg::Cfg> {
+        self.cfg_regions.at(position.line, position.column)
     }
 
     pub(super) fn into_facts(self) -> FileFacts {
@@ -53,7 +63,7 @@ impl FactVisitor {
     }
 
     pub(super) fn into_facts_with_status(mut self, parse_status: String) -> FileFacts {
-        self.count_columns_in_utf16();
+        self.finish_positions();
         self.dependencies.sort();
         self.dependencies.dedup();
         self.dependency_references.sort_by(|left, right| {
@@ -100,15 +110,18 @@ impl FactVisitor {
         self
     }
 
-    /// Restates the columns of dependency references, method calls and field
-    /// accesses, recorded in characters, in UTF-16 units, where the resolver
-    /// is asked for them.
-    fn count_columns_in_utf16(&mut self) {
-        let lines = &self.source_lines;
+    /// Gives each dependency reference, method call and field access the
+    /// `cfg` conditions of the code it is in, then restates its column,
+    /// recorded in characters, in UTF-16 units, where the resolver is asked
+    /// for it.
+    fn finish_positions(&mut self) {
+        let (regions, lines) = (&self.cfg_regions, &self.source_lines);
         for reference in &mut self.dependency_references {
+            reference.cfg = regions.at(reference.line, reference.column);
             reference.column = utf16_column(lines, reference.line, reference.column);
         }
         for site in self.method_calls.iter_mut().chain(&mut self.field_accesses) {
+            site.cfg = regions.at(site.line, site.column);
             site.column = utf16_column(lines, site.line, site.column);
         }
     }
@@ -186,6 +199,7 @@ impl FactVisitor {
             raw_path: path,
             line: start.line,
             column: start.column,
+            cfg: None,
         });
     }
 
@@ -416,6 +430,7 @@ impl NamedSite {
             name,
             line: start.line,
             column: start.column,
+            cfg: None,
         }
     }
 }

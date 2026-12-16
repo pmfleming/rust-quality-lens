@@ -20,7 +20,7 @@ impl<'ast> Visit<'ast> for FactVisitor {
 
     fn visit_file(&mut self, file: &'ast syn::File) {
         self.local_macros = rust_quality_lens_helpers::expansion::local_macro_names(file);
-        self.record_imports(file);
+        self.record_file_context(file);
         self.test_only_file = test_only_attrs(&file.attrs);
         let docs = Inventory::collect(file);
         self.documentation_public_api_count = docs.public_api_count;

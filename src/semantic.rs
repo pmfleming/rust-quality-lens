@@ -13,10 +13,12 @@ use crate::util::{canonical_key, normalize_slashes};
 
 mod cache;
 mod candidates;
+mod cfg;
 mod definitions;
 pub(crate) mod expansion;
 mod lsp;
 mod project;
+#[cfg(test)]
 use candidates::semantic_candidates;
 use definitions::{DefinitionIndex, resolved_definitions};
 use lsp::{
@@ -39,6 +41,16 @@ pub(crate) struct IdentityResolutionSummary {
     pub(crate) external_definition_count: usize,
     pub(crate) unresolved_count: usize,
     pub(crate) unresolved_by_status: BTreeMap<String, usize>,
+    /// Candidate references left out as in code the measured target does not
+    /// compile: outside the measurement, not asked and not gaps.
+    #[serde(default)]
+    pub(crate) inactive_reference_count: usize,
+    /// [`Self::inactive_reference_count`] by the condition that excludes them.
+    #[serde(default)]
+    pub(crate) inactive_conditions: BTreeMap<String, usize>,
+    /// The target, features and `cfg(test)` the references were judged for.
+    #[serde(default)]
+    pub(crate) cfg_scope: String,
     pub(crate) duration_ms: u128,
     pub(crate) analyzer_version: Option<String>,
     pub(crate) reason: Option<String>,
@@ -62,6 +74,9 @@ impl IdentityResolutionSummary {
             } else {
                 BTreeMap::from([("resolution_not_run".into(), reference_count)])
             },
+            inactive_reference_count: 0,
+            inactive_conditions: BTreeMap::new(),
+            cfg_scope: String::new(),
             duration_ms: 0,
             analyzer_version: None,
             reason: (reference_count > 0).then(|| {
@@ -107,6 +122,11 @@ impl IdentityResolutionSummary {
                 "resolution_scope".to_string(),
                 json!("collected_dependency_references_only_not_inventory_completeness"),
             );
+            // Rows keep scalars: the conditions as text, `condition: count; …`.
+            let conditions = self.inactive_conditions.iter();
+            let conditions = conditions.map(|(condition, count)| format!("{condition}: {count}"));
+            let conditions = conditions.collect::<Vec<_>>().join("; ");
+            object.insert("inactive_conditions".to_string(), json!(conditions));
         }
         value
     }
@@ -144,13 +164,34 @@ fn resolve_with(
     Ok(summary)
 }
 
+/// Leaves out the references in code the measured target does not compile
+/// ([`mod@cfg`]), resolves the others and says which were left out.
 fn resolve_inner(
     config: &LensConfig,
     snapshot: &InputSnapshot,
     facts: &mut [FileFacts],
     store: &cache::Store,
 ) -> Result<IdentityResolutionSummary> {
-    let candidates = semantic_candidates(facts);
+    let metadata = config.cargo_metadata.iter().chain(&config.source_metadata);
+    let timeout = Duration::from_secs(config.identity_timeout_seconds);
+    let target = cfg::Target::of(&config.project_root, timeout, metadata);
+    cfg::mark_inactive(&config.project_root, facts, &target);
+    let (candidates, inactive) = candidates::semantic_candidates_and_inactive(facts);
+    let mut summary = resolve_active(config, snapshot, facts, store, candidates)?;
+    summary.inactive_reference_count = inactive.values().sum();
+    summary.inactive_conditions = inactive;
+    summary.cfg_scope = target.scope();
+    enforce_required(config, summary)
+}
+
+/// Resolves `candidates`, reusing the cached resolution of the same inputs.
+fn resolve_active(
+    config: &LensConfig,
+    snapshot: &InputSnapshot,
+    facts: &mut [FileFacts],
+    store: &cache::Store,
+    candidates: Vec<Vec<DependencyReferenceFact>>,
+) -> Result<IdentityResolutionSummary> {
     let reference_count = candidates.iter().map(Vec::len).sum();
     if config.identity_resolution == SemanticIdentityMode::Disabled || reference_count == 0 {
         return Ok(IdentityResolutionSummary::disabled(
@@ -174,7 +215,7 @@ fn resolve_inner(
         .and_then(|key| store.restore(key, facts, &candidates))
     {
         summary.mode = config.identity_resolution;
-        return enforce_required(config, summary);
+        return Ok(summary);
     }
     let summary = analyze(config, facts, candidates, analyzer_version)?;
     // Never store a resolution of sources that changed while they were analysed.
@@ -186,7 +227,7 @@ fn resolve_inner(
     {
         eprintln!("semantic identity cache entry not written: {error:#}");
     }
-    enforce_required(config, summary)
+    Ok(summary)
 }
 
 /// The cache key of resolving `candidates` of `facts` on the inputs of
@@ -340,6 +381,9 @@ impl ResolutionCounts {
             external_definition_count: self.external,
             unresolved_count: self.unresolved,
             unresolved_by_status: self.unresolved_by_status,
+            inactive_reference_count: 0,
+            inactive_conditions: BTreeMap::new(),
+            cfg_scope: String::new(),
             duration_ms: duration.as_millis(),
             analyzer_version,
             reason: (self.unresolved > 0).then(|| {

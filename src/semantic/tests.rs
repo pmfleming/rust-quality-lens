@@ -81,6 +81,8 @@ fn fixture_fact(
             raw_path: (*raw).into(),
             line: *line,
             column: *column,
+            cfg: None,
+            inactive: None,
         })
         .collect();
     fact

@@ -356,6 +356,7 @@ impl FactVisitor {
             test_only: self.test_only_file
                 || self.test_only_depth > 0
                 || test_only_attrs(&item.attrs),
+            cfg: self.conditions_at(item.ident.span().start()),
         }
     }
 

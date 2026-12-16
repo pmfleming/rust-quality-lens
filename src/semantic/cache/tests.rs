@@ -52,6 +52,8 @@ fn fixture_facts(root: &Path) -> Vec<FileFacts> {
             raw_path: "domain::go".into(),
             line: 2,
             column: 23,
+            cfg: None,
+            inactive: None,
         });
     vec![library, fact("domain.rs", "domain")]
 }

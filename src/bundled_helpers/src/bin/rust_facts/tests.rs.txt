@@ -385,3 +385,38 @@ fn bodies_record_their_checks_and_the_calls_that_may_reach_helpers() {
         ]
     );
 }
+
+/// Each reference and module declaration carries the `cfg` conditions of
+/// the code it is in, as written; `cfg_attr` applying `cfg` is conditional
+/// on its own predicate too, and `cfg!` makes nothing conditional.
+#[test]
+fn references_and_module_declarations_carry_their_cfg_conditions() {
+    let source = "#[cfg(windows)]\n#[path = \"win_impl.rs\"]\nmod win;\n#[cfg_attr(test, cfg(any()))]\nfn a() { crate::x::one(); }\nfn b(c: C) {\n    #[cfg(not(all(unix, feature = \"f\")))]\n    { crate::x::two(); }\n    if cfg!(windows) { crate::x::three(); }\n    let _ = c.input();\n}\n#[cfg(windows)]\nmod inner {\n    #[cfg(true)]\n    fn e() { crate::x::four(); }\n}\n#[cfg(version(\"1.80\"))]\nfn d(c: C) -> u8 { c.root }\n";
+    let facts = facts(source);
+    let json = |cfg: &Option<super::cfg::Cfg>| serde_json::to_value(cfg).unwrap_or_default();
+    let condition = |raw: &str| {
+        let found = facts.dependency_references.iter();
+        found
+            .filter(|reference| reference.raw_path == raw)
+            .map(|reference| json(&reference.cfg))
+            .next()
+    };
+    let windows = serde_json::json!({"is": "windows"});
+    assert_eq!(
+        condition("crate::x::one"),
+        Some(serde_json::json!({"any": [{"not": {"is": "test"}}, {"any": []}]}))
+    );
+    assert_eq!(
+        condition("crate::x::two"),
+        Some(serde_json::json!({"not": {"all": [{"is": "unix"}, {"equals": ["feature", "f"]}]}}))
+    );
+    assert_eq!(condition("crate::x::three"), Some(serde_json::Value::Null));
+    assert_eq!(
+        condition("crate::x::four"),
+        Some(serde_json::json!({"all": [windows, {"all": []}]}))
+    );
+    assert_eq!(json(&facts.method_calls[0].cfg), serde_json::Value::Null);
+    let unparsed = json(&facts.field_accesses[0].cfg);
+    assert!(unparsed["unparsed"].is_string(), "{unparsed}");
+    assert_eq!(json(&facts.module_files[0].cfg), windows);
+}

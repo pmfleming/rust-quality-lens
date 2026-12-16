@@ -25,7 +25,7 @@ The native validator and published type-health schema encode nullable metrics an
 
 ## Requested architecture semantics
 
-For identity-consuming tools, unresolved references, unavailable rust-analyzer, or explicitly disabled resolution with references to analyze produce partial confidence. The nested semantic status, outer artifact, custom payload confidence and capability cannot disagree by claiming full evaluation. Diagnostics are preserved in `missing_input` and `semantic_identity`.
+For identity-consuming tools, unresolved references, unavailable rust-analyzer, or explicitly disabled resolution with references to analyze produce partial confidence. References in code whose `cfg` condition the lens can show false for the measured target (the target rust-analyzer loads, with every feature and `cfg(test)`) are outside the measurement: they are not asked, add no edge and are not unresolved, and `semantic_identity.inactive_reference_count`, `inactive_conditions` and `cfg_scope` state that scope limit without making the evidence partial. A condition the lens cannot evaluate (a custom cfg, one a build script sets) is not false: its references stay candidates, and unresolved ones are gaps. The nested semantic status, outer artifact, custom payload confidence and capability cannot disagree by claiming full evaluation. Diagnostics are preserved in `missing_input` and `semantic_identity`.
 
 A rust-analyzer file location without a measured owner is not sufficient to call
 an edge external. Unindexed definitions inside project/local Cargo package roots

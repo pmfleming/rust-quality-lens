@@ -308,6 +308,7 @@ path = "tests/integration.rs"
             documentation_hidden: false,
             documentation_test_scope: false,
             documentation_scope_unknown: false,
+            cfg: None,
         });
         let paths = correctness_paths(&config, &correctness_candidates(&config), &[source_fact]);
         assert!(

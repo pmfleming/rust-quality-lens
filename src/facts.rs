@@ -7,8 +7,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+mod cfg;
 mod graph;
 mod helpers;
+pub(crate) use cfg::Cfg;
 pub(crate) mod test_observation;
 mod test_runner;
 mod type_identity;
@@ -190,6 +192,10 @@ pub(crate) struct ModuleFileFact {
     pub(crate) documentation_test_scope: bool,
     #[serde(default)]
     pub(crate) documentation_scope_unknown: bool,
+    /// The `cfg` conditions of the declaration, which the file is compiled
+    /// under.
+    #[serde(default)]
+    pub(crate) cfg: Option<Cfg>,
 }
 
 /// A name written at a position of a file: a method call's or a field
@@ -199,6 +205,12 @@ pub(crate) struct NamedSite {
     pub(crate) name: String,
     pub(crate) line: usize,
     pub(crate) column: usize,
+    /// The `cfg` conditions of the code it is in.
+    #[serde(default)]
+    pub(crate) cfg: Option<Cfg>,
+    /// As [`DependencyReferenceFact::inactive`].
+    #[serde(skip)]
+    pub(crate) inactive: Option<String>,
 }
 
 /// A name a `use` declaration binds and the path it imports, as written.
@@ -213,6 +225,13 @@ pub(crate) struct DependencyReferenceFact {
     pub(crate) raw_path: String,
     pub(crate) line: usize,
     pub(crate) column: usize,
+    /// The `cfg` conditions of the code it is in.
+    #[serde(default)]
+    pub(crate) cfg: Option<Cfg>,
+    /// The condition, shown, under which it is in code the measured target
+    /// does not compile; set by identity resolution.
+    #[serde(skip)]
+    pub(crate) inactive: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

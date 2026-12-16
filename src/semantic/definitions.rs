@@ -238,6 +238,8 @@ mod tests {
             raw_path: "Alias".into(),
             line: 1,
             column: 0,
+            cfg: None,
+            inactive: None,
         };
         let cases = [
             (
@@ -304,6 +306,8 @@ mod tests {
             raw_path: "crate::fallback".into(),
             line: 1,
             column: 0,
+            cfg: None,
+            inactive: None,
         };
         let mut symbol = |path: &std::path::Path, line, character| {
             let location = DefinitionLocation {
@@ -354,6 +358,8 @@ mod tests {
             raw_path: "crate::VALUE".into(),
             line: 1,
             column: 0,
+            cfg: None,
+            inactive: None,
         };
         for reversed in [false, true] {
             let mut locations = vec![&external, &generated];

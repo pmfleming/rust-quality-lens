@@ -129,8 +129,10 @@ Resolution modes are:
 
 The semantic cache is keyed by analyzer version, settings, and source
 fingerprints. Offline projects can use a generated `rust-project.json` with
-local targets, cfgs, features, and dependencies. Inactive, platform-specific,
-and macro-generated references remain visible as syntax fallbacks.
+local targets, cfgs, features, and dependencies. References in code the
+measured target does not compile are outside the measurement ([code the
+measured target does not compile](#code-the-measured-target-does-not-compile)).
+Macro-generated references the analyzer cannot resolve are gaps.
 
 ### Dependency edges (graph model 2)
 
@@ -207,6 +209,58 @@ tool wiring from being scored like ordinary domain code.
 
 Test-support detection follows syntax-resolved dependencies rather than file
 names or substring matches.
+
+#### Code the measured target does not compile
+
+rust-analyzer loads the workspace for one target: the host, or the build
+target Cargo is configured with (`CARGO_BUILD_TARGET`, or `build.target` in
+the nearest Cargo configuration file that sets one), with every feature of
+each package and `cfg(test)` set. A dependency reference in code whose `cfg`
+condition is false for that target is not part of the program measured: it is
+not asked of the analyzer, adds no edge, not through the syntax fallback
+either, and is no gap. The evidence says how many references were left out,
+under which conditions and for which target, as a limit of its scope rather
+than a gap: `semantic_identity.inactive_reference_count`,
+`semantic_identity.inactive_conditions` (`condition: count; …`) and
+`semantic_identity.cfg_scope` in `artifact_input`. The map, locality,
+leverage and architecture rules describe that target's graph.
+
+A condition is false only when what the lens can evaluate makes it false:
+
+- the names `rustc --print cfg` reports for the target: a name it prints
+  with values (`target_os`, `target_arch`, `panic`, …) is false for any other
+  value, and `unix`, `windows` and `debug_assertions` are false when it does
+  not print them;
+- `feature = "…"`, against the package's features in Cargo's metadata
+  (declared ones and the implicit feature of an optional dependency), all of
+  which the analyzer enables;
+- `test`, which the analyzer sets;
+- `not`, `all` and `any` of these, `true` and `false`.
+
+Any other name, such as a cfg a build script sets (`span_locations`,
+`docsrs`), is unknown, and so is a condition its known parts do not decide:
+a reference under it is asked like any other, and one the analyzer cannot
+resolve is a gap. When compiler flags are set in the environment
+(`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS`) or in a
+Cargo configuration file, they may change the analyzer's cfgs, so target
+names are unknown and only features and `test` are evaluated.
+
+The conditions are those of `#[cfg(…)]` and `#![cfg(…)]` on the items,
+statements, expressions, match arms, fields, field values and variants
+enclosing the reference, all of which must hold. `#[cfg_attr(Q, cfg(P))]`
+applies `cfg(P)` only where `Q` holds, so it counts as `any(not(Q), P)`; a
+`cfg_attr` that applies no `cfg` makes nothing conditional. `cfg!(P)` is an
+expression: both branches of `if cfg!(P)` are compiled, so a reference there
+is asked. A file whose every module declaration is in code the target does
+not compile, or in a file left out, is left out whole, under the condition of
+a declaration.
+
+rust-analyzer resolves paths in inactive items of the files it loads (not
+method calls or field accesses, which need types, and nothing in a file whose
+module declaration is inactive), so such a path used to add an edge: it is
+now left out with the rest of that code. On this repository the four
+references left out, method calls under `cfg(windows)`, were all unresolved
+before, and no edge changed.
 
 ## Correctness and coverage
 

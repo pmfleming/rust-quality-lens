@@ -2,25 +2,45 @@
 //! module of the measured workspace rather than an external crate, and
 //! method calls and field accesses whose name a method or field of the
 //! workspace has.
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::facts::{DependencyReferenceFact, FileFacts, NamedSite};
 
 /// The references of each fact, in fact order, that need resolving: its
-/// candidate paths, then its candidate method calls and field accesses.
+/// candidate paths, then its candidate method calls and field accesses,
+/// leaving out those in code the measured target does not compile.
+#[cfg(test)]
 pub(super) fn semantic_candidates(facts: &[FileFacts]) -> Vec<Vec<DependencyReferenceFact>> {
+    semantic_candidates_and_inactive(facts).0
+}
+
+/// The candidates of each fact, as `semantic_candidates` gives them, and how
+/// many were left out as in code the target does not compile, by the
+/// condition that excludes them.
+pub(super) fn semantic_candidates_and_inactive(
+    facts: &[FileFacts],
+) -> (Vec<Vec<DependencyReferenceFact>>, BTreeMap<String, usize>) {
     let index = CandidateIndex::new(facts);
-    facts
+    let mut inactive = BTreeMap::<String, usize>::new();
+    let candidates = facts
         .iter()
         .map(|fact| {
             let references = fact.graph.dependency_references.iter();
             let paths =
                 references.filter(|reference| index.is_candidate(&reference.raw_path, fact));
-            let mut candidates: Vec<_> = paths.cloned().collect();
-            candidates.extend(index.member_candidates(fact));
-            candidates
+            let all = paths.cloned().chain(index.member_candidates(fact));
+            let (excluded, asked): (Vec<_>, Vec<_>) =
+                all.partition(|candidate| candidate.inactive.is_some());
+            for condition in excluded
+                .into_iter()
+                .filter_map(|candidate| candidate.inactive)
+            {
+                *inactive.entry(condition).or_default() += 1;
+            }
+            asked
         })
-        .collect()
+        .collect();
+    (candidates, inactive)
 }
 
 /// The module keys and library names of the measured files, looked up per
@@ -101,6 +121,8 @@ impl<'a> CandidateIndex<'a> {
             raw_path,
             line: site.line,
             column: site.column,
+            cfg: site.cfg.clone(),
+            inactive: site.inactive.clone(),
         };
         let calls = source.graph.method_calls.iter();
         let calls = calls
@@ -230,6 +252,8 @@ mod tests {
             raw_path: (*raw).into(),
             line: 1,
             column: 0,
+            cfg: None,
+            inactive: None,
         };
         let import = |name: &str, path: &str| ImportedName {
             name: name.into(),
@@ -274,6 +298,8 @@ mod tests {
             name: name.into(),
             line: 3,
             column,
+            cfg: None,
+            inactive: None,
         };
         facts[3].graph.method_calls = vec![site("input_fingerprint", 9), site("len", 20)];
         facts[3].graph.field_accesses = vec![site("project_root", 30), site("other", 40)];

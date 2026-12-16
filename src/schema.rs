@@ -88,7 +88,14 @@ impl Table for ArtifactGap {
     const NAME: &'static str = "artifact_gap";
 }
 
-/// Observed input counts behind an artifact's completeness decision.
+/// Observed input counts behind an artifact's completeness decision, and
+/// the scalar values of the confidence's detail groups as `group.name`.
+/// For tools that read semantic identity, `semantic_identity.*` includes
+/// the limit of the evidence's scope, which does not make it partial:
+/// `inactive_reference_count` references in code the measured target does
+/// not compile, left out of the dependency graph, `inactive_conditions`
+/// (`condition: count; …`) and `cfg_scope`, the target, features and
+/// `cfg(test)` they were judged for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ArtifactInput {
     pub(crate) name: String,

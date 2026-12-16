@@ -414,7 +414,7 @@ Cargo extra arguments where it would prevent build-script loading.
 A resolution is stored under a key of what rust-analyzer's answers, and
 rqlens's reading of them, depend on, and nothing else:
 
-- the cache format (version 22) and rqlens version;
+- the cache format (version 23) and rqlens version;
 - the analyzer's version and canonical executable, the toolchain snapshot
   (`rustc` and `cargo` versions, host, LLVM), the sysroot, and every
   environment variable whose name starts with `CARGO` or `RUST`;
@@ -433,6 +433,14 @@ rqlens's reading of them, depend on, and nothing else:
   `identity_build_macros` is on;
 - each measured file's path, module and target identity, and its candidate
   references with their positions, in order.
+
+Candidates leave out references in code the measured target does not compile
+([code the measured target does not
+compile](measurement-upgrades.md#code-the-measured-target-does-not-compile)),
+which `rustc --print cfg`, the packages' features and Cargo's build target
+decide; what decides those (toolchain, `CARGO*` and `RUST*` environment,
+Cargo configuration, manifests) is part of the key. Which references were
+left out is computed again on every run, hit or miss.
 
 Lens policy, limits, architecture rules, history, profiles, adoption,
 verification settings, the output directory and non-Rust documents are not
@@ -503,6 +511,15 @@ same scope and reason counts. Navigation alone does not expand macro bodies or
 certify compiler-complete architecture. Separate lexical scope frames resolve
 unambiguous block-local type owners without promoting imports, aliases or generic
 shadowing into guessed joins.
+
+The nested `semantic_identity` also says what is outside the measurement:
+`inactive_reference_count` candidate references in code the measured target
+does not compile, `inactive_conditions` (`condition: count; …`) and
+`cfg_scope`, the target, features and `cfg(test)` they were judged for. They
+are not asked of rust-analyzer, add no edge, even through the syntax fallback,
+and do not count as unresolved: the evidence is complete for that one
+target, and these rows say so. A `cfg` condition the lens cannot evaluate
+leaves its references candidates.
 
 ## Typed boundaries
 

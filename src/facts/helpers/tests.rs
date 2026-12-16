@@ -142,6 +142,7 @@ fn test_modules_mark_their_descendants_in_the_same_package_only() {
             documentation_hidden: false,
             documentation_test_scope: false,
             documentation_scope_unknown: false,
+            cfg: None,
         });
     super::mark_test_module_findings(&mut facts);
     let marked = facts

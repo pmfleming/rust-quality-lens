@@ -153,3 +153,134 @@ fn syntax_fallback_reads_imports_and_macro_arguments() -> anyhow::Result<()> {
     assert!(!edges.contains(&json!(["audit", "settings", "syntax_fallback"])));
     Ok(())
 }
+
+/// A library whose `platform`, `gated` and `hidden` modules reach `settings`
+/// only in code no target compiles under the analyzer's configuration
+/// (every feature, `cfg(test)`): under `all(unix, windows)`, `not(test)`,
+/// `cfg_attr(test, cfg(any()))` and, for the whole of `hidden`, a module
+/// declaration under an absent feature. `probe` reaches it through both
+/// branches of `if cfg!(…)`, which are compiled, and `custom` under a cfg
+/// only a build script could set, which the lens cannot evaluate.
+fn conditional_fixture(resolution: &str) -> anyhow::Result<Project> {
+    let lib = "pub mod custom;\npub mod gated;\n#[cfg(feature = \"absent\")]\nmod hidden;\npub mod other;\npub mod platform;\npub mod probe;\npub mod settings;\n";
+    let project = Project::library("conditional", lib)?;
+    let settings = "pub struct Settings {\n    pub root: usize,\n}\n\nimpl Settings {\n    pub fn fingerprint(&self) -> usize {\n        self.root\n    }\n}\n\npub fn load() -> Settings {\n    Settings { root: 1 }\n}\n";
+    project
+        .write(
+            "rqlens.toml",
+            &format!(
+                "source_roots = ['src']\n[rust]\nidentity_resolution = '{resolution}'\nidentity_timeout_seconds = 120\n"
+            ),
+        )?
+        .write("src/settings.rs", settings)?
+        .write("src/other.rs", "pub fn run() -> usize {\n    1\n}\n")?
+        .write(
+            "src/platform.rs",
+            "#[cfg(all(unix, windows))]\npub fn native() -> usize {\n    crate::settings::load().fingerprint()\n}\n\n#[cfg(not(all(unix, windows)))]\npub fn native() -> usize {\n    #[cfg(not(test))]\n    {\n        crate::settings::load();\n    }\n    crate::other::run()\n}\n",
+        )?
+        .write(
+            "src/gated.rs",
+            "#[cfg_attr(test, cfg(any()))]\npub fn gated() -> usize {\n    crate::settings::load().root\n}\n",
+        )?
+        .write(
+            "src/hidden.rs",
+            "pub fn hidden() -> usize {\n    crate::settings::load().root\n}\n",
+        )?
+        .write(
+            "src/probe.rs",
+            "pub fn probe() -> usize {\n    if cfg!(windows) { crate::settings::load().root } else { 0 }\n}\n",
+        )?
+        .write(
+            "src/custom.rs",
+            "#[cfg(custom_flag)]\npub fn custom() -> usize {\n    crate::settings::load().fingerprint()\n}\n",
+        )?;
+    project.commit_all("initial")?;
+    project.run(&["measure", "map"])?;
+    Ok(project)
+}
+
+/// The `semantic_identity` inputs the map's evidence records, by name.
+fn semantic_inputs(project: &Project) -> anyhow::Result<std::collections::BTreeMap<String, Value>> {
+    let rows = project.query(
+        "SELECT name, count, text FROM artifact_input WHERE tool = 'map' AND name LIKE 'semantic_identity.%'",
+    )?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let name = row["name"].as_str().unwrap_or_default().to_string();
+            let value = if row["count"].is_null() {
+                row["text"].clone()
+            } else {
+                row["count"].clone()
+            };
+            (name.replace("semantic_identity.", ""), value)
+        })
+        .collect())
+}
+
+/// References in code the measured target does not compile are not asked
+/// and are no gap, but the evidence says how many there were and under
+/// which conditions. A condition the lens cannot evaluate is no reason to
+/// skip a reference; `cfg!(…)` is an expression, not inactive code.
+#[test]
+fn references_in_inactive_code_are_outside_the_measurement() -> anyhow::Result<()> {
+    let mut version = Command::new("rust-analyzer");
+    if version.arg("--version").output().is_err() {
+        return Ok(());
+    }
+    let project = conditional_fixture("auto")?;
+    let edges = edges(&project)?;
+    let short = |edge: &Value| edge.to_string().replace("conditional::conditional::", "");
+    let edges = edges.iter().map(short).collect::<Vec<_>>();
+    assert!(
+        edges.contains(&json!(["platform", "other", "rust_analyzer"]).to_string()),
+        "{edges:?}"
+    );
+    assert!(
+        edges.contains(&json!(["probe", "settings", "rust_analyzer"]).to_string()),
+        "{edges:?}"
+    );
+    for source in ["platform", "gated", "hidden"] {
+        let reaches = json!([source, "settings", "rust_analyzer"]).to_string();
+        assert!(!edges.contains(&reaches), "{source}: {edges:?}");
+    }
+    let inputs = semantic_inputs(&project)?;
+    assert_eq!(inputs["inactive_reference_count"], 7, "{inputs:?}");
+    let conditions = inputs["inactive_conditions"].as_str().unwrap_or_default();
+    for condition in ["all(unix, windows)", "not(test)", "feature = \"absent\""] {
+        assert!(
+            conditions.contains(condition),
+            "{condition} in {conditions}"
+        );
+    }
+    // `custom_flag` is not known false: its references are asked. The
+    // analyzer, for which that code is inactive too, resolves the path but
+    // cannot type the method call.
+    assert!(
+        edges.contains(&json!(["custom", "settings", "rust_analyzer"]).to_string()),
+        "{edges:?}"
+    );
+    assert_eq!(inputs["unresolved_count"], 1, "{inputs:?}");
+    Ok(())
+}
+
+/// Without the analyzer, inactive code adds no syntax edge either, and its
+/// references are not counted as unresolved.
+#[test]
+fn syntax_fallback_leaves_out_inactive_code() -> anyhow::Result<()> {
+    let project = conditional_fixture("disabled")?;
+    let edges = edges(&project)?;
+    let short = |edge: &Value| edge.to_string().replace("conditional::conditional::", "");
+    let edges = edges.iter().map(short).collect::<Vec<_>>();
+    assert!(
+        edges.contains(&json!(["probe", "settings", "syntax_fallback"]).to_string()),
+        "{edges:?}"
+    );
+    for source in ["platform", "gated", "hidden"] {
+        let reaches = json!([source, "settings", "syntax_fallback"]).to_string();
+        assert!(!edges.contains(&reaches), "{source}: {edges:?}");
+    }
+    let inputs = semantic_inputs(&project)?;
+    assert_eq!(inputs["inactive_reference_count"], 7, "{inputs:?}");
+    Ok(())
+}

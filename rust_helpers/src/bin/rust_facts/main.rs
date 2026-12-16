@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use syn::visit::Visit;
 
+mod cfg;
 mod checks;
 mod complexity;
 mod fallback;
@@ -118,6 +119,9 @@ struct DependencyReferenceFact {
     raw_path: String,
     line: usize,
     column: usize,
+    /// The `cfg` conditions of the code it is in (see module `cfg`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cfg: Option<cfg::Cfg>,
 }
 
 /// A name written at a position of the file: a method call's or a named
@@ -127,6 +131,9 @@ struct NamedSite {
     name: String,
     line: usize,
     column: usize,
+    /// The `cfg` conditions of the code it is in (see module `cfg`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cfg: Option<cfg::Cfg>,
 }
 
 /// A name a `use` declaration of the file binds, and the full path it
@@ -148,6 +155,10 @@ struct ModuleFileFact {
     documentation_hidden: bool,
     documentation_test_scope: bool,
     documentation_scope_unknown: bool,
+    /// The `cfg` conditions of the declaration (see module `cfg`): the file is
+    /// compiled under them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cfg: Option<cfg::Cfg>,
 }
 
 /// Lines `start_line..=end_line` of the file.
@@ -267,6 +278,9 @@ struct FactVisitor {
     quality_findings: Vec<QualityFinding>,
     #[serde(skip)]
     source_lines: Vec<String>,
+    /// The parts of the file `cfg` attributes make conditional.
+    #[serde(skip)]
+    cfg_regions: cfg::Regions,
     #[serde(skip)]
     rationales: Option<Rationales>,
     #[serde(skip)]

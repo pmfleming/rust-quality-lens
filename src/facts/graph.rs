@@ -177,11 +177,12 @@ fn record_syntax_dependencies(
         .iter()
         .map(|candidate| candidate.module_key.clone())
         .collect::<Vec<_>>();
+    let inactive = inactive_only(fact);
     for raw in fact
         .graph
         .dependencies
         .iter()
-        .filter(|raw| !resolved.contains(*raw))
+        .filter(|raw| !resolved.contains(*raw) && !inactive.contains(raw.as_str()))
     {
         let imported = through_import(raw, fact);
         let read = imported.as_deref().unwrap_or(raw);
@@ -203,6 +204,22 @@ fn record_syntax_dependencies(
             .or_default()
             .insert("syntax_fallback".to_string());
     }
+}
+
+/// The paths `fact` writes only in code the measured target does not
+/// compile: outside the measurement, they add no edge.
+fn inactive_only(fact: &FileFacts) -> HashSet<&str> {
+    let (mut inactive, mut active) = (HashSet::new(), HashSet::new());
+    for reference in &fact.graph.dependency_references {
+        let set = if reference.inactive.is_some() {
+            &mut inactive
+        } else {
+            &mut active
+        };
+        set.insert(reference.raw_path.as_str());
+    }
+    inactive.retain(|raw| !active.contains(raw));
+    inactive
 }
 
 /// `raw` read through the name the file imports as its first segment:

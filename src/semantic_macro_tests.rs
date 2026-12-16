@@ -71,6 +71,8 @@ pub fn protocol(_: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 .nth(line - 1)
                 .and_then(|line| line.find(token))
                 .ok_or_else(|| anyhow::anyhow!("missing fixture token {token}"))?,
+            cfg: None,
+            inactive: None,
         })
     })
     .collect::<anyhow::Result<Vec<_>>>()?;
@@ -163,6 +165,8 @@ fn generated_include_without_owner_stays_partial_and_cache_preserves_reason() ->
             raw_path: "crate::generated::LIMIT".into(),
             line: 2,
             column: 22,
+            cfg: None,
+            inactive: None,
         });
     let mut facts = [fact];
     let summary = resolve_current(&config, &mut facts)?;

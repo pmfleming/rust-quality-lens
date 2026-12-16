@@ -83,6 +83,7 @@ pub(super) fn push_dependency_reference(
         raw_path,
         line: start.line,
         column: start.column,
+        cfg: None,
     });
 }
 

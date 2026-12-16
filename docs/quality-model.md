@@ -104,6 +104,12 @@ unchanged; intentional coverage loss requires review, not silent suppression.
   field the other defines; a reference to a module depends on that module. rust-analyzer resolves each name to the file that
   defines it; one it cannot resolve is a gap, not an absent dependency
   ([dependency edges](measurement-upgrades.md#dependency-edges-graph-model-2)).
+  The graph is that of the target rust-analyzer loads (the host or Cargo's
+  build target, every feature, `cfg(test)`): a reference in code whose `cfg`
+  condition the lens can show false for it is outside the measurement, not
+  a gap, and the evidence says how many there were and under which
+  conditions ([code the measured target does not
+  compile](measurement-upgrades.md#code-the-measured-target-does-not-compile)).
   Locality, leverage, the map and architecture rules count these edges.
 - Architecture percentiles are triage bands from a limited corpus, not defect
   probabilities or ecosystem standards.
