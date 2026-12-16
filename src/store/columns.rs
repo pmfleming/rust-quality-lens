@@ -480,17 +480,20 @@ mod tests {
     #[test]
     fn newtypes_unwrap_and_unsupported_field_types_are_refused() -> Result<()> {
         #[derive(Deserialize)]
-        struct Id(#[allow(dead_code)] String);
+        struct Id(String);
         #[derive(Deserialize)]
         struct Wrapped {
-            _id: Id,
+            id: Id,
         }
         let wrapped = columns::<Wrapped>()?;
-        assert_eq!((wrapped[0].name, wrapped[0].kind), ("_id", Kind::Text));
+        assert_eq!((wrapped[0].name, wrapped[0].kind), ("id", Kind::Text));
+        let row = decode::<Wrapped>(vec![Value::Text("x".into())], wrapped)?;
+        assert_eq!(row.id.0, "x");
         #[derive(Deserialize)]
         struct Marker;
         #[derive(Deserialize)]
-        struct Point(#[allow(dead_code)] u8, #[allow(dead_code)] u8);
+        struct Point(u8, u8);
+        let _fields_exist_to_be_refused = |point: Point| point.0 + point.1;
         #[derive(Deserialize)]
         enum Choice {
             A,

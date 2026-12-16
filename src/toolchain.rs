@@ -190,6 +190,22 @@ fn pinned_channel(project_root: &Path) -> Option<String> {
 mod tests {
     use super::parse_version;
 
+    /// The channel is pinned by the nearest ancestor's rust-toolchain.toml,
+    /// or its legacy rust-toolchain file.
+    #[test]
+    fn the_nearest_toolchain_file_pins_the_channel() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let member = root.path().join("workspace/member");
+        std::fs::create_dir_all(&member)?;
+        assert_eq!(super::pinned_channel(&member), None);
+        std::fs::write(root.path().join("rust-toolchain"), "nightly\n")?;
+        assert_eq!(super::pinned_channel(&member).as_deref(), Some("nightly"));
+        let pinned = "[toolchain]\nchannel = \"1.95.0\"\n";
+        std::fs::write(root.path().join("workspace/rust-toolchain.toml"), pinned)?;
+        assert_eq!(super::pinned_channel(&member).as_deref(), Some("1.95.0"));
+        Ok(())
+    }
+
     #[test]
     fn versions_accept_release_and_channel_forms() {
         assert_eq!(parse_version("1.95"), Some((1, 95, 0)));

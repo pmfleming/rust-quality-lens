@@ -328,6 +328,13 @@ path = "tests/integration.rs"
                 "{other}"
             );
         }
+        // Where Cargo metadata cannot be read, the manifest's own target
+        // tables name the same targets, and nothing else with a path.
+        let manifest = super::manifest_target_paths(&config);
+        let manifest = manifest.iter().map(normalize_slashes).collect::<Vec<_>>();
+        let tool = root.path().join("src/bin/tool.rs");
+        let integration = root.path().join("tests/integration.rs");
+        assert_eq!(manifest, [tool, integration].map(normalize_slashes));
         Ok(())
     }
 
