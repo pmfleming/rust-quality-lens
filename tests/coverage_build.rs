@@ -46,13 +46,7 @@ fn coverage_keeps_its_build_only_where_it_was_built_for_the_same_inputs() -> Res
     let project = Project::library("kept-build", "pub fn value() -> u8 { 1 }\n")?;
     let scratch = tempfile::tempdir()?;
     let export = scratch.path().join("export.json");
-    let summary = serde_json::json!({"count": 1, "covered": 1, "percent": 100.0});
-    let summary = serde_json::json!({"lines": summary, "regions": summary,
-        "functions": summary, "branches": {"count": 0, "covered": 0}});
-    let file = project.path().canonicalize()?.join("src/lib.rs");
-    let document = serde_json::json!({"data": [{"totals": summary, "files": [
-        {"filename": file, "segments": [], "summary": summary}]}]});
-    std::fs::write(&export, document.to_string())?;
+    fake::coverage_export(&project, &export, 1)?;
     let export = export.to_string_lossy().into_owned();
     let history = scratch.path().join("history/runs.db");
     std::fs::create_dir_all(scratch.path().join("history"))?;

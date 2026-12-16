@@ -1,22 +1,26 @@
 //! Additional phases of the same primary CLI journey, using disposable fixtures.
-use super::{assert_reporter_agreement, invoke, manifest, policy_report, review, run, setup};
+use super::{assert_reporter_agreement, check, config, invoke, manifest, review, run, setup};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
 pub(super) fn required_owner_policy(root: &Path) -> Result<()> {
     setup(root)?;
-    fs::write(
-        root.join("src/lib.rs"),
-        "mod internal; pub fn value() -> u8 { internal::value() }\n",
-    )?;
-    fs::write(
-        root.join("src/internal.rs"),
-        "pub fn value() -> u8 { 42 }\n",
-    )?;
-    fs::write(
-        root.join("rqlens.toml"),
-        "[rust]\nidentity_resolution = 'disabled'\n[testing_policy]\nmanifest = 'testing.toml'\n[policy.rules.\"rust.testing.required-owner\"]\nlevel = 'error'\nmax = 0\n",
+    super::project::write_files(
+        root,
+        &[
+            (
+                "src/lib.rs",
+                "mod internal; pub fn value() -> u8 { internal::value() }\n",
+            ),
+            ("src/internal.rs", "pub fn value() -> u8 { 42 }\n"),
+            (
+                "rqlens.toml",
+                &config(
+                    "[policy.rules.\"rust.testing.required-owner\"]\nlevel = 'error'\nmax = 0\n",
+                ),
+            ),
+        ],
     )?;
     run(root, &["measure", "test-quality"])?;
     assert_eq!(evaluation(root)?["status"], "incomplete");
@@ -33,53 +37,52 @@ pub(super) fn required_owner_policy(root: &Path) -> Result<()> {
     let evaluation = evaluation(root)?;
     assert_eq!(evaluation["status"], "exceeded");
     assert_eq!(evaluation["observed"], 1);
-    measure_policy_sources(root)?;
-    let failed = invoke(root, &["check"])?;
-    assert!(!failed.status.success());
-    assert_reporter_agreement(root, "rust.testing.required-owner")
-}
-
-fn evaluation(root: &Path) -> Result<Value> {
-    let output = invoke(root, &["check"])?;
-    let policy = policy_report(root)?;
-    let evaluation = policy["policy_rule_evaluations"][0].clone();
-    assert_eq!(
-        output.status.success(),
-        evaluation["status"] == "passed",
-        "{policy}"
-    );
-    Ok(evaluation)
-}
-
-fn measure_policy_sources(root: &Path) -> Result<()> {
     for tool in ["practices", "reliability", "architecture-rules"] {
         run(root, &["measure", tool])?;
     }
-    Ok(())
+    let failed = invoke(root, &["check"])?;
+    assert!(!failed.status.success());
+    let policy = super::report::policy(&failed)?;
+    assert_reporter_agreement(root, &policy, "rust.testing.required-owner")
+}
+
+/// `check`, which passes exactly when the one configured rule does; its
+/// policy report.
+fn gate(root: &Path) -> Result<Value> {
+    let output = invoke(root, &["check"])?;
+    let policy = super::report::policy(&output)?;
+    let passed = policy["policy_rule_evaluations"][0]["status"] == "passed";
+    assert_eq!(output.status.success(), passed, "{policy}");
+    Ok(policy)
+}
+
+/// The configured rule's evaluation by [`gate`].
+fn evaluation(root: &Path) -> Result<Value> {
+    Ok(gate(root)?["policy_rule_evaluations"][0].take())
+}
+
+fn tool_rows(root: &Path, sql: &str) -> Result<Vec<Value>> {
+    super::evidence::query(&root.join("rqlens.toml"), sql)
 }
 
 fn only_required_sources_allow_a_complete_gate(root: &Path) -> Result<()> {
-    let practices = super::evidence::query(
-        &root.join("rqlens.toml"),
-        "SELECT tool FROM artifact WHERE tool = 'practices'",
-    )?;
+    let practices = tool_rows(root, "SELECT tool FROM artifact WHERE tool = 'practices'")?;
     assert!(practices.is_empty(), "practices were never verified");
-    run(root, &["check"])?;
-    assert_eq!(policy_report(root)?["passed"], true);
+    assert_eq!(check(root)?["passed"], true);
     // An unrelated partial producer is diagnostic, not this rule's prerequisite.
     run(root, &["measure", "architecture-rules"])?;
-    let architecture = super::evidence::query(
-        &root.join("rqlens.toml"),
+    let architecture = tool_rows(
+        root,
         "SELECT complete FROM artifact WHERE tool = 'architecture-rules'",
     )?;
     assert_eq!(architecture[0]["complete"], 0);
-    run(root, &["check"])?;
-    assert!(
-        !invoke(root, &["check", "--fail-on", "partial"])?
-            .status
-            .success()
+    check(root)?;
+    let partial = invoke(root, &["check", "--fail-on", "partial"])?;
+    assert!(!partial.status.success());
+    assert_eq!(
+        super::report::policy(&partial)?["failed_policies"],
+        json!(["partial"])
     );
-    assert_eq!(policy_report(root)?["failed_policies"], json!(["partial"]));
     reject_unavailable_required_report(root)?;
     let config = root.join("rqlens.toml");
     let original = fs::read_to_string(&config)?;
@@ -106,11 +109,9 @@ fn reject_unavailable_required_report(root: &Path) -> Result<()> {
     let mut changed = unchanged.clone();
     changed.extend_from_slice(b"\n// changed after measurement\n");
     fs::write(&source, changed)?;
-    assert_eq!(evaluation(root)?["status"], "incomplete");
-    assert_eq!(
-        policy_report(root)?["artifact_status"]["test-quality"]["status"],
-        "stale"
-    );
+    let policy = gate(root)?;
+    assert_eq!(policy["policy_rule_evaluations"][0]["status"], "incomplete");
+    assert_eq!(policy["artifact_status"]["test-quality"]["status"], "stale");
     fs::write(source, unchanged)?;
     // Missing evidence is not a negative result either.
     for suffix in ["", "-wal", "-tshm"] {
@@ -149,7 +150,7 @@ fn capture_fault_evidence(root: &Path) -> Result<Value> {
     setup(root)?;
     fs::write(
         root.join("rqlens.toml"),
-        "[rust]\nidentity_resolution = 'disabled'\n[testing_policy]\nmanifest = 'testing.toml'\nfault_evidence = 'faults.json'\n",
+        config("fault_evidence = 'faults.json'\n"),
     )?;
     run(root, &["measure", "test-quality"])?;
     let initial = review(root)?;
@@ -176,14 +177,12 @@ pub(super) fn fault_sensitivity(root: &Path) -> Result<()> {
     run(root, &["measure", "correctness-run"])?;
     run(root, &["measure", "test-quality"])?;
     let detected = review(root)?;
+    let policy = &detected["data"]["testing_policy"];
     assert_eq!(
-        detected["data"]["testing_policy"]["sensitivity"]["records"][0]["status"],
+        policy["sensitivity"]["records"][0]["status"],
         "reported_detected"
     );
-    assert_eq!(
-        detected["data"]["testing_policy"]["behaviors"][0]["status"],
-        "observed_pass"
-    );
+    assert_eq!(policy["behaviors"][0]["status"], "observed_pass");
 
     compile_failure_is_not_detection(root, &mut evidence, &detected)?;
     stale_fault_subject(root)
@@ -201,19 +200,16 @@ fn compile_failure_is_not_detection(
     fs::write(root.join("faults.json"), serde_json::to_vec(&evidence)?)?;
     run(root, &["measure", "test-quality"])?;
     let inconclusive = review(root)?;
+    let policy = &inconclusive["data"]["testing_policy"];
     assert_eq!(
-        inconclusive["data"]["testing_policy"]["sensitivity"]["records"][0]["status"],
+        policy["sensitivity"]["records"][0]["status"],
         "inconclusive"
     );
-    assert_eq!(
-        inconclusive["data"]["testing_policy"]["execution_evidence"],
-        "stale"
-    );
+    assert_eq!(policy["execution_evidence"], "stale");
     assert_ne!(
         detected["input_fingerprint"]["digest"],
         inconclusive["input_fingerprint"]["digest"]
     );
-
     Ok(())
 }
 

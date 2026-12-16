@@ -4,14 +4,19 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// `rqlens <args> --config <root>/rqlens.toml`, run from `root`.
-pub fn command(root: &Path, args: &[&str]) -> Command {
+/// `rqlens` recording no run history, with the suite's shared helper cache.
+pub fn rqlens() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
-    command.env("RQLENS_RUNS_DB", "off");
-    command.env(
+    command.env("RQLENS_RUNS_DB", "off").env(
         "RQLENS_CACHE_DIR",
         concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
     );
+    command
+}
+
+/// `rqlens <args> --config <root>/rqlens.toml`, run from `root`.
+pub fn command(root: &Path, args: &[&str]) -> Command {
+    let mut command = rqlens();
     command
         .args(args)
         .arg("--config")
@@ -20,17 +25,37 @@ pub fn command(root: &Path, args: &[&str]) -> Command {
     command
 }
 
-/// `cargo fmt` the fixture at `root`, so formatting checks start clean.
-pub fn cargo_fmt(root: &Path) -> Result<()> {
-    let output = Command::new("cargo")
-        .args(["fmt", "--manifest-path"])
-        .arg(root.join("Cargo.toml"))
-        .output()?;
+/// Runs `command`, failing with its output unless it succeeded exactly when
+/// `success` says.
+pub fn expect(command: &mut Command, success: bool) -> Result<Output> {
+    let output = command.output()?;
     anyhow::ensure!(
-        output.status.success(),
-        "{}",
+        output.status.success() == success,
+        "{command:?}: {}\nstdout: {}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    Ok(output)
+}
+
+/// Writes each `(path, text)` under `root`, creating parent directories.
+pub fn write_files(root: &Path, files: &[(&str, &str)]) -> Result<()> {
+    for (path, text) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().context("fixture parent")?)?;
+        std::fs::write(path, text)?;
+    }
+    Ok(())
+}
+
+/// `cargo fmt` the fixture at `root`, so formatting checks start clean.
+pub fn cargo_fmt(root: &Path) -> Result<()> {
+    let mut format = Command::new("cargo");
+    format
+        .args(["fmt", "--manifest-path"])
+        .arg(root.join("Cargo.toml"));
+    expect(&mut format, true)?;
     Ok(())
 }
 
@@ -86,10 +111,18 @@ impl Project {
 
     /// Writes `relative`, creating its parent directories.
     pub fn write(&self, relative: &str, text: &str) -> Result<&Self> {
-        let path = self.join(relative);
-        std::fs::create_dir_all(path.parent().context("fixture parent")?)?;
-        std::fs::write(path, text)?;
+        write_files(self.path(), &[(relative, text)])?;
         Ok(self)
+    }
+
+    /// Adds `text` to the end of `relative`.
+    pub fn append(&self, relative: &str, text: &str) -> Result<&Self> {
+        self.write(relative, &format!("{}{text}", self.read(relative)?))
+    }
+
+    /// Replaces `from` with `to` in `relative`.
+    pub fn replace(&self, relative: &str, from: &str, to: &str) -> Result<&Self> {
+        self.write(relative, &self.read(relative)?.replace(from, to))
     }
 
     pub fn read(&self, relative: &str) -> Result<String> {
@@ -114,6 +147,13 @@ impl Project {
         Ok(())
     }
 
+    /// `git init` and one commit of everything.
+    pub fn commit_all(&self, message: &str) -> Result<()> {
+        self.git(&["init", "-q"])?;
+        self.git(&["add", "."])?;
+        self.git(&["commit", "-qm", message])
+    }
+
     /// `rqlens <args> --config <this project>`, run from the project root.
     pub fn command(&self, args: &[&str]) -> Command {
         command(self.path(), args)
@@ -123,15 +163,14 @@ impl Project {
         Ok(self.command(args).output()?)
     }
 
+    /// `rqlens <args>`, which must succeed exactly when `success` says.
+    pub fn expect(&self, args: &[&str], success: bool) -> Result<Output> {
+        expect(&mut self.command(args), success)
+    }
+
     /// Like [`Self::rqlens`], failing with its stderr unless it succeeds.
     pub fn run(&self, args: &[&str]) -> Result<Output> {
-        let output = self.rqlens(args)?;
-        anyhow::ensure!(
-            output.status.success(),
-            "rqlens {args:?} failed:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(output)
+        self.expect(args, true)
     }
 
     /// Rows from this project's evidence store.

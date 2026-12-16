@@ -4,10 +4,11 @@ pub mod evidence;
 #[path = "support/project.rs"]
 pub mod project;
 #[path = "support/report.rs"]
-mod report;
+pub mod report;
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
-use std::{fs, path::Path};
+use project::Project;
+use report::evaluation;
+use serde_json::Value;
 
 const DOCS: &str = "rust.api.public-docs";
 const DEBUG: &str = "rust.api.public-debug";
@@ -15,14 +16,14 @@ const SELF_USE: &str = "rust.api.must-use-self";
 const GLOB: &str = "rust.imports.wildcard";
 const REPAIRED: &str = "//! Crate contract.\n/// A token.\n#[derive(Debug)] pub struct Token;\n";
 
-fn fixture(source: &str, profile: Option<&str>, rules: &[&str]) -> Result<project::Project> {
-    let root = project::Project::library("api-policy-fixture", source)?;
-    configure(root.path(), profile, rules, "error", "")?;
-    format(root.path())?;
+fn fixture(source: &str, profile: Option<&str>, rules: &[&str]) -> Result<Project> {
+    let root = Project::library("api-policy-fixture", source)?;
+    configure(&root, profile, rules, "error", "")?;
+    project::cargo_fmt(root.path())?;
     Ok(root)
 }
 fn configure(
-    root: &Path,
+    root: &Project,
     profile: Option<&str>,
     rules: &[&str],
     level: &str,
@@ -35,68 +36,46 @@ fn configure(
         .iter()
         .map(|id| format!("[policy.rules.{id:?}]\nlevel={level:?}\nmax=0\n"))
         .collect::<String>();
-    fs::write(
-        root.join("rqlens.toml"),
-        format!(
+    root.write(
+        "rqlens.toml",
+        &format!(
             "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n[verification]\ntimeout_seconds=30\n{profile}{rules}{extra}"
         ),
     )?;
     Ok(())
 }
-fn format(root: &Path) -> Result<()> {
-    project::cargo_fmt(root)
+/// Rewrites `src/lib.rs` as `source`, formatted.
+fn rewrite(root: &Project, source: &str) -> Result<()> {
+    root.write("src/lib.rs", source)?;
+    project::cargo_fmt(root.path())
 }
-fn invoke(root: &Path, args: &[&str], success: bool) -> Result<()> {
+fn invoke(root: &Project, args: &[&str], success: bool) -> Result<std::process::Output> {
     invoke_environment(root, args, success, &[])
 }
 fn invoke_environment(
-    root: &Path,
+    root: &Project,
     args: &[&str],
     success: bool,
     environment: &[(&str, &std::ffi::OsStr)],
-) -> Result<()> {
-    let output = project::command(root, args)
+) -> Result<std::process::Output> {
+    let mut command = root.command(args);
+    command
         .envs(environment.iter().copied())
-        .current_dir(root)
         .env("CARGO_NET_OFFLINE", "true")
-        .env("CARGO_TARGET_DIR", root.join("target"))
-        .output()?;
-    report::keep(&root.join("analysis"), args, &output.stdout);
-    assert_eq!(
-        output.status.success(),
-        success,
-        "{args:?}: {}\n{}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    Ok(())
+        .env("CARGO_TARGET_DIR", root.join("target"));
+    project::expect(&mut command, success)
 }
-/// Runs `measure` (which must succeed), then `check`, which must pass or fail
-/// as `passes` says; returns the policy report.
-fn measure_and_check(root: &Path, measure: &[&str], passes: bool) -> Result<Value> {
+/// `check`, which must pass or fail as `passes` says; its policy report.
+fn check(root: &Project, passes: bool) -> Result<Value> {
+    report::policy(&invoke(root, &["check"], passes)?)
+}
+/// Runs `measure` (which must succeed), then [`check`].
+fn measure_and_check(root: &Project, measure: &[&str], passes: bool) -> Result<Value> {
     invoke(root, measure, true)?;
-    invoke(root, &["check"], passes)?;
-    read(root, "policy_report.json")
+    check(root, passes)
 }
-fn read(root: &Path, file: &str) -> Result<Value> {
-    let config = root.join("rqlens.toml");
-    match file {
-        "api_health.json" => return evidence::api_health(&config),
-        "rust_practices.json" => return Ok(json!({"data": evidence::practices(&config)?})),
-        _ => {}
-    }
-    Ok(serde_json::from_slice(&fs::read(
-        root.join("analysis").join(file),
-    )?)?)
-}
-fn evaluation<'a>(policy: &'a Value, rule: &str) -> Result<&'a Value> {
-    policy["policy_rule_evaluations"]
-        .as_array()
-        .context("evaluations")?
-        .iter()
-        .find(|row| row["rule_id"] == rule)
-        .context("rule evaluation")
+fn api_health(root: &Project) -> Result<Value> {
+    evidence::api_health(&root.config_path())
 }
 fn finding_count(policy: &Value, rule: &str) -> usize {
     policy["api_findings"]
@@ -106,30 +85,10 @@ fn finding_count(policy: &Value, rule: &str) -> usize {
         .filter(|row| row["rule_id"] == rule)
         .count()
 }
-fn assert_projection(root: &Path, policy: &Value, rule: &str) -> Result<()> {
+/// `sarif` exports exactly the report's API findings for `rule`.
+fn assert_projection(root: &Project, policy: &Value, rule: &str) -> Result<()> {
     invoke(root, &["sarif"], true)?;
-    let sarif = read(root, "rqlens.sarif")?;
-    let results = sarif["runs"][0]["results"]
-        .as_array()
-        .context("SARIF results")?;
-    let findings = policy["api_findings"].as_array().context("API findings")?;
-    let projected = results
-        .iter()
-        .filter(|row| row["ruleId"] == rule)
-        .collect::<Vec<_>>();
-    let expected = findings
-        .iter()
-        .filter(|row| row["rule_id"] == rule)
-        .collect::<Vec<_>>();
-    assert_eq!(projected.len(), expected.len());
-    for finding in expected {
-        assert!(
-            projected
-                .iter()
-                .any(|row| row["properties"]["rqlens_finding"] == *finding)
-        );
-    }
-    Ok(())
+    report::assert_sarif_carries(&root.join("analysis"), policy, "api_findings", rule)
 }
 
 #[test]
@@ -139,84 +98,58 @@ fn native_documentation_counts_files_not_missing_items_and_projects_identically(
         None,
         &[DOCS],
     )?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    let api = read(root.path(), "api_health.json")?;
+    invoke(&root, &["measure", "api-health"], true)?;
+    let api = api_health(&root)?;
     let finding = &api["records"][0]["findings"][0];
     assert_eq!(finding["missing_public_item_count"], 3);
     assert_eq!(finding["missing_crate_documentation"], true);
     assert!(finding.get("line").is_none());
-    invoke(root.path(), &["check"], false)?;
-    let policy = read(root.path(), "policy_report.json")?;
+    let policy = check(&root, false)?;
     assert_eq!(evaluation(&policy, DOCS)?["observed"], 1);
     assert_eq!(evaluation(&policy, DOCS)?["status"], "exceeded");
     assert_eq!(finding_count(&policy, DOCS), 1);
-    assert_projection(root.path(), &policy, DOCS)?;
-    let sarif = read(root.path(), "rqlens.sarif")?;
-    let row = sarif["runs"][0]["results"]
-        .as_array()
-        .context("results")?
-        .iter()
-        .find(|row| row["ruleId"] == DOCS)
-        .context("doc result")?;
+    assert_projection(&root, &policy, DOCS)?;
+    let sarif = report::sarif(&root.join("analysis"), DOCS)?;
     assert!(
-        row["locations"][0]["physicalLocation"]
+        sarif[0]["locations"][0]["physicalLocation"]
             .get("region")
             .is_none()
     );
     Ok(())
 }
 
-fn custom_root_fixture() -> Result<project::Project> {
+fn custom_root_fixture() -> Result<Project> {
     let root = fixture("", None, &[DOCS])?;
-    fs::rename(
-        root.path().join("src/lib.rs"),
-        root.path().join("src/entry.rs"),
-    )?;
-    let manifest = root.path().join("Cargo.toml");
-    let mut contents = fs::read_to_string(&manifest)?;
-    contents.push_str("[lib]\npath='src/entry.rs'\n");
-    fs::write(manifest, contents)?;
-    fs::write(
-        root.path().join("src/entry.rs"),
-        "#![recursion_limit=\"128\"]\n/// Namespace.\npub mod visible; #[doc(hidden)] pub mod hidden; #[cfg(test)] mod support;",
-    )?;
-    fs::write(
-        root.path().join("src/visible.rs"),
-        "/// A record.\npub struct Visible { /// A field.\npub field: u8 }",
-    )?;
-    fs::write(
-        root.path().join("src/hidden.rs"),
-        "pub struct Hidden; pub mod child;",
-    )?;
-    fs::create_dir(root.path().join("src/hidden"))?;
-    fs::write(
-        root.path().join("src/hidden/child.rs"),
-        "generated_hidden!(); pub fn hidden() {}",
-    )?;
-    fs::write(
-        root.path().join("src/support.rs"),
-        "generated_test_api!(); pub struct Missing;",
-    )?;
+    std::fs::remove_file(root.join("src/lib.rs"))?;
+    root.append("Cargo.toml", "[lib]\npath='src/entry.rs'\n")?
+        .write(
+            "src/entry.rs",
+            "#![recursion_limit=\"128\"]\n/// Namespace.\npub mod visible; #[doc(hidden)] pub mod hidden; #[cfg(test)] mod support;",
+        )?
+        .write(
+            "src/visible.rs",
+            "/// A record.\npub struct Visible { /// A field.\npub field: u8 }",
+        )?
+        .write("src/hidden.rs", "pub struct Hidden; pub mod child;")?
+        .write("src/hidden/child.rs", "generated_hidden!(); pub fn hidden() {}")?
+        .write("src/support.rs", "generated_test_api!(); pub struct Missing;")?;
     Ok(root)
 }
 
 #[test]
 fn native_documentation_repairs_hidden_test_and_custom_roots() -> Result<()> {
     let root = custom_root_fixture()?;
-    let before = measure_and_check(root.path(), &["measure", "api-health"], false)?;
+    let before = measure_and_check(&root, &["measure", "api-health"], false)?;
     assert_eq!(evaluation(&before, DOCS)?["observed"], 1);
-    let source = root.path().join("src/entry.rs");
-    fs::write(
-        &source,
-        format!(
-            "#![doc = \"Crate contract.\"]\n{}",
-            fs::read_to_string(&source)?
-        ),
+    let entry = root.read("src/entry.rs")?;
+    root.write(
+        "src/entry.rs",
+        &format!("#![doc = \"Crate contract.\"]\n{entry}"),
     )?;
-    let policy = measure_and_check(root.path(), &["measure", "api-health"], true)?;
+    let policy = measure_and_check(&root, &["measure", "api-health"], true)?;
     assert_eq!(evaluation(&policy, DOCS)?["observed"], 0);
     assert_eq!(evaluation(&policy, DOCS)?["evaluation_complete"], true);
-    let api = read(root.path(), "api_health.json")?;
+    let api = api_health(&root)?;
     assert_eq!(api["measurement_confidence"]["partial"], true);
     let files = api["api_policy_coverage"]["files"]
         .as_array()
@@ -229,7 +162,7 @@ fn native_documentation_repairs_hidden_test_and_custom_roots() -> Result<()> {
             "{path}: {files:?}"
         );
     }
-    assert_projection(root.path(), &policy, DOCS)?;
+    assert_projection(&root, &policy, DOCS)?;
     Ok(())
 }
 
@@ -240,14 +173,13 @@ fn a_shared_library_example_root_keeps_its_production_documentation_obligation()
         None,
         &[DOCS],
     )?;
-    let manifest = root.path().join("Cargo.toml");
-    let mut contents = fs::read_to_string(&manifest)?;
-    contents.push_str("[lib]\nname='zzz_library'\npath='src/lib.rs'\n[[example]]\nname='aaa_example'\npath='src/lib.rs'\n");
-    fs::write(manifest, contents)?;
-    let policy = measure_and_check(root.path(), &["measure", "api-health"], false)?;
+    root.append(
+        "Cargo.toml",
+        "[lib]\nname='zzz_library'\npath='src/lib.rs'\n[[example]]\nname='aaa_example'\npath='src/lib.rs'\n",
+    )?;
+    let policy = measure_and_check(&root, &["measure", "api-health"], false)?;
     assert_eq!(evaluation(&policy, DOCS)?["observed"], 1);
-    let api = read(root.path(), "api_health.json")?;
-    let coverage = &api["api_policy_coverage"]["files"][0];
+    let coverage = &api_health(&root)?["api_policy_coverage"]["files"][0];
     assert_eq!(coverage["status"], "complete");
     assert_eq!(coverage["test_scope"], false);
     assert_eq!(coverage["cargo_roots"].as_array().map(Vec::len), Some(2));
@@ -261,28 +193,18 @@ fn native_unknown_missing_stale_and_disabled_evidence_never_becomes_zero() -> Re
         None,
         &[DOCS],
     )?;
-    invoke(root.path(), &["check"], false)?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    assert!(evaluation(&read(root.path(), "policy_report.json")?, DOCS)?["observed"].is_null());
-    fs::write(
-        root.path().join("src/lib.rs"),
-        "//! Crate.\n/// A record.\npub struct Known;",
-    )?;
-    invoke(root.path(), &["check"], false)?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], true)?;
+    check(&root, false)?;
+    let unknown = measure_and_check(&root, &["measure", "api-health"], false)?;
+    assert!(evaluation(&unknown, DOCS)?["observed"].is_null());
+    root.write("src/lib.rs", "//! Crate.\n/// A record.\npub struct Known;")?;
+    check(&root, false)?;
+    measure_and_check(&root, &["measure", "api-health"], true)?;
     // Evidence measured from other inputs never counts as a zero.
-    fs::write(
-        root.path().join("src/lib.rs"),
-        "//! Crate.\n/// A record.\npub struct Known;\n/// Another.\npub struct Added;",
-    )?;
-    invoke(root.path(), &["check"], false)?;
-    assert!(evaluation(&read(root.path(), "policy_report.json")?, DOCS)?["observed"].is_null());
-    configure(root.path(), None, &[DOCS], "off", "")?;
-    invoke(root.path(), &["check"], true)?;
+    root.append("src/lib.rs", "\n/// Another.\npub struct Added;")?;
+    assert!(evaluation(&check(&root, false)?, DOCS)?["observed"].is_null());
+    configure(&root, None, &[DOCS], "off", "")?;
     assert_eq!(
-        evaluation(&read(root.path(), "policy_report.json")?, DOCS)?["status"],
+        evaluation(&check(&root, true)?, DOCS)?["status"],
         "disabled"
     );
     Ok(())
@@ -292,31 +214,28 @@ fn native_unknown_missing_stale_and_disabled_evidence_never_becomes_zero() -> Re
 fn native_waivers_and_path_exclusions_are_preserved_in_sarif_and_policy() -> Result<()> {
     let root = fixture("pub struct Missing;", None, &[DOCS])?;
     configure(
-        root.path(),
+        &root,
         None,
         &[DOCS],
         "error",
         "[[policy.waivers]]\nrule_id='rust.api.public-docs'\npath='src/lib.rs'\nowner='api-team'\nreason='tracked documentation decision'\nexpires='2099-01-01'\n",
     )?;
-    let policy = measure_and_check(root.path(), &["measure", "api-health"], true)?;
+    let policy = measure_and_check(&root, &["measure", "api-health"], true)?;
     assert_eq!(evaluation(&policy, DOCS)?["observed"], 0);
     assert_eq!(policy["waived_findings"].as_array().map(Vec::len), Some(1));
-    invoke(root.path(), &["sarif"], true)?;
-    let sarif = read(root.path(), "rqlens.sarif")?;
-    assert_eq!(
-        sarif["runs"][0]["results"][0]["suppressions"][0]["status"],
-        "accepted"
-    );
+    invoke(&root, &["sarif"], true)?;
+    let sarif = report::sarif(&root.join("analysis"), DOCS)?;
+    assert_eq!(sarif[0]["suppressions"][0]["status"], "accepted");
     configure(
-        root.path(),
+        &root,
         None,
         &[DOCS],
         "error",
         "exclude_paths=['src/lib.rs']\n",
     )?;
-    let policy = measure_and_check(root.path(), &["measure", "api-health"], true)?;
+    let policy = measure_and_check(&root, &["measure", "api-health"], true)?;
     assert_eq!(evaluation(&policy, DOCS)?["excluded"], 1);
-    assert_projection(root.path(), &policy, DOCS)?;
+    assert_projection(&root, &policy, DOCS)?;
     Ok(())
 }
 
@@ -327,14 +246,14 @@ fn profile_positives_retain_original_identity_and_failed_execution_abstains() ->
         Some("library-v1"),
         &[DEBUG, SELF_USE],
     )?;
-    let policy = measure_and_check(root.path(), &["verify"], false)?;
+    let policy = measure_and_check(&root, &["verify"], false)?;
     for rule in [DEBUG, SELF_USE] {
         assert!(finding_count(&policy, rule) > 0, "{rule}: {policy}");
         let evaluation = evaluation(&policy, rule)?;
         assert_eq!(evaluation["status"], "incomplete");
         assert!(evaluation["observed"].is_null());
         assert!(evaluation["observed_findings"].as_u64().unwrap_or(0) > 0);
-        assert_projection(root.path(), &policy, rule)?;
+        assert_projection(&root, &policy, rule)?;
     }
     for finding in policy["api_findings"].as_array().context("findings")? {
         assert!(
@@ -369,59 +288,51 @@ pub enum Mode { A, B }
 
 #[test]
 fn profile_repair_and_glob_exceptions_have_real_complete_negatives() -> Result<()> {
-    let root = fixture(
-        MANUAL_DEBUG,
-        Some("library-v1"),
-        &[DEBUG, SELF_USE, "rust.api.must-use-candidate"],
-    )?;
-    invoke(root.path(), &["enforce", "--practices-only"], true)?;
-    let policy = read(root.path(), "policy_report.json")?;
-    for rule in [DEBUG, SELF_USE, "rust.api.must-use-candidate"] {
+    let rules = [DEBUG, SELF_USE, "rust.api.must-use-candidate"];
+    let root = fixture(MANUAL_DEBUG, Some("library-v1"), &rules)?;
+    let policy = report::policy(&invoke(&root, &["enforce", "--practices-only"], true)?)?;
+    for rule in rules {
         assert_eq!(evaluation(&policy, rule)?["observed"], 0);
     }
-    configure(root.path(), Some("google-v1"), &[GLOB], "error", "")?;
-    fs::write(
-        root.path().join("src/lib.rs"),
+    configure(&root, Some("google-v1"), &[GLOB], "error", "")?;
+    rewrite(
+        &root,
         "pub mod values { pub const VALUE: u8 = 1; } use values::*; #[must_use] pub fn value() -> u8 { VALUE }",
     )?;
-    format(root.path())?;
-    invoke(root.path(), &["verify"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    assert!(finding_count(&read(root.path(), "policy_report.json")?, GLOB) > 0);
-    fs::write(root.path().join("src/lib.rs"), GLOB_EXCEPTIONS)?;
-    format(root.path())?;
-    invoke(root.path(), &["enforce", "--practices-only"], true)?;
-    let policy = read(root.path(), "policy_report.json")?;
+    assert!(finding_count(&measure_and_check(&root, &["verify"], false)?, GLOB) > 0);
+    rewrite(&root, GLOB_EXCEPTIONS)?;
+    let policy = report::policy(&invoke(&root, &["enforce", "--practices-only"], true)?)?;
     assert_eq!(evaluation(&policy, GLOB)?["observed"], 0);
-    assert_projection(root.path(), &policy, GLOB)?;
+    assert_projection(&root, &policy, GLOB)?;
     Ok(())
 }
 
 #[test]
 fn profile_missing_disabled_and_failed_compile_cannot_establish_absence() -> Result<()> {
     let root = fixture(REPAIRED, None, &[DEBUG])?;
-    invoke(root.path(), &["check"], false)?;
-    invoke(root.path(), &["verify"], true)?;
-    invoke(root.path(), &["check"], false)?;
-    configure(root.path(), Some("application-v1"), &[DEBUG], "error", "")?;
-    invoke(root.path(), &["verify"], true)?;
-    invoke(root.path(), &["check"], false)?;
+    check(&root, false)?;
+    measure_and_check(&root, &["verify"], false)?;
+    configure(&root, Some("application-v1"), &[DEBUG], "error", "")?;
+    let disabled = measure_and_check(&root, &["verify"], false)?;
     assert!(
-        evaluation(&read(root.path(), "policy_report.json")?, DEBUG)?["reason"]
+        evaluation(&disabled, DEBUG)?["reason"]
             .as_str()
             .context("reason")?
             .contains("not enabled")
     );
-    configure(root.path(), Some("library-v1"), &[DEBUG], "error", "")?;
-    fs::write(
-        root.path().join("src/lib.rs"),
-        format!("{REPAIRED}\nfn broken() {{ let _value: u8 = \"wrong\"; }}"),
+    configure(&root, Some("library-v1"), &[DEBUG], "error", "")?;
+    rewrite(
+        &root,
+        &format!("{REPAIRED}\nfn broken() {{ let _value: u8 = \"wrong\"; }}"),
     )?;
-    format(root.path())?;
-    let policy = measure_and_check(root.path(), &["verify"], false)?;
-    assert_eq!(evaluation(&policy, DEBUG)?["status"], "incomplete");
-    assert!(evaluation(&policy, DEBUG)?["observed"].is_null());
-    assert_eq!(finding_count(&policy, DEBUG), 0);
+    assert_no_debug_zero(&measure_and_check(&root, &["verify"], false)?)
+}
+
+/// The Debug rule could not be evaluated and counted no findings.
+fn assert_no_debug_zero(policy: &Value) -> Result<()> {
+    assert_eq!(evaluation(policy, DEBUG)?["status"], "incomplete");
+    assert!(evaluation(policy, DEBUG)?["observed"].is_null());
+    assert_eq!(finding_count(policy, DEBUG), 0);
     Ok(())
 }
 
@@ -430,49 +341,40 @@ fn profile_missing_disabled_and_failed_compile_cannot_establish_absence() -> Res
 fn unavailable_profile_backend_never_establishes_a_stable_api_zero() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let root = fixture(REPAIRED, Some("library-v1"), &[DEBUG])?;
-    let bin = root.path().join("tools");
-    fs::create_dir(&bin)?;
-    let driver = bin.join("clippy-driver");
-    fs::write(&driver, "#!/bin/sh\nexit 127\n")?;
-    fs::set_permissions(driver, fs::Permissions::from_mode(0o755))?;
+    let bin = root.join("tools");
+    root.write("tools/clippy-driver", "#!/bin/sh\nexit 127\n")?;
+    std::fs::set_permissions(
+        bin.join("clippy-driver"),
+        std::fs::Permissions::from_mode(0o755),
+    )?;
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
         &std::env::var_os("PATH").context("PATH")?,
     )))?;
     let environment = [("PATH", path.as_os_str())];
-    invoke_environment(root.path(), &["verify"], true, &environment)?;
-    invoke_environment(root.path(), &["check"], false, &environment)?;
-    let policy = read(root.path(), "policy_report.json")?;
-    assert_eq!(evaluation(&policy, DEBUG)?["status"], "incomplete");
-    assert!(evaluation(&policy, DEBUG)?["observed"].is_null());
-    assert_eq!(finding_count(&policy, DEBUG), 0);
-    Ok(())
+    invoke_environment(&root, &["verify"], true, &environment)?;
+    let policy = report::policy(&invoke_environment(&root, &["check"], false, &environment)?)?;
+    assert_no_debug_zero(&policy)
 }
 
 #[test]
 fn missing_capability_and_arbitrary_compiler_ids_do_not_gain_negative_coverage() -> Result<()> {
-    let root = fixture(
-        REPAIRED,
-        Some("library-v1"),
-        &[DEBUG, "rust.compiler.missing-debug-implementations"],
-    )?;
-    let policy = measure_and_check(root.path(), &["verify"], false)?;
+    let compiler = "rust.compiler.missing-debug-implementations";
+    let root = fixture(REPAIRED, Some("library-v1"), &[DEBUG, compiler])?;
+    let policy = measure_and_check(&root, &["verify"], false)?;
     assert_eq!(evaluation(&policy, DEBUG)?["status"], "passed");
-    assert_eq!(
-        evaluation(&policy, "rust.compiler.missing-debug-implementations")?["status"],
-        "incomplete"
-    );
+    assert_eq!(evaluation(&policy, compiler)?["status"], "incomplete");
     Ok(())
 }
 
-fn custom_api_fixture(source: &str) -> Result<project::Project> {
-    let root = project::Project::empty()?;
+fn custom_api_fixture(source: &str) -> Result<Project> {
+    let root = Project::empty()?;
     root.write("api/entry.rs", source)?.write(
         "Cargo.toml",
         "[package]\nname='api-policy-contract'\nversion='0.0.0'\nedition='2024'\n[lib]\npath='api/entry.rs'\n[workspace]\n",
     )?;
     root.write(
         "rqlens.toml",
-        &        format!(
+        &format!(
             "source_roots=['api']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n[policy.rules.\"{DOCS}\"]\nlevel='error'\nmax=0\n"
         ),
     )?;
@@ -485,11 +387,8 @@ fn shared_source_cannot_be_excluded_by_only_one_hidden_or_test_mount() -> Result
         let root = custom_api_fixture(&format!(
             "//! Public crate.\n{excluded_mount}\n#[path=\"shared.rs\"]\nmod excluded;\n/// Visible production API.\n#[path=\"shared.rs\"]\npub mod exposed;\n"
         ))?;
-        fs::write(
-            root.path().join("api/shared.rs"),
-            "pub fn undocumented() {}\n",
-        )?;
-        let report = measure_and_check(root.path(), &["measure", "api-health"], false)?;
+        root.write("api/shared.rs", "pub fn undocumented() {}\n")?;
+        let report = measure_and_check(&root, &["measure", "api-health"], false)?;
         let evaluated = evaluation(&report, DOCS)?;
         assert!(
             matches!(
@@ -507,15 +406,11 @@ fn incomplete_manifest_target_fallback_cannot_certify_a_custom_crate_root() -> R
     let root = custom_api_fixture(
         "/// A documented item, but the actual crate root has no docs.\npub fn known() {}\n",
     )?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(root.path().join("src/main.rs"), "fn main() {}\n")?;
-    let manifest = root.path().join("Cargo.toml");
-    let original = fs::read_to_string(&manifest)?;
-    fs::write(
-        manifest,
-        format!("{original}\n[dependencies]\nunavailable={{path='absent-dependency'}}\n"),
+    root.write("src/main.rs", "fn main() {}\n")?.append(
+        "Cargo.toml",
+        "\n[dependencies]\nunavailable={path='absent-dependency'}\n",
     )?;
-    let report = measure_and_check(root.path(), &["measure", "api-health"], false)?;
+    let report = measure_and_check(&root, &["measure", "api-health"], false)?;
     let evaluated = evaluation(&report, DOCS)?;
     assert_eq!(
         evaluated["status"], "incomplete",

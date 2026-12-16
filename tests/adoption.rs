@@ -5,7 +5,7 @@ pub mod project;
 use anyhow::Result;
 use project::Project;
 use serde_json::Value;
-use std::{collections::BTreeMap, process::Command};
+use std::collections::BTreeMap;
 
 /// An unpublished library with 22 Rust lines, committed to Git.
 fn fixture(extra: &str) -> Result<Project> {
@@ -22,9 +22,7 @@ fn fixture(extra: &str) -> Result<Project> {
             "[package]\nname='adoption-fixture'\nversion='0.1.0'\nedition='2024'\npublish=false\n[workspace]\n",
         )?
         .config(extra)?;
-    project.git(&["init", "-q"])?;
-    project.git(&["add", "."])?;
-    project.git(&["commit", "-qm", "initial"])?;
+    project.commit_all("initial")?;
     Ok(project)
 }
 
@@ -140,7 +138,7 @@ fn init_turns_on_every_applicable_capability_and_writes_ci() -> Result<()> {
         "Cargo.toml",
         "[package]\nname='published'\nversion='0.1.0'\nedition='2024'\nrust-version='1.85'\n[features]\nextra=[]\n[workspace]\n",
     )?;
-    assert!(init(&project, true)?.status.success());
+    init(&project, true, true)?;
     let text = project.read("rqlens.toml")?;
     for expected in [
         "semver = true",
@@ -164,23 +162,20 @@ fn init_turns_on_every_applicable_capability_and_writes_ci() -> Result<()> {
         assert!(on || row["tier"] != "fast" || !judged(&id), "{id}: {row}");
     }
     // A second init does not overwrite without --force.
-    assert!(!init(&project, false)?.status.success());
+    init(&project, false, false)?;
     Ok(())
 }
 
-/// `rqlens init --ci` for the project's config, optionally forced.
-fn init(project: &Project, force: bool) -> std::io::Result<std::process::Output> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
-    command.env("RQLENS_RUNS_DB", "off");
-    command.env(
-        "RQLENS_CACHE_DIR",
-        concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-    );
+/// `rqlens init --ci` for the project's config, optionally forced, which
+/// must succeed exactly when `success` says.
+fn init(project: &Project, force: bool, success: bool) -> Result<()> {
+    let mut command = project::rqlens();
     command
         .args(["init", "--ci", "--path"])
         .arg(project.config_path());
     if force {
         command.arg("--force");
     }
-    command.output()
+    project::expect(&mut command, success)?;
+    Ok(())
 }

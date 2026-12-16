@@ -10,17 +10,16 @@ use std::process::{Command, Output};
 
 const RUNS_DB: &str = "RQLENS_RUNS_DB";
 
+/// `rqlens` recording its history at `db`.
+fn rqlens(db: &Path) -> Command {
+    let mut command = project::rqlens();
+    command.env(RUNS_DB, db);
+    command
+}
+
 /// `rqlens runs <args>` against the history at `db`.
 fn runs(db: &Path, args: &[&str]) -> Result<Output> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .env(RUNS_DB, db)
-        .env(
-            "RQLENS_CACHE_DIR",
-            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-        )
-        .arg("runs")
-        .args(args)
-        .output()?)
+    Ok(rqlens(db).arg("runs").args(args).output()?)
 }
 
 fn history(db: &Path, sql: &str) -> Result<Vec<Value>> {
@@ -119,15 +118,7 @@ fn opted_out_projects_and_switched_off_history_record_nothing() -> Result<()> {
     let count = history(&db, "SELECT COUNT(*) AS runs FROM run")?;
     assert_eq!(count[0]["runs"], 0);
 
-    let off = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .env(RUNS_DB, "off")
-        .env(
-            "RQLENS_CACHE_DIR",
-            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-        )
-        .args(["runs", "path"])
-        .output()?;
-    assert!(!off.status.success());
+    let off = project::expect(project::rqlens().args(["runs", "path"]), false)?;
     assert!(String::from_utf8_lossy(&off.stderr).contains("switched off"));
     Ok(())
 }
@@ -139,16 +130,7 @@ fn an_unreadable_history_is_moved_aside_and_recording_continues() -> Result<()> 
     std::fs::write(&db, "not a database")?;
     let temporary = directory.path().join("tmp");
     std::fs::create_dir(&temporary)?;
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .env(RUNS_DB, &db)
-        .env(
-            "RQLENS_CACHE_DIR",
-            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-        )
-        .env("TMPDIR", &temporary)
-        .arg("schema")
-        .output()?;
-    assert!(output.status.success());
+    let output = project::expect(rqlens(&db).env("TMPDIR", &temporary).arg("schema"), true)?;
     let stderr = String::from_utf8(output.stderr)?;
     assert!(stderr.contains("moved it to"), "{stderr}");
     let moved = std::fs::read_dir(temporary.join("rqlens-runs"))?
@@ -297,9 +279,7 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     )?;
     let directory = tempfile::tempdir()?;
     let db = directory.path().join("runs.db");
-    project.git(&["init", "-q"])?;
-    project.git(&["add", "."])?;
-    project.git(&["commit", "-q", "-m", "initial version"])?;
+    project.commit_all("initial version")?;
     the_unwrap_is_flagged(&project, &db)?;
     fixing_it_is_a_recorded_defect(&project, &db)?;
     record(&project, &db, &["adoption"])?;
@@ -381,16 +361,11 @@ fn fixing_it_is_a_recorded_defect(project: &Project, db: &Path) -> Result<()> {
 fn check_report_and_pruning(project: &Project, db: &Path) -> Result<()> {
     let report = runs(db, &["report", "--project"])?;
     assert!(!report.status.success(), "--project needs a directory");
-    let report = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .env(RUNS_DB, db)
-        .env(
-            "RQLENS_CACHE_DIR",
-            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-        )
+    let mut command = rqlens(db);
+    command
         .args(["runs", "report", "--project"])
-        .arg(project.path())
-        .output()?;
-    assert!(report.status.success());
+        .arg(project.path());
+    let report = project::expect(&mut command, true)?;
     let report = String::from_utf8(report.stdout)?;
     for section in [
         "# Lens performance",

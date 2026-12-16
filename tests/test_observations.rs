@@ -29,13 +29,7 @@ impl Fixture {
         let project = Project::library(name, SOURCE)?;
         let scratch = tempfile::tempdir()?;
         std::fs::write(scratch.path().join("libtest.txt"), LIBTEST)?;
-        let summary = serde_json::json!({"count": 2, "covered": 2, "percent": 100.0});
-        let summary = serde_json::json!({"lines": summary, "regions": summary,
-            "functions": summary, "branches": {"count": 0, "covered": 0}});
-        let file = project.path().canonicalize()?.join("src/lib.rs");
-        let export = serde_json::json!({"data": [{"totals": summary, "files": [
-            {"filename": file, "segments": [], "summary": summary}]}]});
-        std::fs::write(scratch.path().join("export.json"), export.to_string())?;
+        fake::coverage_export(&project, &scratch.path().join("export.json"), 2)?;
         let history = scratch.path().join("history/runs.db");
         std::fs::create_dir_all(history.parent().unwrap_or(scratch.path()))?;
         Ok(Self {

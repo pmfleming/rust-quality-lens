@@ -1,30 +1,12 @@
 #[path = "support/project.rs"]
 pub mod project;
-use anyhow::Context;
+use anyhow::{Context, Result};
+use project::Project;
+use serde_json::{Value, json};
+use std::process::Command;
 
-use serde_json::Value;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
-
-fn invoke(config: &Path, complete: bool) -> anyhow::Result<Output> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
-    command.env("RQLENS_RUNS_DB", "off");
-    command.env(
-        "RQLENS_CACHE_DIR",
-        concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-    );
-    command.args(["profiles", "--config"]).arg(config);
-    if complete {
-        command.arg("--require-complete");
-    }
-    command.output().context("run profiles CLI")
-}
-
-fn fixture() -> anyhow::Result<project::Project> {
-    let root = project::Project::empty()?;
+fn fixture() -> Result<Project> {
+    let root = Project::empty()?;
     root.write(
         "Cargo.toml",
         "[package]\nname='profile-fixture'\nversion='0.1.0'\nedition='2024'\nrust-version='1.95'\n[features]\nextra=[]\n",
@@ -45,6 +27,26 @@ fn fixture() -> anyhow::Result<project::Project> {
     Ok(root)
 }
 
+/// `rqlens profiles` with `config`, optionally requiring complete evidence,
+/// which must succeed exactly when `success` says.
+fn profiles(root: &Project, config: &str, complete: bool, success: bool) -> Result<()> {
+    root.write("rqlens.toml", config)?;
+    let args = if complete {
+        &["profiles", "--require-complete"][..]
+    } else {
+        &["profiles"]
+    };
+    root.expect(args, success)?;
+    Ok(())
+}
+
+/// The single row of `table` the profiles run published.
+fn row(root: &Project, table: &str) -> Result<Value> {
+    root.row(&format!(
+        "SELECT * FROM {table} WHERE tool = 'quality-profiles'"
+    ))
+}
+
 fn gnu_time_available() -> bool {
     cfg!(target_os = "linux")
         && Command::new("time")
@@ -55,81 +57,12 @@ fn gnu_time_available() -> bool {
             })
 }
 
-fn query(root: &Path, sql: &str) -> anyhow::Result<Vec<Value>> {
-    let output = project::command(root, &["query", sql]).output()?;
-    anyhow::ensure!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(serde_json::from_slice(&output.stdout)?)
-}
-
-/// `{complete, summary, compatibility, resources: [{.., observations: [{phase, metrics, budgets}]}]}`.
-fn report(root: &Path) -> anyhow::Result<Value> {
-    let select = |table: &str| {
-        query(
-            root,
-            &format!("SELECT * FROM {table} WHERE tool = 'quality-profiles'"),
-        )
-    };
-    let artifact = select("artifact")?;
-    let metrics = select("resource_metric")?;
-    let budgets = select("resource_budget")?;
-    let observations = select("resource_observation")?;
-    let resources = select("resource_result")?
-        .into_iter()
-        .map(|mut resource| {
-            let belongs = |row: &Value, observation: &Value| {
-                row["profile_id"] == resource["profile_id"]
-                    && row["iteration"] == observation["iteration"]
-            };
-            resource["observations"] = observations
-                .iter()
-                .filter(|observation| observation["profile_id"] == resource["profile_id"])
-                .map(|observation| {
-                    let mut observation = observation.clone();
-                    observation["metrics"] = metrics
-                        .iter()
-                        .filter(|metric| belongs(metric, &observation))
-                        .map(|metric| {
-                            (
-                                metric["metric"].as_str().unwrap_or_default().to_string(),
-                                metric["value"].clone(),
-                            )
-                        })
-                        .collect::<serde_json::Map<_, _>>()
-                        .into();
-                    observation["budgets"] = budgets
-                        .iter()
-                        .filter(|budget| belongs(budget, &observation))
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .into();
-                    observation
-                })
-                .collect::<Vec<_>>()
-                .into();
-            resource
-        })
-        .collect::<Vec<_>>();
-    Ok(serde_json::json!({
-        "complete": artifact.first().map(|row| row["complete"] == 1),
-        "summary": select("profile_summary")?.first().cloned(),
-        "compatibility": select("compatibility_result")?,
-        "resources": resources,
-    }))
-}
-
 #[test]
-fn profiles_execute_real_builds_tests_and_fresh_instrumentation() -> anyhow::Result<()> {
+fn profiles_execute_real_builds_tests_and_fresh_instrumentation() -> Result<()> {
     let root = fixture()?;
-    let config = root.path().join("rqlens.toml");
     let peak = gnu_time_available();
-    fs::write(
-        &config,
-        format!(
-            r#"
+    let config = format!(
+        r#"
 [rust]
 identity_resolution = "disabled"
 [[profiles.compatibility]]
@@ -153,91 +86,94 @@ runs = 2
 instrumented_metrics = ["allocations", "allocated_bytes"]
 budgets = {{ allocations = 2 }}
 "#
-        ),
+    );
+    profiles(&root, &config, true, true)?;
+    assert_eq!(row(&root, "artifact")?["complete"], 1);
+    let summary = row(&root, "profile_summary")?;
+    assert_eq!(summary["pass_percent"], 100.0);
+    assert_eq!(summary["compilation_confirmed"], 2);
+    assert_eq!(summary["test_profiles_passed"], 1);
+    let build = root.query(
+        "SELECT o.phase, m.value FROM resource_observation o JOIN resource_metric m \
+         USING (tool, profile_id, iteration) WHERE o.profile_id = 'release-build' \
+         AND m.metric = 'artifact_bytes' ORDER BY o.iteration",
     )?;
-    let output = invoke(&config, true)?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let report = report(root.path())?;
-    assert_eq!(report["complete"], true);
-    assert_eq!(report["summary"]["pass_percent"], 100.0);
-    assert_eq!(report["summary"]["compilation_confirmed"], 2);
-    assert_eq!(report["summary"]["test_profiles_passed"], 1);
-    let build = &report["resources"][0]["observations"];
-    assert_eq!(build[0]["phase"], "cold-build");
-    assert_eq!(build[1]["phase"], "warm-noop-build");
-    assert!(
-        build[0]["metrics"]["artifact_bytes"]
-            .as_f64()
-            .context("fixture value")?
-            > 0.0
-    );
-    assert_eq!(
-        build[0]["metrics"]["artifact_bytes"],
-        build[1]["metrics"]["artifact_bytes"]
-    );
+    let phases = build
+        .iter()
+        .map(|row| row["phase"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(phases, [json!("cold-build"), json!("warm-noop-build")]);
+    assert!(build[0]["value"].as_f64().context("artifact bytes")? > 0.0);
+    assert_eq!(build[0]["value"], build[1]["value"]);
     if peak {
-        assert!(build[0]["metrics"]["peak_rss_bytes"].is_number());
+        let rss = root.row(
+            "SELECT value FROM resource_metric WHERE profile_id = 'release-build' \
+             AND metric = 'peak_rss_bytes' ORDER BY iteration",
+        )?;
+        assert!(rss["value"].is_number());
     }
-    for observation in report["resources"][1]["observations"]
-        .as_array()
-        .context("fixture value")?
-    {
-        assert_eq!(observation["metrics"]["allocations"], 2.0);
-        assert_eq!(observation["metrics"]["allocated_bytes"], 64.0);
-        assert_eq!(observation["budgets"][0]["status"], "healthy");
+    let instrumented = root.query(
+        "SELECT m.metric, m.value, b.status FROM resource_metric m JOIN resource_budget b \
+         USING (tool, profile_id, iteration) WHERE m.profile_id = 'instrumented' \
+         AND m.metric IN ('allocations', 'allocated_bytes')",
+    )?;
+    let count = |metric: &str| {
+        instrumented
+            .iter()
+            .filter(|row| row["metric"] == metric)
+            .count()
+    };
+    assert!(count("allocations") > 0 && count("allocations") == count("allocated_bytes"));
+    for row in instrumented {
+        let expected = if row["metric"] == "allocations" {
+            2.0
+        } else {
+            64.0
+        };
+        assert_eq!(row["value"], expected, "{row}");
+        assert_eq!(row["status"], "healthy");
     }
     Ok(())
 }
 
 #[test]
-fn skipped_and_failed_profiles_write_evidence_without_passing_silently() -> anyhow::Result<()> {
+fn skipped_and_failed_profiles_write_evidence_without_passing_silently() -> Result<()> {
     let root = fixture()?;
-    let config = root.path().join("rqlens.toml");
-    fs::write(
-        &config,
-        "[[profiles.compatibility]]\nid='elsewhere'\nhost_os='another-os'\noperation='test'\n",
-    )?;
-    assert!(invoke(&config, false)?.status.success());
-    assert!(!invoke(&config, true)?.status.success());
-    let document = report(root.path())?;
-    assert_eq!(document["complete"], false);
-    assert_eq!(document["summary"]["pass_percent"], 0.0);
-    assert_eq!(document["summary"]["executed_compatibility"], 0);
-    fs::write(
-        &config,
+    let elsewhere =
+        "[[profiles.compatibility]]\nid='elsewhere'\nhost_os='another-os'\noperation='test'\n";
+    profiles(&root, elsewhere, false, true)?;
+    profiles(&root, elsewhere, true, false)?;
+    assert_eq!(row(&root, "artifact")?["complete"], 0);
+    let summary = row(&root, "profile_summary")?;
+    assert_eq!(summary["pass_percent"], 0.0);
+    assert_eq!(summary["executed_compatibility"], 0);
+    profiles(
+        &root,
         "[[profiles.resources]]\nid='budget'\nkind='command'\ncommand=['cargo','run','--quiet']\ninstrumented_metrics=['allocations']\nbudgets={allocations=1}\n",
+        false,
+        false,
     )?;
-    assert!(!invoke(&config, false)?.status.success());
-    let document = report(root.path())?;
-    assert_eq!(document["resources"][0]["status"], "failed");
-    assert_eq!(
-        document["resources"][0]["observations"][0]["budgets"][0]["status"],
-        "breached"
-    );
-    assert_eq!(document["resources"][0]["complete"], 1);
-    fs::write(
-        &config,
-        "[[profiles.compatibility]]\nid='missing'\ntoolchain='9.99.0'\n",
-    )?;
-    assert!(!invoke(&config, false)?.status.success());
-    assert_eq!(
-        report(root.path())?["compatibility"][0]["status"],
-        "unavailable"
-    );
-    fs::write(&config, "[[profiles.compatibility]]\nid='broken-build'\n")?;
-    fs::write(
-        root.path().join("src/lib.rs"),
+    let resource = row(&root, "resource_result")?;
+    assert_eq!(resource["status"], "failed");
+    assert_eq!(resource["complete"], 1);
+    let budget = root.row("SELECT status FROM resource_budget ORDER BY iteration")?;
+    assert_eq!(budget["status"], "breached");
+    let missing = "[[profiles.compatibility]]\nid='missing'\ntoolchain='9.99.0'\n";
+    profiles(&root, missing, false, false)?;
+    assert_eq!(row(&root, "compatibility_result")?["status"], "unavailable");
+    root.write(
+        "src/lib.rs",
         "compile_error!(\"deliberate fixture failure\");",
     )?;
-    assert!(!invoke(&config, false)?.status.success());
-    let document = report(root.path())?;
-    assert_eq!(document["compatibility"][0]["status"], "failed");
-    assert_eq!(document["compatibility"][0]["compilation_confirmed"], 0);
-    assert_eq!(document["compatibility"][0]["complete"], 1);
-
+    profiles(
+        &root,
+        "[[profiles.compatibility]]\nid='broken-build'\n",
+        false,
+        false,
+    )?;
+    let compatibility = row(&root, "compatibility_result")?;
+    assert_eq!(compatibility["status"], "failed");
+    assert_eq!(compatibility["compilation_confirmed"], 0);
+    assert_eq!(compatibility["complete"], 1);
     Ok(())
 }

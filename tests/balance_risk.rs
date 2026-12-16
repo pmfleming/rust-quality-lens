@@ -4,35 +4,36 @@ use anyhow::{Context, Result};
 pub mod evidence;
 #[path = "support/project.rs"]
 pub mod project;
+use project::Project;
 use serde_json::{Value, json};
-use std::{fs, path::Path};
 
 fn config(receiver: &str, baseline: usize) -> String {
     format!(
         "source_roots=['src']\noutput_dir='analysis'\n[rust]\nidentity_resolution='disabled'\n[[balance_risk.pairs]]\nid='scopes'\npath='src/lib.rs'\nreceiver='{receiver}'\nenter='enter'\nleave='leave'\nbaseline_manual_sites={baseline}\n"
     )
 }
-fn fixture(source: &str) -> Result<project::Project> {
-    let root = project::Project::library("balance-probe", source)?;
+fn fixture(source: &str) -> Result<Project> {
+    let root = Project::library("balance-probe", source)?;
     root.write("rqlens.toml", &config("s", 1))?;
     Ok(root)
 }
-fn run(root: &Path, args: &[&str], success: bool) -> Result<()> {
-    let out = project::command(root, args)
-        .env("CARGO_NET_OFFLINE", "true")
-        .output()?;
-    assert_eq!(
-        out.status.success(),
-        success,
-        "{args:?}\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+fn run(root: &Project, args: &[&str], success: bool) -> Result<()> {
+    let mut command = root.command(args);
+    project::expect(command.env("CARGO_NET_OFFLINE", "true"), success)?;
     Ok(())
 }
-fn measure(root: &Path) -> Result<Value> {
+/// `sarif`, which succeeds; its results.
+fn sarif(root: &Project) -> Result<Vec<Value>> {
+    run(root, &["sarif"], true)?;
+    let sarif: Value = serde_json::from_slice(&std::fs::read(root.join("analysis/rqlens.sarif"))?)?;
+    Ok(sarif["runs"][0]["results"]
+        .as_array()
+        .context("results")?
+        .clone())
+}
+fn measure(root: &Project) -> Result<Value> {
     run(root, &["measure", "balance-risk"], true)?;
-    let config = root.join("rqlens.toml");
+    let config = root.config_path();
     let select = |table: &str| evidence::tool_rows(&config, table, "balance-risk");
     let artifact = evidence::document(&config, "balance-risk", "balance_summary")?;
     let summary = artifact["records"][0].clone();
@@ -40,13 +41,10 @@ fn measure(root: &Path) -> Result<Value> {
     let pairs = select("balance_pair")?
         .into_iter()
         .map(|mut pair| {
-            pair["functions"] = Value::Array(
-                functions
-                    .iter()
-                    .filter(|function| function["pair_id"] == pair["pair_id"])
-                    .cloned()
-                    .collect(),
-            );
+            let own = functions
+                .iter()
+                .filter(|function| function["pair_id"] == pair["pair_id"]);
+            pair["functions"] = Value::Array(own.cloned().collect());
             pair
         })
         .collect::<Vec<_>>();
@@ -66,7 +64,7 @@ fn cli_reports_real_locations_growth_sarif_and_rejects_stale_evidence() -> Resul
     let root = fixture(
         "struct Scopes; impl Scopes { fn enter(&mut self) {} fn leave(&mut self) {} }\nfn first(s: &mut Scopes, flag: bool) {\n s.enter();\n if flag { return; }\n s.leave();\n}\nfn second(s: &mut Scopes) { s.enter(); s.leave(); }\n",
     )?;
-    let report = measure(root.path())?;
+    let report = measure(&root)?;
     assert_eq!(report["data"]["summary"]["manual_sites"], 2);
     assert_eq!(
         report["data"]["summary"]["potential_imbalance_locations"],
@@ -81,55 +79,45 @@ fn cli_reports_real_locations_growth_sarif_and_rejects_stale_evidence() -> Resul
     assert_eq!(leak["line"], 4);
     assert_eq!(leak["unmatched_entries"][0]["line"], 3);
     assert!(leak["id"].is_string());
-    run(root.path(), &["sarif"], true)?;
-    let sarif = evidence::file(&root.path().join("analysis"), "rqlens.sarif")?;
-    let results = sarif["runs"][0]["results"].as_array().context("results")?;
+    let results = sarif(&root)?;
     assert_eq!(results.len(), 2);
     assert!(results.iter().all(|row| row["level"] == "warning"));
     assert!(results.iter().any(|row| row["ruleId"] == leak["rule_id"]
         && row["locations"][0]["physicalLocation"]["region"]["startLine"] == 4));
     // Report publication succeeds for warnings; no automatic blocking contract.
-    run(root.path(), &["check"], true)?;
-    fs::write(root.path().join("rqlens.toml"), config("s", 2))?;
-    run(root.path(), &["sarif"], false)?;
-    let updated = measure(root.path())?;
+    run(&root, &["check"], true)?;
+    root.write("rqlens.toml", &config("s", 2))?;
+    run(&root, &["sarif"], false)?;
+    let updated = measure(&root)?;
     assert_eq!(updated["data"]["pairs"][0]["manual_sites_increase"], 0);
     assert_eq!(
         updated["data"]["findings"].as_array().map(Vec::len),
         Some(1)
     );
-    fs::write(root.path().join("src/lib.rs"), "fn changed() {}")?;
-    run(root.path(), &["sarif"], false)?;
+    root.write("src/lib.rs", "fn changed() {}")?;
+    run(&root, &["sarif"], false)?;
     Ok(())
 }
 
 #[test]
 fn unknowns_missing_inputs_and_bad_selections_never_look_balanced() -> Result<()> {
     let root = fixture("fn example(s: &mut Scopes) { s.enter(); opaque(s); s.leave(); }")?;
-    let row = measure(root.path())?;
+    let row = measure(&root)?;
     assert_eq!(row["data"]["status"], "partial");
     assert_eq!(row["measurement_confidence"]["complete"], false);
     assert_eq!(row["data"]["pairs"][0]["functions"][0]["status"], "unknown");
     assert_eq!(row["data"]["summary"]["potential_imbalance_locations"], 0);
-    run(root.path(), &["sarif"], true)?;
-    let sarif = evidence::file(&root.path().join("analysis"), "rqlens.sarif")?;
-    assert_eq!(
-        sarif["runs"][0]["results"][0]["ruleId"],
-        "rust.balance.unknown"
-    );
+    assert_eq!(sarif(&root)?[0]["ruleId"], "rust.balance.unknown");
     for source in ["fn unrelated() {}", "fn broken("] {
-        fs::write(root.path().join("src/lib.rs"), source)?;
-        let row = measure(root.path())?;
+        root.write("src/lib.rs", source)?;
+        let row = measure(&root)?;
         assert_eq!(row["data"]["status"], "partial");
         assert!(row["data"]["summary"]["manual_sites"].is_null());
         assert!(row["data"]["pairs"][0]["manual_sites_increase"].is_null());
     }
-    fs::remove_file(root.path().join("src/lib.rs"))?;
-    assert_eq!(
-        measure(root.path())?["data"]["pairs"][0]["status"],
-        "unknown"
-    );
-    fs::write(root.path().join("rqlens.toml"), config("get_scopes()", 1))?;
-    run(root.path(), &["measure", "balance-risk"], false)?;
+    std::fs::remove_file(root.join("src/lib.rs"))?;
+    assert_eq!(measure(&root)?["data"]["pairs"][0]["status"], "unknown");
+    root.write("rqlens.toml", &config("get_scopes()", 1))?;
+    run(&root, &["measure", "balance-risk"], false)?;
     Ok(())
 }

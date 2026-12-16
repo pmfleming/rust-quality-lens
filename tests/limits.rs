@@ -94,9 +94,7 @@ fn a_strong_limit_fails_the_gate_and_unmeasured_limits_are_incomplete() -> Resul
 #[test]
 fn softening_a_limit_warns_against_the_standard_and_the_previous_commit() -> Result<()> {
     let project = measured("[limits]\nmax_file_source_lines = 200\n")?;
-    project.git(&["init", "-q"])?;
-    project.git(&["add", "."])?;
-    project.git(&["commit", "-qm", "initial"])?;
+    project.commit_all("initial")?;
     project.config(
         "[limits]\nmax_file_source_lines = 400\nmax_function_cyclomatic_complexity = 25\n",
     )?;

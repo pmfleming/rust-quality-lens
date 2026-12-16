@@ -149,14 +149,22 @@ pub fn faked(
 
 /// Rows of `sql` against the run history in `history`.
 pub fn history(history: &Path, sql: &str) -> Result<Vec<serde_json::Value>> {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rqlens"))
+    let mut command = super::project::rqlens();
+    command
         .env("RQLENS_RUNS_DB", history)
-        .env(
-            "RQLENS_CACHE_DIR",
-            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-        )
-        .args(["runs", "query", sql])
-        .output()?;
-    anyhow::ensure!(output.status.success());
+        .args(["runs", "query", sql]);
+    let output = super::project::expect(&mut command, true)?;
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+/// Writes to `path` a cargo-llvm-cov export in which all `lines` lines of
+/// the project's `src/lib.rs` are covered, for `$FAKE_COVERAGE`.
+pub fn coverage_export(project: &Project, path: &Path, lines: u64) -> Result<()> {
+    let summary = serde_json::json!({"count": lines, "covered": lines, "percent": 100.0});
+    let summary = serde_json::json!({"lines": summary, "regions": summary,
+        "functions": summary, "branches": {"count": 0, "covered": 0}});
+    let file = project.path().canonicalize()?.join("src/lib.rs");
+    let export = serde_json::json!({"data": [{"totals": summary, "files": [
+        {"filename": file, "segments": [], "summary": summary}]}]});
+    Ok(std::fs::write(path, export.to_string())?)
 }

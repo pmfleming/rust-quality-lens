@@ -3,37 +3,35 @@
 mod campaign;
 #[path = "support/evidence.rs"]
 pub mod evidence;
+#[path = "support/project.rs"]
+pub mod project;
 #[path = "support/report.rs"]
-mod report;
+pub mod report;
 use anyhow::{Context, Result};
 use campaign::{fault_sensitivity, required_owner_policy};
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path, process::Output};
 
-fn invoke(root: &Path, args: &[&str]) -> Result<std::process::Output> {
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .env("RQLENS_RUNS_DB", "off")
-        .env(
-            "RQLENS_CACHE_DIR",
-            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-        )
-        .args(args)
-        .arg("--config")
-        .arg(root.join("rqlens.toml"))
-        .current_dir(root.parent().context("fixture parent")?)
-        .output()?;
-    report::keep(&root.join("target/analysis"), args, &output.stdout);
-    Ok(output)
+/// `rqlens <args>` for the fixture at `root`, run from outside it.
+fn invoke(root: &Path, args: &[&str]) -> Result<Output> {
+    let mut command = project::command(root, args);
+    command.current_dir(root.parent().context("fixture parent")?);
+    Ok(command.output()?)
 }
 
-fn run(root: &Path, args: &[&str]) -> Result<()> {
+fn run(root: &Path, args: &[&str]) -> Result<Output> {
     let output = invoke(root, args)?;
     anyhow::ensure!(
         output.status.success(),
-        "{}",
+        "{args:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    Ok(())
+    Ok(output)
+}
+
+/// `check`, which must succeed; its policy report.
+fn check(root: &Path) -> Result<Value> {
+    report::policy(&run(root, &["check"])?)
 }
 
 /// The stored test-quality evidence in the shape tests inspect:
@@ -51,13 +49,12 @@ fn review(root: &Path) -> Result<Value> {
         .map(serde_json::from_str::<Value>)
         .transpose()?
         .unwrap_or_default();
-    let behaviors = select("behavior_review")?;
     Ok(json!({
         "data": {
             "testing_policy": {
                 "status": policy["status"],
                 "execution_evidence": policy["execution_evidence"],
-                "behaviors": behaviors,
+                "behaviors": select("behavior_review")?,
                 "candidates": select("testing_candidate")?,
                 "sensitivity": {
                     "status": policy["sensitivity_status"],
@@ -65,31 +62,48 @@ fn review(root: &Path) -> Result<Value> {
                     "records": select("fault_experiment")?,
                 },
             },
-            "findings": evidence::query(&config, "SELECT * FROM finding WHERE tool = 'test-quality'")?,
+            "findings": select("finding")?,
         },
         "measurement_confidence": artifact["measurement_confidence"],
         "input_fingerprint": artifact["input_fingerprint"],
     }))
 }
 
+/// `measure test-quality`; the reviewed policy then.
+fn measure_policy(root: &Path) -> Result<Value> {
+    run(root, &["measure", "test-quality"])?;
+    Ok(review(root)?["data"]["testing_policy"].take())
+}
+
+/// The status of the fixture's one behaviour in a reviewed policy.
+fn behavior(policy: &Value) -> &Value {
+    &policy["behaviors"][0]["status"]
+}
+
 fn setup(root: &Path) -> Result<()> {
-    fs::create_dir_all(root.join("src"))?;
-    fs::create_dir_all(root.join("tests"))?;
-    fs::write(
-        root.join("Cargo.toml"),
-        "[package]\nname = 'ownership_fixture'\nversion = '0.1.0'\nedition = '2024'\n",
-    )?;
-    fs::write(root.join("src/lib.rs"), "pub fn value() -> u8 { 42 }\n")?;
-    fs::write(
-        root.join("tests/journey.rs"),
-        "#[test]\nfn journey() { assert_eq!(ownership_fixture::value(), 42); }\n",
-    )?;
-    fs::write(
-        root.join("rqlens.toml"),
-        "[rust]\nidentity_resolution = 'disabled'\n[testing_policy]\nmanifest = 'testing.toml'\n",
-    )?;
-    fs::write(root.join("testing.toml"), manifest())?;
-    Ok(())
+    project::write_files(
+        root,
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = 'ownership_fixture'\nversion = '0.1.0'\nedition = '2024'\n",
+            ),
+            ("src/lib.rs", "pub fn value() -> u8 { 42 }\n"),
+            (
+                "tests/journey.rs",
+                "#[test]\nfn journey() { assert_eq!(ownership_fixture::value(), 42); }\n",
+            ),
+            ("rqlens.toml", &config("")),
+            ("testing.toml", manifest()),
+        ],
+    )
+}
+
+/// The fixture's configuration, with `extra` after its testing policy.
+fn config(extra: &str) -> String {
+    format!(
+        "[rust]\nidentity_resolution = 'disabled'\n[testing_policy]\nmanifest = 'testing.toml'\n{extra}"
+    )
 }
 
 fn manifest() -> &'static str {
@@ -135,20 +149,12 @@ fn fault_reports_preserve_scoped_sensitivity() -> Result<()> {
 }
 
 fn ownership_execution(root: &Path) -> Result<()> {
-    run(root, &["measure", "test-quality"])?;
-    let before = review(root)?;
-    assert_eq!(
-        before["data"]["testing_policy"]["behaviors"][0]["status"],
-        "unknown"
-    );
+    assert_eq!(behavior(&measure_policy(root)?), "unknown");
     run(root, &["measure", "correctness-run"])?;
     run(root, &["measure", "test-quality"])?;
     let after = review(root)?;
     let policy = &after["data"]["testing_policy"];
-    assert_eq!(
-        policy["behaviors"][0]["status"], "observed_pass",
-        "{policy:#}"
-    );
+    assert_eq!(behavior(policy), "observed_pass", "{policy:#}");
     assert_eq!(policy["execution_evidence"], "passed");
     assert!(
         after["data"]["findings"]
@@ -169,14 +175,9 @@ fn ownership_execution(root: &Path) -> Result<()> {
         after["input_fingerprint"]["digest"],
         stale["input_fingerprint"]["digest"]
     );
-    assert_eq!(
-        stale["data"]["testing_policy"]["execution_evidence"],
-        "stale"
-    );
-    assert_eq!(
-        stale["data"]["testing_policy"]["behaviors"][0]["status"],
-        "unknown"
-    );
+    let policy = &stale["data"]["testing_policy"];
+    assert_eq!(policy["execution_evidence"], "stale");
+    assert_eq!(behavior(policy), "unknown");
 
     partial_inventory_guides_review(root)
 }
@@ -198,14 +199,9 @@ fn partial_inventory_guides_review(root: &Path) -> Result<()> {
     )?;
     assert_eq!(run[0]["run_status"], "passed");
     let review = review(root)?;
-    assert_eq!(
-        review["data"]["testing_policy"]["execution_evidence"],
-        "partial"
-    );
-    assert_eq!(
-        review["data"]["testing_policy"]["behaviors"][0]["status"],
-        "unknown"
-    );
+    let policy = &review["data"]["testing_policy"];
+    assert_eq!(policy["execution_evidence"], "partial");
+    assert_eq!(behavior(policy), "unknown");
     assert!(
         review["data"]["findings"]
             .as_array()
@@ -226,11 +222,7 @@ fn invalid_owner_declarations(root: &Path) -> Result<()> {
         root.join("testing.toml"),
         manifest().replace("target = \"journey\"", "target = \"other\""),
     )?;
-    run(root, &["measure", "test-quality"])?;
-    assert_eq!(
-        review(root)?["data"]["testing_policy"]["behaviors"][0]["status"],
-        "unresolved"
-    );
+    assert_eq!(behavior(&measure_policy(root)?), "unresolved");
 
     fs::write(root.join("testing.toml"), "version = 999\nbehaviors = []\n")?;
     run(root, &["measure", "test-quality"])?;
@@ -257,9 +249,15 @@ estimated_effort_hours = 0.5
     )
 }
 
+/// Declares `disposition` in the manifest.
+fn declare(root: &Path, disposition: &str) -> Result<()> {
+    let manifest = format!("{}{disposition}", manifest());
+    project::write_files(root, &[("testing.toml", &manifest)])
+}
+
+/// The status of the declared disposition's candidate.
 fn candidate_status(root: &Path) -> Result<Value> {
-    run(root, &["measure", "test-quality"])?;
-    Ok(review(root)?["data"]["testing_policy"]["candidates"][0]["candidate_status"].clone())
+    Ok(measure_policy(root)?["candidates"][0]["candidate_status"].take())
 }
 
 fn consolidation_and_reporters(root: &Path) -> Result<()> {
@@ -267,85 +265,51 @@ fn consolidation_and_reporters(root: &Path) -> Result<()> {
         root.join("tests/journey.rs"),
         "#[test]\nfn journey() { assert_eq!(ownership_fixture::value(), 42); }\n#[test]\nfn redundant() { assert_eq!(ownership_fixture::value(), 42); }\n",
     )?;
-    fs::write(
-        root.join("testing.toml"),
-        format!("{}{}", manifest(), disposition("consolidate")),
-    )?;
+    declare(root, &disposition("consolidate"))?;
     assert_eq!(candidate_status(root)?, "replacement_evidence_required");
     run(root, &["measure", "correctness-run"])?;
     assert_eq!(candidate_status(root)?, "value_review_candidate");
-    run(root, &["check"])?;
-    assert_reporter_agreement(root, "rust.testing.consolidation-review")?;
-    assert_eq!(policy_report(root)?["passed"], true);
-    Ok(())
+    let policy = check(root)?;
+    assert_eq!(policy["passed"], true);
+    assert_reporter_agreement(root, &policy, "rust.testing.consolidation-review")
 }
 
-fn assert_reporter_agreement(root: &Path, rule: &str) -> Result<()> {
+/// `sarif` exports the report's test-quality warnings for `rule` as they are.
+fn assert_reporter_agreement(root: &Path, policy: &Value, rule: &str) -> Result<()> {
     run(root, &["sarif"])?;
-    let policy = policy_report(root)?;
-    let sarif: Value = serde_json::from_str(&fs::read_to_string(
-        root.join("target/analysis/rqlens.sarif"),
-    )?)?;
-    let warning = policy["test_quality_warnings"]
-        .as_array()
-        .context("warnings")?
-        .iter()
-        .find(|row| row["rule_id"] == rule)
-        .context("candidate warning")?;
-    let exported = sarif["runs"][0]["results"]
-        .as_array()
-        .context("results")?
-        .iter()
-        .find(|row| row["ruleId"] == rule)
-        .context("SARIF candidate")?;
-    assert_eq!(exported["properties"]["rqlens_finding"], *warning);
-    Ok(())
+    let analysis = root.join("target/analysis");
+    report::assert_sarif_carries(&analysis, policy, "test_quality_warnings", rule)
 }
 
 fn low_value_and_retirement(root: &Path) -> Result<()> {
     // Low-value uniqueness does not require replacement execution.
-    fs::write(
-        root.join("testing.toml"),
-        format!("{}{}", manifest(), disposition("low_value")),
-    )?;
+    let low_value = disposition("low_value");
+    declare(root, &low_value)?;
     assert_eq!(candidate_status(root)?, "value_review_candidate");
     // A primary owner is not safe to delete just because a disposition says so.
-    fs::write(
-        root.join("testing.toml"),
-        format!(
-            "{}{}",
-            manifest(),
-            disposition("low_value").replace("name = \"redundant\"", "name = \"journey\"")
-        ),
+    declare(
+        root,
+        &low_value.replace("name = \"redundant\"", "name = \"journey\""),
     )?;
     assert_eq!(candidate_status(root)?, "distinct_risk_review_required");
 
-    compatibility_retirement(root)
-}
-
-fn compatibility_retirement(root: &Path) -> Result<()> {
-    let retirement = format!("{}{}", manifest(), disposition("retire_compatibility"));
-    fs::write(root.join("testing.toml"), &retirement)?;
+    let retirement = disposition("retire_compatibility");
+    declare(root, &retirement)?;
     assert_eq!(candidate_status(root)?, "support_review_required");
-    fs::write(
-        root.join("support.md"),
-        "Fixture support withdrawn at fixture-v2 by fixture-maintainer.\n",
+    project::write_files(
+        root,
+        &[
+            (
+                "support.md",
+                "Fixture support withdrawn at fixture-v2 by fixture-maintainer.\n",
+            ),
+            ("rqlens.toml", &config("evidence_inputs = ['support.md']\n")),
+        ],
     )?;
-    fs::write(
-        root.join("rqlens.toml"),
-        "[rust]\nidentity_resolution = 'disabled'\n[testing_policy]\nmanifest = 'testing.toml'\nevidence_inputs = ['support.md']\n",
-    )?;
-    fs::write(
-        root.join("testing.toml"),
-        format!(
-            "{retirement}\n[dispositions.support_decision]\nwithdrawn = true\ndocument = 'support.md'\neffective = 'fixture-v2'\napproved_by = 'fixture-maintainer'\n"
-        ),
-    )?;
+    let withdrawn = format!(
+        "{retirement}\n[dispositions.support_decision]\nwithdrawn = true\ndocument = 'support.md'\neffective = 'fixture-v2'\napproved_by = 'fixture-maintainer'\n"
+    );
+    declare(root, &withdrawn)?;
     assert_eq!(candidate_status(root)?, "retirement_review");
     Ok(())
-}
-
-/// The last kept `check`/`enforce` report.
-fn policy_report(root: &Path) -> Result<Value> {
-    evidence::file(&root.join("target/analysis"), "policy_report.json")
 }

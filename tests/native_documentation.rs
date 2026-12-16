@@ -4,67 +4,39 @@ pub mod evidence;
 #[path = "support/project.rs"]
 pub mod project;
 use anyhow::{Context, Result};
+use project::Project;
 use serde_json::Value;
-use std::fs;
-use std::path::Path;
 
-fn fixture(files: &[(&str, &str)]) -> Result<project::Project> {
-    let root = project::Project::empty()?;
-    root.write(
-        "Cargo.toml",
-        "[package]\nname = 'native-docs-fixture'\nversion = '0.0.0'\nedition = '2024'\n[workspace]\n",
-    )?;
-    root.write(
-        "rqlens.toml",
-        "source_roots = ['src']\noutput_dir = 'analysis'\n[rust]\nidentity_resolution = 'disabled'\n",
-    )?;
-    for (file, content) in files {
-        root.write(file, content)?;
-    }
-    Ok(root)
+/// A library named `native-docs-fixture` whose `src/lib.rs` is `source`.
+fn fixture(source: &str) -> Result<Project> {
+    Project::analysed(
+        "native-docs-fixture",
+        source,
+        "[rust]\nidentity_resolution = 'disabled'\n",
+    )
 }
 
-fn measure(root: &Path, tool: &str, file: &str) -> Result<Value> {
-    let output = project::command(root, &["measure", tool])
+/// The API documentation evidence of a fresh `measure api-health`.
+fn api_health(root: &Project) -> Result<Value> {
+    let mut command = root.command(&["measure", "api-health"]);
+    command
         .env("CARGO_TARGET_DIR", root.join("target"))
-        .env("CARGO_NET_OFFLINE", "true")
-        .output()?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    if tool == "api-health" {
-        return evidence::api_health(&root.join("rqlens.toml"));
-    }
-    Ok(serde_json::from_slice(&fs::read(
-        root.join("analysis").join(file),
-    )?)?)
+        .env("CARGO_NET_OFFLINE", "true");
+    project::expect(&mut command, true)?;
+    evidence::api_health(&root.config_path())
 }
 
-/// Measures a row-backed tool; returns whether it is complete and its findings.
-fn measure_findings(root: &Path, tool: &str) -> Result<(bool, Vec<Value>)> {
-    let output = project::command(root, &["measure", tool]).output()?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let query = |sql: String| evidence::query(&root.join("rqlens.toml"), &sql);
-    let complete = query(format!(
-        "SELECT complete FROM artifact WHERE tool = '{tool}'"
-    ))?;
-    let findings = query(format!("SELECT * FROM finding WHERE tool = '{tool}'"))?;
-    Ok((
-        complete.first().is_some_and(|row| row["complete"] == 1),
-        findings,
-    ))
+/// Measures reliability; whether it is complete, and its findings.
+fn reliability(root: &Project) -> Result<(bool, Vec<Value>)> {
+    root.run(&["measure", "reliability"])?;
+    let complete = root.row("SELECT complete FROM artifact WHERE tool = 'reliability'")?;
+    let findings = root.query("SELECT * FROM finding WHERE tool = 'reliability'")?;
+    Ok((complete["complete"] == 1, findings))
 }
 
 #[test]
 fn original_empty_hidden_and_inherent_method_probes_count_honestly() -> Result<()> {
-    let root = fixture(&[(
-        "src/lib.rs",
+    let root = fixture(
         r#"
 #![doc = "Crate contract."]
 #[doc = ""] pub struct Empty;
@@ -81,8 +53,8 @@ pub enum Choice { /// Variant contract.
 pub trait Service { fn undocumented_method(); }
 impl Service for Empty { fn undocumented_method() {} }
 "#,
-    )])?;
-    let report = measure(root.path(), "api-health", "api_health.json")?;
+    )?;
+    let report = api_health(&root)?;
     let rows = report["records"].as_array().context("API rows")?;
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
@@ -96,8 +68,7 @@ impl Service for Empty { fn undocumented_method() {} }
 
 #[test]
 fn generated_documentation_is_partial_with_null_totals_not_a_clean_zero() -> Result<()> {
-    let root = fixture(&[(
-        "src/lib.rs",
+    let root = fixture(
         r#"
 #![doc = include_str!("crate.md")]
 #[doc = include_str!("contract.md")]
@@ -105,8 +76,8 @@ pub unsafe fn contract_unknown() {}
 #[cfg_attr(feature = "hide", doc(hidden))] pub struct Conditional;
 create_items!();
 "#,
-    )])?;
-    let report = measure(root.path(), "api-health", "api_health.json")?;
+    )?;
+    let report = api_health(&root)?;
     let row = &report["records"][0];
     for field in [
         "public_item_count",
@@ -126,7 +97,7 @@ create_items!();
             .is_empty()
     );
     assert_eq!(report["measurement_confidence"]["complete"], false);
-    let (complete, findings) = measure_findings(root.path(), "reliability")?;
+    let (complete, findings) = reliability(&root)?;
     assert!(!complete);
     assert!(findings.is_empty());
     Ok(())
@@ -134,8 +105,7 @@ create_items!();
 
 #[test]
 fn unsafe_methods_and_traits_require_substantive_markdown_contracts() -> Result<()> {
-    let root = fixture(&[(
-        "src/lib.rs",
+    let root = fixture(
         r#"
 pub struct S;
 impl S {
@@ -161,8 +131,8 @@ pub unsafe trait Missing {}
 /// Implementors must preserve the marker invariant.
 pub unsafe trait Documented {}
 "#,
-    )])?;
-    let (_, findings) = measure_findings(root.path(), "reliability")?;
+    )?;
+    let (_, findings) = reliability(&root)?;
     assert_eq!(findings.len(), 4, "{findings:?}");
     assert!(
         findings
@@ -180,8 +150,7 @@ pub unsafe trait Documented {}
 
 #[test]
 fn real_comment_tokens_fix_long_rationales_without_accepting_strings() -> Result<()> {
-    let root = fixture(&[(
-        "src/lib.rs",
+    let root = fixture(
         r##"
 fn operations() {
     // SAFETY: the four-line consumer contract starts here.
@@ -207,8 +176,8 @@ fn inline_argument(pointer: *const u8) -> u8 {
     std::convert::identity(unsafe { *pointer })
 }
 "##,
-    )])?;
-    let (complete, findings) = measure_findings(root.path(), "reliability")?;
+    )?;
+    let (complete, findings) = reliability(&root)?;
     assert_eq!(findings.len(), 2, "{findings:?}");
     assert!(
         findings

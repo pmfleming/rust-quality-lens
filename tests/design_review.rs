@@ -1,103 +1,60 @@
 //! Real CLI review contracts. Every positive human declaration below is SYNTHETIC.
 #[path = "support/evidence.rs"]
 pub mod evidence;
+#[path = "support/project.rs"]
+pub mod project;
 #[path = "support/report.rs"]
-mod report;
+pub mod report;
 use anyhow::{Context, Result};
+use project::Project;
+use serde_json::{Value, json};
+use std::{fs, process::Output};
 use time::{Duration, OffsetDateTime};
+
+const RULE: &str = "rust.design.required-review";
 
 fn stamp(at: OffsetDateTime) -> String {
     at.format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_default()
 }
-use serde_json::{Value, json};
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-    thread,
-    time::Duration as Wait,
-};
-use tempfile::TempDir;
-const RULE: &str = "rust.design.required-review";
-fn fixture() -> Result<TempDir> {
-    let root = tempfile::Builder::new()
-        .prefix("rqlens-design-review-")
-        .tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("src/lib.rs"),
+fn fixture() -> Result<Project> {
+    let root = Project::library(
+        "review-fixture",
         "//! Fixture library.\n/// Returns the supplied count unchanged.\npub fn count(value:u8)->u8 {value}\n",
     )?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='review-fixture'\nversion='0.0.0'\nedition='2024'\n[workspace]\n",
-    )?;
-    configure(root.path(), "src", true, true, 0, "")?;
+    configure(&root, "src", "")?;
     Ok(root)
 }
-fn configure(
-    root: &Path,
-    scope: &str,
-    required: bool,
-    gate: bool,
-    maximum: usize,
-    extra: &str,
-) -> Result<()> {
-    let policy = if gate {
-        format!("[policy.rules.\"{RULE}\"]\nlevel='error'\nmax={maximum}\n")
-    } else {
-        String::new()
-    };
-    fs::write(
-        root.join("rqlens.toml"),
-        format!(
-            "source_roots=['src']\noutput_dir='analysis'\n[design_review]\nmanifest='reviews.json'\n[[design_review.requirements]]\nid='docs-contract'\ntopic='documentation-usefulness'\nsources=['{scope}']\nrequired={required}\nmax_age_days=90\n{policy}{extra}"
+/// A required review of `scope`, gated at zero unmet reviews.
+fn configure(root: &Project, scope: &str, extra: &str) -> Result<()> {
+    root.write(
+        "rqlens.toml",
+        &format!(
+            "source_roots=['src']\noutput_dir='analysis'\n[design_review]\nmanifest='reviews.json'\n[[design_review.requirements]]\nid='docs-contract'\ntopic='documentation-usefulness'\nsources=['{scope}']\nrequired=true\nmax_age_days=90\n[policy.rules.\"{RULE}\"]\nlevel='error'\nmax=0\n{extra}"
         ),
     )?;
     Ok(())
 }
-fn invoke(root: &Path, args: &[&str], success: bool) -> Result<Output> {
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .env("RQLENS_RUNS_DB", "off")
-        .env(
-            "RQLENS_CACHE_DIR",
-            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-        )
-        .current_dir(root)
-        .args(args)
-        .output()?;
-    report::keep(&root.join("analysis"), args, &output.stdout);
-    assert_eq!(
-        output.status.success(),
+/// `rqlens <args>` run from the project, finding its configuration there.
+fn invoke(root: &Project, args: &[&str], success: bool) -> Result<Output> {
+    project::expect(
+        project::rqlens().current_dir(root.path()).args(args),
         success,
-        "{args:?}: {}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(output)
+    )
 }
-fn inspect(root: &Path, action: &str) -> Result<Value> {
+fn inspect(root: &Project, action: &str) -> Result<Value> {
     Ok(serde_json::from_slice(
         &invoke(root, &["design-review", action], true)?.stdout,
     )?)
 }
-fn write_manifest(root: &Path, value: &Value) -> Result<()> {
-    fs::write(root.join("reviews.json"), serde_json::to_vec_pretty(value)?)?;
+fn write_manifest(root: &Project, value: &Value) -> Result<()> {
+    root.write("reviews.json", &serde_json::to_string_pretty(value)?)?;
     Ok(())
 }
-fn report(root: &Path, name: &str) -> Result<Value> {
-    evidence::file(&root.join("analysis"), name)
-}
 fn evaluation(policy: &Value) -> Result<&Value> {
-    policy["policy_rule_evaluations"]
-        .as_array()
-        .context("evaluations")?
-        .iter()
-        .find(|row| row["rule_id"] == RULE)
-        .context("review evaluation")
+    report::evaluation(policy, RULE)
 }
-fn synthetic_human(root: &Path) -> Result<Value> {
+fn synthetic_human(root: &Project) -> Result<Value> {
     let mut draft = inspect(root, "prepare")?;
     let record = &mut draft["records"][0];
     record["decision"] = json!("accepted");
@@ -110,107 +67,114 @@ fn synthetic_human(root: &Path) -> Result<Value> {
     record["expires_at"] = json!(stamp(OffsetDateTime::now_utc() + Duration::days(1)));
     Ok(draft)
 }
-fn assert_unmet(root: &Path) -> Result<Value> {
-    invoke(root, &["check"], false)?;
-    let policy = report(root, "policy_report.json")?;
+/// `check` passes with the review accepted; its policy report.
+fn assert_met(root: &Project) -> Result<Value> {
+    report::policy(&invoke(root, &["check"], true)?)
+}
+/// `check` fails with the required review unmet; its policy report.
+fn assert_unmet(root: &Project) -> Result<Value> {
+    let policy = report::policy(&invoke(root, &["check"], false)?)?;
     assert_ne!(evaluation(&policy)?["status"], "passed");
     assert_ne!(policy["design_review"]["accepted_required"], 1);
     Ok(policy)
 }
-fn assert_sarif(root: &Path, policy: &Value) -> Result<()> {
-    invoke(root, &["sarif"], true)?;
-    let sarif = report(root, "rqlens.sarif")?;
-    let results = sarif["runs"][0]["results"].as_array().context("results")?;
-    let findings = policy["design_review_findings"]
-        .as_array()
-        .context("findings")?;
+/// [`assert_unmet`], because the evidence could not be evaluated.
+fn assert_incomplete(root: &Project, case: &str) -> Result<()> {
     assert_eq!(
-        results.iter().filter(|row| row["ruleId"] == RULE).count(),
-        findings.len()
+        evaluation(&assert_unmet(root)?)?["status"],
+        "incomplete",
+        "{case}"
     );
-    for finding in findings {
-        assert!(
-            results
-                .iter()
-                .any(|row| row["properties"]["rqlens_finding"] == *finding)
-        );
-    }
     Ok(())
+}
+fn assert_sarif(root: &Project, policy: &Value) -> Result<()> {
+    invoke(root, &["sarif"], true)?;
+    let analysis = root.join("analysis");
+    report::assert_sarif_carries(&analysis, policy, "design_review_findings", RULE)
 }
 #[test]
 fn pending_drafts_are_not_human_approval() -> Result<()> {
     let root = fixture()?;
-    let draft = inspect(root.path(), "prepare")?;
+    let draft = inspect(&root, "prepare")?;
     assert_eq!(draft["records"][0]["reviewer"]["kind"], "ai");
     assert_eq!(draft["records"][0]["decision"], "pending-human");
     assert!(draft["records"][0]["reviewed_at"].is_null());
     assert!(
-        !root.path().join("reviews.json").exists(),
+        !root.join("reviews.json").exists(),
         "prepare must not write"
     );
-    write_manifest(root.path(), &draft)?;
-    let policy = assert_unmet(root.path())?;
+    // The draft has exactly the record fields the published schema requires.
+    let schema = inspect(&root, "schema")?;
+    let required = &schema["$defs"]["record"]["required"];
+    let mut fields = draft["records"][0]
+        .as_object()
+        .context("draft record")?
+        .keys()
+        .filter(|key| *key != "observations")
+        .map(|key| json!(key))
+        .collect::<Vec<_>>();
+    fields.sort_by_key(Value::to_string);
+    let mut required = required.as_array().context("required fields")?.clone();
+    required.sort_by_key(Value::to_string);
+    assert_eq!(fields, required);
+    write_manifest(&root, &draft)?;
+    let policy = assert_unmet(&root)?;
     assert_eq!(evaluation(&policy)?["observed"], 1);
     assert_eq!(
         evaluation(&policy)?["counting_unit"],
         "unmet-required-human-review-obligation"
     );
-    assert_sarif(root.path(), &policy)?;
+    assert_sarif(&root, &policy)?;
     Ok(())
 }
 #[test]
 fn synthetic_human_declarations_are_source_bound() -> Result<()> {
     let root = fixture()?;
-    let mut manifest = synthetic_human(root.path())?;
-    write_manifest(root.path(), &manifest)?;
-    invoke(root.path(), &["check"], true)?;
-    let accepted = report(root.path(), "policy_report.json")?;
+    let mut manifest = synthetic_human(&root)?;
+    write_manifest(&root, &manifest)?;
+    let accepted = assert_met(&root)?;
     assert_eq!(evaluation(&accepted)?["observed"], 0);
     assert_eq!(accepted["design_review"]["identity_authenticated"], false);
-    assert_sarif(root.path(), &accepted)?;
+    assert_sarif(&root, &accepted)?;
     manifest["records"][0]["decision"] = json!("not-applicable");
-    write_manifest(root.path(), &manifest)?;
-    invoke(root.path(), &["check"], true)?;
-    fs::write(
-        root.path().join("src/lib.rs"),
-        "//! Changed contract.\npub fn changed() {}\n",
-    )?;
-    assert_unmet(root.path())?;
+    write_manifest(&root, &manifest)?;
+    assert_met(&root)?;
+    root.write("src/lib.rs", "//! Changed contract.\npub fn changed() {}\n")?;
+    assert_unmet(&root)?;
     Ok(())
 }
-fn mutate(manifest: &mut Value, kind: &str) {
+/// The valid synthetic `manifest` broken in one way; `true` when that makes
+/// the evidence unusable rather than an unmet review.
+fn mutate(manifest: &mut Value, kind: &str) -> bool {
+    let record = &mut manifest["records"][0];
+    let at = |hours: i64| json!(stamp(OffsetDateTime::now_utc() + Duration::hours(hours)));
     match kind {
         "duplicate" => {
-            let record = manifest["records"][0].clone();
+            let record = record.clone();
             if let Some(records) = manifest["records"].as_array_mut() {
                 records.push(record);
             }
         }
-        "algorithm" => manifest["records"][0]["binding"]["algorithm"] = json!("unknown-v9"),
-        "future" => {
-            manifest["records"][0]["reviewed_at"] =
-                json!(stamp(OffsetDateTime::now_utc() + Duration::hours(1)))
-        }
+        "algorithm" => record["binding"]["algorithm"] = json!("unknown-v9"),
+        "future" => record["reviewed_at"] = at(1),
         "expired" => {
-            manifest["records"][0]["reviewed_at"] =
-                json!(stamp(OffsetDateTime::now_utc() - Duration::days(2)));
-            manifest["records"][0]["expires_at"] =
-                json!(stamp(OffsetDateTime::now_utc() - Duration::days(1)));
+            record["reviewed_at"] = at(-48);
+            record["expires_at"] = at(-24);
         }
-        "ai" => manifest["records"][0]["reviewer"]["kind"] = json!("ai"),
-        "synthetic" => manifest["records"][0]["reviewer"]["kind"] = json!("synthetic"),
-        "rationale" => manifest["records"][0]["rationale"] = json!("LGTM"),
-        "topic" => manifest["records"][0]["topic"] = json!("newtypes"),
+        "ai" | "synthetic" => record["reviewer"]["kind"] = json!(kind),
+        "rationale" => record["rationale"] = json!("LGTM"),
+        "topic" => record["topic"] = json!("newtypes"),
         "rubric" => manifest["rubric_digest"] = json!("old-rubric"),
         "schema" => manifest["schema_version"] = json!(99),
         "missing" => manifest["records"] = json!([]),
-        _ => manifest["records"][0]["expires_at"] = Value::Null,
+        _ => record["expires_at"] = Value::Null,
     }
+    ["duplicate", "algorithm", "rubric", "schema"].contains(&kind)
 }
 #[test]
 fn invalid_and_unsupported_review_evidence_abstains() -> Result<()> {
     let root = fixture()?;
-    let valid = synthetic_human(root.path())?;
+    let valid = synthetic_human(&root)?;
     for kind in [
         "duplicate",
         "algorithm",
@@ -226,45 +190,38 @@ fn invalid_and_unsupported_review_evidence_abstains() -> Result<()> {
         "expiry",
     ] {
         let mut manifest = valid.clone();
-        mutate(&mut manifest, kind);
-        write_manifest(root.path(), &manifest)?;
-        let policy = assert_unmet(root.path())?;
-        if ["duplicate", "algorithm", "rubric", "schema"].contains(&kind) {
-            assert_eq!(evaluation(&policy)?["status"], "incomplete", "{kind}");
+        let unusable = mutate(&mut manifest, kind);
+        write_manifest(&root, &manifest)?;
+        if unusable {
+            assert_incomplete(&root, kind)?;
+        } else {
+            assert_unmet(&root)?;
         }
     }
-    fs::write(root.path().join("reviews.json"), "not JSON")?;
-    assert_eq!(
-        evaluation(&assert_unmet(root.path())?)?["status"],
-        "incomplete"
-    );
-    Ok(())
+    root.write("reviews.json", "not JSON")?;
+    assert_incomplete(&root, "not JSON")
 }
 #[test]
 fn additions_removals_and_requirement_changes_invalidate_binding() -> Result<()> {
     let root = fixture()?;
-    write_manifest(root.path(), &synthetic_human(root.path())?)?;
-    let before = inspect(root.path(), "fingerprint")?;
-    fs::write(root.path().join("src/added.md"), "Added source contract.")?;
-    assert_ne!(before, inspect(root.path(), "fingerprint")?);
-    assert_unmet(root.path())?;
-    write_manifest(root.path(), &synthetic_human(root.path())?)?;
-    fs::remove_file(root.path().join("src/added.md"))?;
-    assert_unmet(root.path())?;
-    write_manifest(root.path(), &synthetic_human(root.path())?)?;
-    let config = root.path().join("rqlens.toml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config)?.replace("max_age_days=90", "max_age_days=30"),
-    )?;
-    assert_unmet(root.path())?;
+    write_manifest(&root, &synthetic_human(&root)?)?;
+    let before = inspect(&root, "fingerprint")?;
+    root.write("src/added.md", "Added source contract.")?;
+    assert_ne!(before, inspect(&root, "fingerprint")?);
+    assert_unmet(&root)?;
+    write_manifest(&root, &synthetic_human(&root)?)?;
+    fs::remove_file(root.join("src/added.md"))?;
+    assert_unmet(&root)?;
+    write_manifest(&root, &synthetic_human(&root)?)?;
+    root.replace("rqlens.toml", "max_age_days=90", "max_age_days=30")?;
+    assert_unmet(&root)?;
     Ok(())
 }
 #[test]
 fn unsupported_empty_self_referential_and_outside_scopes_cannot_approve() -> Result<()> {
     let root = fixture()?;
-    write_manifest(root.path(), &synthetic_human(root.path())?)?;
-    fs::create_dir(root.path().join("empty"))?;
+    write_manifest(&root, &synthetic_human(&root)?)?;
+    fs::create_dir(root.join("empty"))?;
     for scope in [
         "empty",
         "missing",
@@ -273,13 +230,9 @@ fn unsupported_empty_self_referential_and_outside_scopes_cannot_approve() -> Res
         "reviews.json",
         ".",
     ] {
-        configure(root.path(), scope, true, true, 0, "")?;
-        invoke(root.path(), &["design-review", "prepare"], false)?;
-        assert_eq!(
-            evaluation(&assert_unmet(root.path())?)?["status"],
-            "incomplete",
-            "{scope}"
-        );
+        configure(&root, scope, "")?;
+        invoke(&root, &["design-review", "prepare"], false)?;
+        assert_incomplete(&root, scope)?;
     }
     Ok(())
 }
@@ -292,58 +245,50 @@ fn symlink_scopes_are_not_followed() -> Result<()> {
         external.path().join("secret.rs"),
         "SECRET OUTSIDE REVIEW ROOT",
     )?;
-    std::os::unix::fs::symlink(external.path(), root.path().join("linked"))?;
-    configure(root.path(), "linked", true, true, 0, "")?;
-    let output = invoke(root.path(), &["design-review", "inspect"], true)?;
+    std::os::unix::fs::symlink(external.path(), root.join("linked"))?;
+    configure(&root, "linked", "")?;
+    let output = invoke(&root, &["design-review", "inspect"], true)?;
     assert!(!String::from_utf8_lossy(&output.stdout).contains("SECRET OUTSIDE"));
-    assert_unmet(root.path())?;
+    assert_unmet(&root)?;
     Ok(())
 }
 #[cfg(unix)]
 #[test]
 fn non_regular_and_oversized_review_inputs_are_bounded() -> Result<()> {
     let root = fixture()?;
-    assert!(
-        Command::new("mkfifo")
-            .arg(root.path().join("reviews.json"))
-            .status()?
-            .success()
-    );
-    let output = Command::new("timeout")
-        .env("RQLENS_RUNS_DB", "off")
-        .env(
-            "RQLENS_CACHE_DIR",
-            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-        )
-        .args([
-            "3",
-            env!("CARGO_BIN_EXE_rqlens"),
-            "design-review",
-            "inspect",
-        ])
+    let mut fifo = std::process::Command::new("mkfifo");
+    project::expect(fifo.arg(root.join("reviews.json")), true)?;
+    // Under `timeout`, so that a read that blocks fails the test.
+    let mut bounded = project::rqlens();
+    bounded
         .current_dir(root.path())
-        .output()?;
-    assert!(
-        output.status.success(),
-        "FIFO inspection must return before its deadline"
-    );
+        .args(["design-review", "inspect"]);
+    let mut timeout = std::process::Command::new("timeout");
+    timeout
+        .arg("3")
+        .arg(bounded.get_program())
+        .args(bounded.get_args())
+        .envs(
+            bounded
+                .get_envs()
+                .filter_map(|(key, value)| Some((key, value?))),
+        )
+        .current_dir(root.path());
+    let output = project::expect(&mut timeout, true)?;
     let inspection: Value = serde_json::from_slice(&output.stdout)?;
     assert!(
         inspection["unavailable"]
             .as_str()
             .is_some_and(|message| message.contains("regular file"))
     );
-    fs::remove_file(root.path().join("reviews.json"))?;
-    let file = fs::File::create(root.path().join("reviews.json"))?;
+    fs::remove_file(root.join("reviews.json"))?;
+    let file = fs::File::create(root.join("reviews.json"))?;
     file.set_len(2 * 1024 * 1024 + 1)?;
-    assert_eq!(
-        evaluation(&assert_unmet(root.path())?)?["status"],
-        "incomplete"
-    );
-    let source = fs::File::create(root.path().join("large.rs"))?;
+    assert_incomplete(&root, "oversized manifest")?;
+    let source = fs::File::create(root.join("large.rs"))?;
     source.set_len(8 * 1024 * 1024 + 1)?;
-    configure(root.path(), "large.rs", true, true, 0, "")?;
-    invoke(root.path(), &["design-review", "prepare"], false)?;
+    configure(&root, "large.rs", "")?;
+    invoke(&root, &["design-review", "prepare"], false)?;
     Ok(())
 }
 
@@ -351,82 +296,64 @@ fn non_regular_and_oversized_review_inputs_are_bounded() -> Result<()> {
 fn waivers_and_rule_exclusions_cannot_turn_missing_reviews_into_coverage() -> Result<()> {
     let root = fixture()?;
     let waiver = "[[policy.waivers]]\nrule_id='rust.design.required-review'\npath='src/lib.rs'\nowner='synthetic fixture owner'\nexpires='2099-01-01'\nreason='Synthetic exception cannot constitute a human review.'\n";
-    configure(root.path(), "src", true, true, 0, waiver)?;
-    assert_unmet(root.path())?;
-    let config = root.path().join("rqlens.toml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config)?.replace("max=0", "max=0\nexclude_paths=['src/lib.rs']"),
+    configure(&root, "src", waiver)?;
+    assert_unmet(&root)?;
+    root.replace(
+        "rqlens.toml",
+        "max=0",
+        "max=0\nexclude_paths=['src/lib.rs']",
     )?;
-    assert_eq!(
-        evaluation(&assert_unmet(root.path())?)?["status"],
-        "incomplete"
-    );
-    Ok(())
+    assert_incomplete(&root, "excluded")
 }
 #[test]
 fn review_metadata_changes_invalidate_cached_artifacts_and_duplicates_abstain() -> Result<()> {
     let root = fixture()?;
-    let mut manifest = synthetic_human(root.path())?;
-    write_manifest(root.path(), &manifest)?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    let original =
-        evidence::api_health(&root.path().join("rqlens.toml"))?["input_fingerprint"].clone();
+    let mut manifest = synthetic_human(&root)?;
+    write_manifest(&root, &manifest)?;
+    invoke(&root, &["measure", "api-health"], true)?;
+    let fingerprint = || -> Result<Value> {
+        Ok(evidence::api_health(&root.config_path())?["input_fingerprint"].clone())
+    };
+    let original = fingerprint()?;
+    let rationale = manifest["records"][0]["rationale"]
+        .as_str()
+        .context("rationale")?;
     manifest["records"][0]["rationale"] = json!(format!(
-        "{} Additional synthetic fixture metadata.",
-        manifest["records"][0]["rationale"]
-            .as_str()
-            .context("rationale")?
+        "{rationale} Additional synthetic fixture metadata."
     ));
-    write_manifest(root.path(), &manifest)?;
-    invoke(root.path(), &["sarif"], false)?;
-    invoke(root.path(), &["check"], true)?;
-    assert_eq!(
-        report(root.path(), "policy_report.json")?["artifact_status"]["api-health"]["status"],
-        "stale"
-    );
-    assert_eq!(
-        evidence::api_health(&root.path().join("rqlens.toml"))?["input_fingerprint"],
-        original
-    );
-    let config = root.path().join("rqlens.toml");
-    let extra =
-        "\n[[design_review.requirements]]\nid='docs-contract'\ntopic='newtypes'\nsources=['src']\n";
-    fs::write(&config, format!("{}{extra}", fs::read_to_string(&config)?))?;
-    assert_eq!(
-        evaluation(&assert_unmet(root.path())?)?["status"],
-        "incomplete"
-    );
-    Ok(())
+    write_manifest(&root, &manifest)?;
+    invoke(&root, &["sarif"], false)?;
+    let policy = assert_met(&root)?;
+    assert_eq!(policy["artifact_status"]["api-health"]["status"], "stale");
+    assert_eq!(fingerprint()?, original);
+    root.append(
+        "rqlens.toml",
+        "\n[[design_review.requirements]]\nid='docs-contract'\ntopic='newtypes'\nsources=['src']\n",
+    )?;
+    assert_incomplete(&root, "duplicate requirement")
 }
 
 #[test]
 fn expiry_is_rechecked_by_later_sarif_and_check_without_source_changes() -> Result<()> {
     let root = fixture()?;
-    let mut manifest = synthetic_human(root.path())?;
+    let mut manifest = synthetic_human(&root)?;
     let expiry = OffsetDateTime::now_utc() + Duration::seconds(10);
     manifest["records"][0]["expires_at"] = json!(stamp(expiry));
-    write_manifest(root.path(), &manifest)?;
-    invoke(root.path(), &["measure", "api-health"], true)?;
-    invoke(root.path(), &["check"], true)?;
-    let fingerprint = inspect(root.path(), "fingerprint")?;
+    write_manifest(&root, &manifest)?;
+    invoke(&root, &["measure", "api-health"], true)?;
+    assert_met(&root)?;
+    let fingerprint = inspect(&root, "fingerprint")?;
     while OffsetDateTime::now_utc() <= expiry {
-        thread::sleep(Wait::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    assert_eq!(fingerprint, inspect(root.path(), "fingerprint")?);
-    invoke(root.path(), &["sarif"], true)?;
-    let sarif = report(root.path(), "rqlens.sarif")?;
+    assert_eq!(fingerprint, inspect(&root, "fingerprint")?);
+    invoke(&root, &["sarif"], true)?;
+    let sarif: Value = serde_json::from_slice(&fs::read(root.join("analysis/rqlens.sarif"))?)?;
     assert_eq!(
         sarif["runs"][0]["properties"]["design_review"]["unmet_required"],
         1
     );
-    assert!(
-        sarif["runs"][0]["results"]
-            .as_array()
-            .context("results")?
-            .iter()
-            .any(|row| row["ruleId"] == RULE)
-    );
-    assert_unmet(root.path())?;
+    assert!(!report::sarif(&root.join("analysis"), RULE)?.is_empty());
+    assert_unmet(&root)?;
     Ok(())
 }

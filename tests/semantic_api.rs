@@ -1,79 +1,53 @@
 #[path = "support/evidence.rs"]
 pub mod evidence;
+#[path = "support/project.rs"]
+pub mod project;
 #[path = "support/report.rs"]
-mod report;
+pub mod report;
 use anyhow::{Context, Result};
+use project::Project;
 use serde_json::Value;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
-use tempfile::TempDir;
+use std::process::Output;
 
-fn fixture(source: &str) -> Result<TempDir> {
-    let root = tempfile::Builder::new()
-        .prefix("rqlens-semantic-api-")
-        .tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='semantic-fixture'\nversion='0.0.0'\nedition='2024'\n[workspace]\n[features]\nextra=[]\n",
-    )?;
-    fs::write(root.path().join("src/lib.rs"), source)?;
-    configure(root.path(), "public_api_backend='rustdoc-json-v1'", "")?;
+fn fixture(source: &str) -> Result<Project> {
+    let root = Project::library("semantic-fixture", source)?;
+    root.append("Cargo.toml", "[features]\nextra=[]\n")?;
+    configure(&root, "public_api_backend='rustdoc-json-v1'", "")?;
     Ok(root)
 }
-fn configure(root: &Path, verification: &str, policy: &str) -> Result<()> {
-    fs::write(
-        root.join("rqlens.toml"),
-        format!(
-            "project_root='.'\nsource_roots=['src']\noutput_dir='analysis'\n[verification]\n{verification}\n{policy}"
-        ),
-    )?;
-    Ok(())
+fn configure<'a>(root: &'a Project, verification: &str, policy: &str) -> Result<&'a Project> {
+    let config = format!(
+        "project_root='.'\nsource_roots=['src']\noutput_dir='analysis'\n[verification]\n{verification}\n{policy}"
+    );
+    root.write("rqlens.toml", &config)
 }
+/// `rqlens <args>` with nightly rustdoc features allowed when `bootstrap`
+/// says, which must succeed exactly when `success` says.
 fn run(
-    root: &Path,
+    root: &Project,
     args: &[&str],
     bootstrap: bool,
     environment: &[(&str, &str)],
+    success: bool,
 ) -> Result<Output> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rqlens"));
-    command.env("RQLENS_RUNS_DB", "off");
-    command.env(
-        "RQLENS_CACHE_DIR",
-        concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-    );
-    command
-        .current_dir(root)
-        .args(args)
-        .env_remove("RUSTC_BOOTSTRAP");
+    let mut command = root.command(args);
+    command.env_remove("RUSTC_BOOTSTRAP");
     if bootstrap {
         command.env("RUSTC_BOOTSTRAP", "1");
     }
-    for (key, value) in environment {
-        command.env(key, value);
-    }
-    let output = command.output()?;
-    report::keep(&root.join("analysis"), args, &output.stdout);
-    Ok(output)
+    project::expect(command.envs(environment.iter().copied()), success)
 }
-fn measure(root: &Path, bootstrap: bool, environment: &[(&str, &str)]) -> Result<Value> {
-    let output = run(root, &["measure", "semantic-api"], bootstrap, environment)?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let config = root.join("rqlens.toml");
-    let select = |table: &str| {
-        evidence::query(
-            &config,
-            &format!("SELECT * FROM {table} WHERE tool = 'semantic-api'"),
-        )
-        .map(Value::Array)
-    };
+fn measure(root: &Project, bootstrap: bool, environment: &[(&str, &str)]) -> Result<Value> {
+    run(
+        root,
+        &["measure", "semantic-api"],
+        bootstrap,
+        environment,
+        true,
+    )?;
+    let config = root.config_path();
+    let select =
+        |table: &str| evidence::tool_rows(&config, table, "semantic-api").map(Value::Array);
     Ok(serde_json::json!({
         "summary": select("api_inventory")?[0],
         "items": select("api_item")?,
@@ -82,9 +56,6 @@ fn measure(root: &Path, bootstrap: bool, environment: &[(&str, &str)]) -> Result
         "dependencies": select("api_dependency")?,
         "relationships": select("api_relationship")?,
     }))
-}
-fn read(root: &Path, file: &str) -> Result<Value> {
-    evidence::file(&root.join("analysis"), file)
 }
 fn item<'a>(report: &'a Value, name: &str) -> Result<&'a Value> {
     report["items"]
@@ -98,11 +69,8 @@ const API: &str = "//! Crate documentation.\nmod private {\n /// Definition docs
 #[test]
 fn generated_export_graph_joins_members_docs_and_actual_standard_debug() -> Result<()> {
     let root = fixture(API)?;
-    fs::write(
-        root.path().join("src/generated.md"),
-        "Expanded generated documentation.",
-    )?;
-    let report = measure(root.path(), true, &[])?;
+    root.write("src/generated.md", "Expanded generated documentation.")?;
+    let report = measure(&root, true, &[])?;
     assert_eq!(report["summary"]["status"], "completed");
     assert_eq!(
         item(&report, "Record")?["standard_debug"],
@@ -145,33 +113,25 @@ fn features_and_profile_cfg_are_captured_from_actual_cargo_artifacts() -> Result
     let root = fixture(
         "//! Crate.\n#[cfg(feature=\"extra\")] pub struct Extra;\n#[cfg(debug_assertions)] pub struct DebugMode;\n#[cfg(semantic_mode)] pub struct CustomCfg;\n",
     )?;
+    let debug_assertions = "CARGO_PROFILE_DEV_DEBUG_ASSERTIONS";
     let base = measure(
-        root.path(),
+        &root,
         true,
-        &[
-            ("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "false"),
-            ("RUSTDOCFLAGS", ""),
-        ],
+        &[(debug_assertions, "false"), ("RUSTDOCFLAGS", "")],
     )?;
     assert!(item(&base, "Extra").is_err());
     item(&base, "DebugMode")?; // rustdoc's cfg is not inferred from Cargo runtime profile metadata.
     assert!(item(&base, "CustomCfg").is_err());
     configure(
-        root.path(),
+        &root,
         "public_api_backend='rustdoc-json-v1'\nfeatures=['extra']",
         "",
     )?;
-    let extra = measure(
-        root.path(),
-        true,
-        &[
-            ("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "true"),
-            ("RUSTDOCFLAGS", "--cfg semantic_mode"),
-        ],
-    )?;
-    item(&extra, "Extra")?;
-    item(&extra, "DebugMode")?;
-    item(&extra, "CustomCfg")?;
+    let flags = ("RUSTDOCFLAGS", "--cfg semantic_mode");
+    let extra = measure(&root, true, &[(debug_assertions, "true"), flags])?;
+    for name in ["Extra", "DebugMode", "CustomCfg"] {
+        item(&extra, name)?;
+    }
     assert_eq!(extra["contexts"][0]["features"], "extra");
     assert_eq!(extra["contexts"][0]["debug_assertions"], 1);
     assert_ne!(
@@ -180,57 +140,53 @@ fn features_and_profile_cfg_are_captured_from_actual_cargo_artifacts() -> Result
     );
     Ok(())
 }
+/// The summary said the API could not be captured and counted nothing.
+fn assert_uncounted(report: &Value, status: &str) {
+    assert_eq!(report["summary"]["status"], status);
+    assert!(report["summary"]["item_count"].is_null());
+}
 #[test]
 fn disabled_and_stable_unsupported_captures_never_establish_zero_or_read_stale_json() -> Result<()>
 {
     let root = fixture("//! Crate.\npub struct Present;\n")?;
-    let supported = measure(root.path(), true, &[])?;
+    let supported = measure(&root, true, &[])?;
     item(&supported, "Present")?;
-    let unavailable = measure(root.path(), false, &[])?;
-    assert_eq!(unavailable["summary"]["status"], "unavailable");
-    assert!(unavailable["summary"]["item_count"].is_null());
+    let unavailable = measure(&root, false, &[])?;
+    assert_uncounted(&unavailable, "unavailable");
     assert_eq!(unavailable["items"].as_array().map(Vec::len), Some(0));
     assert_ne!(
         supported["contexts"][0]["private_target_directory"],
         unavailable["contexts"][0]["private_target_directory"]
     );
-    configure(root.path(), "public_api=false", "")?;
-    let disabled = measure(root.path(), false, &[])?;
-    assert_eq!(disabled["summary"]["status"], "disabled");
-    assert!(disabled["summary"]["item_count"].is_null());
+    configure(&root, "public_api=false", "")?;
+    assert_uncounted(&measure(&root, false, &[])?, "disabled");
     Ok(())
 }
 #[test]
 fn failed_compilation_does_not_parse_prior_successful_output() -> Result<()> {
     let root = fixture("//! Crate.\npub struct Previous;\n")?;
-    item(&measure(root.path(), true, &[])?, "Previous")?;
-    fs::write(
-        root.path().join("src/lib.rs"),
-        "compile_error!(\"deliberate failure\");",
-    )?;
-    let failed = measure(root.path(), true, &[])?;
-    assert_eq!(failed["summary"]["status"], "unavailable");
-    assert!(failed["summary"]["item_count"].is_null());
+    item(&measure(&root, true, &[])?, "Previous")?;
+    root.write("src/lib.rs", "compile_error!(\"deliberate failure\");")?;
+    let failed = measure(&root, true, &[])?;
+    assert_uncounted(&failed, "unavailable");
     assert!(item(&failed, "Previous").is_err());
     assert_eq!(failed["contexts"][0]["output_reused_after_failure"], 0);
     Ok(())
 }
-fn dependency(root: &Path, package: &str, library: &str, source: &str) -> Result<()> {
-    let manifest = root.join("Cargo.toml");
-    let text =
-        fs::read_to_string(&manifest)?.replace("[workspace]", "[workspace]\nexclude=['dep']");
-    fs::write(
-        manifest,
-        format!("{text}\n[dependencies]\n{library}={{package='{package}',path='dep'}}\n"),
-    )?;
-    fs::create_dir_all(root.join("dep/src"))?;
-    fs::write(
-        root.join("dep/Cargo.toml"),
-        format!(
-            "[package]\nname='{package}'\nversion='0.2.3'\nedition='2024'\n[lib]\nname='{library}'\n"
-        ),
-    )?;
-    fs::write(root.join("dep/src/lib.rs"), source)?;
+/// A path dependency `library` from package `package` with `source`.
+fn dependency(root: &Project, package: &str, library: &str, source: &str) -> Result<()> {
+    root.replace("Cargo.toml", "[workspace]", "[workspace]\nexclude=['dep']")?
+        .append(
+            "Cargo.toml",
+            &format!("\n[dependencies]\n{library}={{package='{package}',path='dep'}}\n"),
+        )?
+        .write(
+            "dep/Cargo.toml",
+            &format!(
+                "[package]\nname='{package}'\nversion='0.2.3'\nedition='2024'\n[lib]\nname='{library}'\n"
+            ),
+        )?
+        .write("dep/src/lib.rs", source)?;
     Ok(())
 }
 #[test]
@@ -238,17 +194,16 @@ fn external_reexport_binds_exact_same_capture_artifact_not_a_name_guess() -> Res
     let root =
         fixture("//! Crate.\n#[doc(no_inline)] pub use api_dep::External as ExternalAlias;\n")?;
     dependency(
-        root.path(),
+        &root,
         "actual-dependency",
         "api_dep",
         "//! Dependency.\npub struct External;\n",
     )?;
-    let report = measure(root.path(), true, &[])?;
+    let report = measure(&root, true, &[])?;
     assert_eq!(report["summary"]["status"], "partial");
-    let dependencies = report["dependencies"]
+    let joined = report["dependencies"]
         .as_array()
-        .context("public dependencies")?;
-    let joined = dependencies
+        .context("public dependencies")?
         .iter()
         .find(|row| row["provenance"] == "cargo-artifact-path-match")
         .context("actual artifact join")?;
@@ -264,12 +219,12 @@ fn attached_impl_traits_bounds_and_member_signatures_expose_dependency_relations
         "//! Crate.\n/// See [api_dep::DocOnly].\npub struct Public<T>(std::marker::PhantomData<T>);\nimpl<T: api_dep::Bound> api_dep::Operation for Public<T> { type Output = api_dep::Request; fn operate(&self, _: api_dep::Request) -> api_dep::Response { api_dep::Response } }\nimpl<T> Public<T> { fn private_signature(&self, _: api_dep::PrivateOnly) {} }\n",
     )?;
     dependency(
-        root.path(),
+        &root,
         "impl-dependency",
         "api_dep",
         "//! Dependency.\npub trait Bound {}\npub struct Request; pub struct Response; pub struct PrivateOnly; pub struct DocOnly;\npub trait Operation { type Output; fn operate(&self, input: Request) -> Response; }\n",
     )?;
-    let report = measure(root.path(), true, &[])?;
+    let report = measure(&root, true, &[])?;
     let rows = report["dependencies"].as_array().context("dependencies")?;
     let joined = rows
         .iter()
@@ -282,19 +237,14 @@ fn attached_impl_traits_bounds_and_member_signatures_expose_dependency_relations
         .iter()
         .filter(|row| row["crate_id"] == joined["crate_id"])
         .collect::<Vec<_>>();
-    for component in ["trait", "generics"] {
-        assert!(
-            relationships
-                .iter()
-                .any(|row| row["kind"] == "attached-implementation-header"
-                    && row["component"] == component)
-        );
-    }
-    assert!(
-        relationships
-            .iter()
-            .any(|row| row["kind"] == "attached-implementation-member-signature")
-    );
+    let related = |kind: &str, component: Option<&str>| {
+        relationships.iter().any(|row| {
+            row["kind"] == kind && component.is_none_or(|component| row["component"] == component)
+        })
+    };
+    assert!(related("attached-implementation-header", Some("trait")));
+    assert!(related("attached-implementation-header", Some("generics")));
+    assert!(related("attached-implementation-member-signature", None));
     let paths = joined["referenced_paths"].to_string();
     for name in ["Operation", "Bound", "Request", "Response"] {
         assert!(paths.contains(name), "{name}: {paths}");
@@ -311,12 +261,12 @@ fn an_external_core_name_collision_cannot_be_certified_as_standard_debug() -> Re
         "//! Crate.\npub struct Pretender; impl core::fmt::Debug for Pretender {}\n#[derive(std::fmt::Debug)] pub struct Real;\n",
     )?;
     dependency(
-        root.path(),
+        &root,
         "pretend-core",
         "core",
         "//! Not standard core.\npub mod fmt { pub trait Debug {} }\n",
     )?;
-    let report = measure(root.path(), true, &[])?;
+    let report = measure(&root, true, &[])?;
     assert_ne!(
         item(&report, "Pretender")?["standard_debug"],
         "standard-debug-implementation-observed"
@@ -328,36 +278,26 @@ fn an_external_core_name_collision_cannot_be_certified_as_standard_debug() -> Re
 #[test]
 fn shared_source_library_contexts_are_not_merged() -> Result<()> {
     let root = fixture("//! Crate.\n")?;
-    fs::write(
-        root.path().join("Cargo.toml"),
+    root.write(
+        "Cargo.toml",
         "[workspace]\nmembers=['a','b']\nresolver='3'\n",
-    )?;
-    fs::write(
-        root.path().join("shared.rs"),
-        "//! Shared source.\npub struct Shared;\n",
-    )?;
+    )?
+    .write("shared.rs", "//! Shared source.\npub struct Shared;\n")?;
     for name in ["a", "b"] {
-        fs::create_dir(root.path().join(name))?;
-        fs::write(
-            root.path().join(name).join("Cargo.toml"),
-            format!(
+        root.write(
+            &format!("{name}/Cargo.toml"),
+            &format!(
                 "[package]\nname='{name}'\nversion='0.0.0'\nedition='2024'\n[lib]\npath='../shared.rs'\n"
             ),
         )?;
     }
-    let report = measure(root.path(), true, &[])?;
+    let report = measure(&root, true, &[])?;
     let contexts = report["contexts"].as_array().context("contexts")?;
     assert_eq!(contexts.len(), 2);
     assert_ne!(contexts[0]["context_id"], contexts[1]["context_id"]);
-    assert_eq!(
-        report["items"]
-            .as_array()
-            .context("items")?
-            .iter()
-            .filter(|item| item["name"] == "Shared")
-            .count(),
-        2
-    );
+    let items = report["items"].as_array().context("items")?;
+    let shared = items.iter().filter(|item| item["name"] == "Shared");
+    assert_eq!(shared.count(), 2);
     Ok(())
 }
 #[test]
@@ -365,66 +305,35 @@ fn standard_profile_environment_change_rejects_reuse_of_executed_lint_evidence()
     let root = fixture(
         "//! Crate.\n/// Configured-only API.\n#[cfg(debug_assertions)]\npub struct Configured;\n",
     )?;
+    let rule = "rust.api.public-debug";
     configure(
-        root.path(),
+        &root,
         "lint_profile='library-v1'",
-        "[policy.rules.\"rust.api.public-debug\"]\nlevel='error'\nmax=0\n",
+        &format!("[policy.rules.{rule:?}]\nlevel='error'\nmax=0\n"),
     )?;
-    let format = Command::new("cargo")
-        .current_dir(root.path())
-        .args(["fmt", "--all"])
-        .output()?;
-    assert!(format.status.success());
+    project::cargo_fmt(root.path())?;
     let inactive = &[("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "false")];
     let active = &[("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "true")];
-    assert!(
-        run(root.path(), &["verify"], false, inactive)?
-            .status
-            .success()
-    );
-    let original = evidence::practices(&root.path().join("rqlens.toml"))?;
-    assert!(
-        run(root.path(), &["check"], false, inactive)?
-            .status
-            .success()
-    );
-    let changed = run(root.path(), &["check"], false, active)?;
-    assert!(!changed.status.success());
-    let policy = read(root.path(), "policy_report.json")?;
+    let check = |environment, success| -> Result<Value> {
+        report::policy(&run(&root, &["check"], false, environment, success)?)
+    };
+    run(&root, &["verify"], false, inactive, true)?;
+    let fingerprint = || -> Result<Value> {
+        Ok(evidence::practices(&root.config_path())?["input_fingerprint"].clone())
+    };
+    let original = fingerprint()?;
+    check(inactive, true)?;
+    let policy = check(active, false)?;
     assert!(
         policy["artifact_status"].to_string().contains("stale"),
         "{policy}"
     );
-    let evaluation = policy["policy_rule_evaluations"]
-        .as_array()
-        .context("evaluations")?
-        .iter()
-        .find(|row| row["rule_id"] == "rust.api.public-debug")
-        .context("Debug rule")?;
+    let evaluation = report::evaluation(&policy, rule)?;
     assert_eq!(evaluation["status"], "incomplete");
     assert!(evaluation["observed"].is_null());
-    assert_eq!(
-        evidence::practices(&root.path().join("rqlens.toml"))?["input_fingerprint"],
-        original["input_fingerprint"]
-    );
-    let verified = run(root.path(), &["verify"], false, active)?;
-    assert!(
-        verified.status.success(),
-        "{}",
-        String::from_utf8_lossy(&verified.stderr)
-    );
-    assert!(
-        !run(root.path(), &["check"], false, active)?
-            .status
-            .success()
-    );
-    let repaired = read(root.path(), "policy_report.json")?;
-    let evaluation = repaired["policy_rule_evaluations"]
-        .as_array()
-        .context("rule evaluations after verification")?
-        .iter()
-        .find(|row| row["rule_id"] == "rust.api.public-debug")
-        .context("Debug rule after verification")?;
-    assert_eq!(evaluation["observed_findings"], 1);
+    assert_eq!(fingerprint()?, original);
+    run(&root, &["verify"], false, active, true)?;
+    let repaired = check(active, false)?;
+    assert_eq!(report::evaluation(&repaired, rule)?["observed_findings"], 1);
     Ok(())
 }

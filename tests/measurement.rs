@@ -5,90 +5,42 @@ pub mod cli;
 #[path = "support/project.rs"]
 pub mod project;
 use anyhow::Context;
-use cli::{copy_fixture, fixture_root, measure_fixture, query, query_one, run, write_files};
+use cli::{copy_fixture, query, query_one};
+use project::Project;
 use serde_json::Value;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-fn write_architecture_fixture(name: &str, artifacts: bool) -> anyhow::Result<PathBuf> {
-    let root = fixture_root(name)?;
-    write_files(
-        &root,
-        &[
-            (
-                "rqlens.toml",
-                &format!(
-                    "project_name = \"{name}\"\nproject_root = \".\"\nsource_roots = [\"src\"]\noutput_dir = \"target/analysis\"\n"
-                ),
-            ),
-            (
-                "Cargo.toml",
-                "[package]\nname = \"arch-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n",
-            ),
-            ("src/lib.rs", "pub mod domain;\npub mod service;\n"),
-            (
-                "src/domain.rs",
-                "use crate::service::run;\npub fn value() -> i32 { run() }\n",
-            ),
-            (
-                "src/service.rs",
-                "use crate::domain::value;\npub fn run() -> i32 { value() }\n",
-            ),
-        ],
-    )?;
+/// `domain` and `service` depend on each other, committed to Git and
+/// measured into `target/analysis`; with `artifacts`, the map's inputs are
+/// measured too.
+fn architecture_fixture(name: &str, artifacts: bool) -> anyhow::Result<Project> {
+    let project = Project::library("arch-fixture", "pub mod domain;\npub mod service;\n")?;
+    project
+        .write(
+            "rqlens.toml",
+            &format!("project_name = \"{name}\"\nproject_root = \".\"\nsource_roots = [\"src\"]\noutput_dir = \"target/analysis\"\n"),
+        )?
+        .write(
+            "src/domain.rs",
+            "use crate::service::run;\npub fn value() -> i32 { run() }\n",
+        )?
+        .write(
+            "src/service.rs",
+            "use crate::domain::value;\npub fn run() -> i32 { value() }\n",
+        )?;
+    project.commit_all("initial")?;
     if artifacts {
-        let config = root.join("rqlens.toml");
-        let config = config.to_str().context("fixture value")?;
         for tool in ["hotspots", "correctness-run", "locality", "leverage"] {
-            measure_fixture(tool, config)?;
+            project.run(&["measure", tool])?;
         }
     }
-    Ok(root)
+    Ok(project)
 }
 
-fn write_entrypoint_fixture(name: &str) -> anyhow::Result<PathBuf> {
-    let root = fixture_root(name)?;
-    fs::create_dir_all(root.join("tools/custom")).context("entrypoint tools should be created")?;
-    fs::write(
-        root.join("rqlens.toml"),
-        format!(
-            r#"project_name = "{name}"
-project_root = "."
-output_dir = "target/analysis"
-"#
-        ),
-    )
-    .context("entrypoint config should be written")?;
-    fs::write(
-        root.join("Cargo.toml"),
-        r#"[package]
-name = "entrypoint-fixture"
-version = "0.1.0"
-edition = "2024"
-
-[[bin]]
-name = "custom-tool"
-path = "tools/custom.rs"
-
-[workspace]
-"#,
-    )
-    .context("entrypoint manifest should be written")?;
-    fs::write(
-        root.join("src").join("lib.rs"),
-        "pub mod domain;\npub mod service;\n",
-    )
-    .context("entrypoint lib should be written")?;
-    fs::write(
-        root.join("src").join("domain.rs"),
-        "pub fn value() -> i32 { 1 }\n",
-    )
-    .context("entrypoint domain should be written")?;
-    fs::write(
-        root.join("src").join("service.rs"),
-        "use crate::domain::value;\npub fn run() -> i32 { value() }\n",
-    )
-    .context("entrypoint service should be written")?;
+/// A library with a default binary and a custom one, `tools/custom.rs` with
+/// a child module, whose `main`s call into the library.
+fn entrypoint_fixture() -> anyhow::Result<Project> {
+    let project = Project::library("entrypoint-fixture", "pub mod domain;\npub mod service;\n")?;
     let entrypoint = r#"
 use crate::domain::value;
 use crate::service::run;
@@ -111,18 +63,24 @@ fn report(value: i32) {
     println!("{}", value);
 }
 "#;
-    fs::write(root.join("src/main.rs"), entrypoint).context("default bin should be written")?;
-    fs::write(
-        root.join("tools/custom.rs"),
-        format!("\nmod child;\n{entrypoint}"),
-    )
-    .context("custom bin should be written")?;
-    fs::write(
-        root.join("tools/custom/child.rs"),
-        "pub fn custom_child() -> i32 { 1 }\n",
-    )
-    .context("custom bin child module should be written")?;
-    Ok(root)
+    project
+        .write(
+            "rqlens.toml",
+            "project_name = \"entrypoint-awareness\"\nproject_root = \".\"\noutput_dir = \"target/analysis\"\n",
+        )?
+        .append(
+            "Cargo.toml",
+            "[[bin]]\nname = \"custom-tool\"\npath = \"tools/custom.rs\"\n",
+        )?
+        .write("src/domain.rs", "pub fn value() -> i32 { 1 }\n")?
+        .write(
+            "src/service.rs",
+            "use crate::domain::value;\npub fn run() -> i32 { value() }\n",
+        )?
+        .write("src/main.rs", entrypoint)?
+        .write("tools/custom.rs", &format!("\nmod child;\n{entrypoint}"))?
+        .write("tools/custom/child.rs", "pub fn custom_child() -> i32 { 1 }\n")?;
+    Ok(project)
 }
 
 fn map_node(analysis: &Path, id: &str) -> anyhow::Result<Value> {
@@ -130,61 +88,43 @@ fn map_node(analysis: &Path, id: &str) -> anyhow::Result<Value> {
         analysis,
         &format!("SELECT * FROM map_node WHERE id = '{id}' OR module_key = '{id}'"),
     )
-    .context("node should exist")
 }
 
 #[test]
 fn structural_cohesion_is_published_with_explicit_scope() -> anyhow::Result<()> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("src"))?;
-    fs::write(
-        root.path().join("Cargo.toml"),
-        "[package]\nname='cohesion-fixture'\nversion='0.1.0'\nedition='2024'\n",
-    )?;
-    fs::write(
-        root.path().join("src/lib.rs"),
+    let project = Project::library(
+        "cohesion-fixture",
         "pub struct State { x: i32, y: i32 } impl State { pub fn x(&self) -> i32 { self.x } pub fn y(&self) -> i32 { self.y } }",
     )?;
-    let config = root.path().join("rqlens.toml");
-    fs::write(&config, "[rust]\nidentity_resolution='disabled'\n")?;
-    run(&[
-        "measure",
-        "module-cohesion",
-        "--config",
-        config.to_str().context("fixture value")?,
-    ])?;
-    let analysis = root.path().join("target/analysis");
-    let summary = query_one(&analysis, "SELECT * FROM cohesion_summary")?;
+    project.run(&["measure", "module-cohesion"])?;
+    let summary = project.row("SELECT * FROM cohesion_summary")?;
     assert_eq!(summary["entropy_model_version"], 2);
     assert!(summary["total_changed_lines"].is_null());
     assert!(summary["change_entropy"].is_null());
     assert!(summary["history_error"].is_string());
-    assert!(
-        query_one(&analysis, "SELECT changed_lines FROM module_cohesion")?["changed_lines"]
-            .is_null()
-    );
-    let row = query_one(&analysis, "SELECT * FROM type_cohesion")?;
+    assert!(project.row("SELECT changed_lines FROM module_cohesion")?["changed_lines"].is_null());
+    let row = project.row("SELECT * FROM type_cohesion")?;
     assert_eq!(row["field_sharing_percent"], 0.0);
     assert_eq!(row["component_count"], 2);
     assert_eq!(row["complete"], 1);
     // Without Git history the maintenance part, and so the artifact, is partial.
-    assert!(query(&analysis, "SELECT * FROM maintenance_window")?.is_empty());
+    assert!(
+        project
+            .query("SELECT * FROM maintenance_window")?
+            .is_empty()
+    );
     assert_eq!(
-        query_one(
-            &analysis,
-            "SELECT complete FROM artifact WHERE tool = 'module-cohesion'"
-        )?["complete"],
+        project.row("SELECT complete FROM artifact WHERE tool = 'module-cohesion'")?["complete"],
         0
     );
-
     Ok(())
 }
 
 #[test]
 fn measurement_bundle_preserves_contracts_scores_and_attribution() -> anyhow::Result<()> {
     let project = copy_fixture("mini_rust_project")?;
-    let config = project.path().join("rqlens.toml");
-    let analysis = measure_fixture("all", &config.to_string_lossy())?;
+    project.run(&["measure", "all"])?;
+    let analysis = project.join("target/analysis");
     generated_artifacts_keep_expected_top_level_shapes(&analysis)?;
     normalized_measurements_match_golden_snapshot(&analysis)?;
     map_captures_direct_module_path_dependency(&analysis)?;
@@ -282,9 +222,9 @@ fn normalized_measurements_match_golden_snapshot(analysis: &Path) -> anyhow::Res
 #[test]
 fn golden_fixture_preserves_type_ownership_and_test_attribution() -> anyhow::Result<()> {
     let project = copy_fixture("golden_rust_project")?;
-    let config = project.path().join("rqlens.toml");
-    let analysis = measure_fixture("type-health", &config.to_string_lossy())?;
-    measure_fixture("correctness", &config.to_string_lossy())?;
+    project.run(&["measure", "type-health"])?;
+    project.run(&["measure", "correctness"])?;
+    let analysis = project.join("target/analysis");
     correctness_attributes_inline_tests_to_production_modules(&analysis)?;
     let rows = query(&analysis, "SELECT * FROM type_health")?;
     let alpha = rows
@@ -349,11 +289,12 @@ fn map_distinguishes_missing_and_complete_artifact_evidence() -> anyhow::Result<
         ("arch-missing-artifacts", false),
         ("arch-complete-artifacts", true),
     ] {
-        let fixture = write_architecture_fixture(name, complete)?;
-        let config = fixture.join("rqlens.toml").to_string_lossy().to_string();
-        let analysis = measure_fixture("map", &config)?;
+        let fixture = architecture_fixture(name, complete)?;
+        fixture.run(&["measure", "map"])?;
+        let analysis = fixture.join("target/analysis");
         if complete {
             map_scores_git_cycles_and_layer_violations(&analysis)?;
+            check_command_enforces_threshold_policy(&fixture)?;
         } else {
             map_reports_missing_artifacts_as_unknown_metrics(&analysis)?;
         }
@@ -406,8 +347,7 @@ fn map_scores_git_cycles_and_layer_violations(analysis: &Path) -> anyhow::Result
 
 #[test]
 fn entrypoints_are_visible_and_discounted_in_outputs() -> anyhow::Result<()> {
-    let fixture = write_entrypoint_fixture("entrypoint-awareness")?;
-    let config = fixture.join("rqlens.toml").to_string_lossy().to_string();
+    let fixture = entrypoint_fixture()?;
     for tool in [
         "hotspots",
         "correctness",
@@ -416,13 +356,12 @@ fn entrypoints_are_visible_and_discounted_in_outputs() -> anyhow::Result<()> {
         "clones",
         "map",
     ] {
-        run(&["measure", tool, "--config", &config])?;
+        fixture.run(&["measure", tool])?;
     }
-
     let analysis = fixture.join("target/analysis");
     validate_entrypoint_topology(&analysis)?;
     validate_entrypoint_clones(&analysis)?;
-    validate_entrypoint_review(&fixture, &config, &analysis)
+    validate_entrypoint_review(&fixture, &analysis)
 }
 
 fn validate_entrypoint_topology(analysis: &Path) -> anyhow::Result<()> {
@@ -472,20 +411,12 @@ fn validate_entrypoint_clones(analysis: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn validate_entrypoint_review(fixture: &Path, config: &str, analysis: &Path) -> anyhow::Result<()> {
-    let diff_file = fixture.join("entrypoint.diff");
-    fs::write(
-        &diff_file,
+fn validate_entrypoint_review(fixture: &Project, analysis: &Path) -> anyhow::Result<()> {
+    fixture.write(
+        "entrypoint.diff",
         "diff --git a/tools/custom.rs b/tools/custom.rs\n--- a/tools/custom.rs\n+++ b/tools/custom.rs\n@@ -1 +1 @@\n-old\n+new\n",
-    )
-    .context("entrypoint diff should be written")?;
-    run(&[
-        "review",
-        "--diff-file",
-        &diff_file.to_string_lossy(),
-        "--config",
-        config,
-    ])?;
+    )?;
+    fixture.run(&["review", "--diff-file", "entrypoint.diff"])?;
     let entrypoints = query(analysis, "SELECT * FROM review_entrypoint")?;
     assert!(entrypoints.iter().any(|entrypoint| {
         entrypoint["module_key"] == "custom"
@@ -530,24 +461,18 @@ fn correctness_attributes_inline_tests_to_production_modules(
     Ok(())
 }
 
-#[test]
-fn check_command_enforces_threshold_policy() -> anyhow::Result<()> {
-    let root = write_architecture_fixture("threshold-policy", true)?;
-    let config_path = root.join("rqlens.toml");
-    let config = config_path.to_str().context("fixture value")?;
-    run(&["measure", "map", "--config", config])?;
-    let check = run(&[
+/// `check --fail-on threshold` passes when every scored module is within
+/// the maximum total score.
+fn check_command_enforces_threshold_policy(fixture: &Project) -> anyhow::Result<()> {
+    let check = [
         "check",
         "--fail-on",
         "threshold",
         "--max-total-score",
         "10000",
-        "--config",
-        config,
-    ])?;
-    let report: Value = serde_json::from_slice(&check.stdout)?;
+    ];
+    let report: Value = serde_json::from_slice(&fixture.run(&check)?.stdout)?;
     assert_eq!(report["passed"], true);
-
     Ok(())
 }
 

@@ -3,24 +3,11 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::process::Command;
 
 pub fn query(config: &Path, sql: &str) -> Result<Vec<Value>> {
-    let output = Command::new(env!("CARGO_BIN_EXE_rqlens"))
-        .env("RQLENS_RUNS_DB", "off")
-        .env(
-            "RQLENS_CACHE_DIR",
-            concat!(env!("CARGO_TARGET_TMPDIR"), "/rqlens-cache"),
-        )
-        .args(["query", "--config"])
-        .arg(config)
-        .arg(sql)
-        .output()?;
-    anyhow::ensure!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let mut command = crate::project::rqlens();
+    command.args(["query", "--config"]).arg(config).arg(sql);
+    let output = crate::project::expect(&mut command, true)?;
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
@@ -76,69 +63,83 @@ pub fn document(config: &Path, tool: &str, table: &str) -> Result<Value> {
 /// command/reason evidence, lint-profile selection and attached diagnostics.
 pub fn practices(config: &Path) -> Result<Value> {
     let mut document = document(config, "practices", "practice_check")?;
-    let flag = |value: &Value| value == &json!(1);
     let selections = tool_rows(config, "lint_selection", "practices")?;
-    let lints = tool_rows(config, "lint_selected", "practices")?;
-    let overrides = tool_rows(config, "lint_override", "practices")?;
+    let profile = |rule: &Value| -> Result<Value> {
+        let selection = selections.iter().find(|row| row["rule_id"] == *rule);
+        selection.map_or(Ok(Value::Null), |row| lint_profile(config, row))
+    };
     let diagnostics = query(
         config,
         "SELECT * FROM finding WHERE tool = 'practices' AND code IS NOT NULL",
     )?;
+    let records = document["records"].as_array_mut().into_iter().flatten();
     let mut checks = Vec::new();
-    for (index, mut check) in document["records"]
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-        .map(Value::take)
-        .enumerate()
-    {
+    for (index, mut check) in records.map(Value::take).enumerate() {
         check["evidence"] = json!({
             "command": check["command"].as_str().map(|command| command.split_whitespace().collect::<Vec<_>>()),
             "reason": check["reason"],
         });
-        if let Some(selection) = selections
-            .iter()
-            .find(|selection| selection["rule_id"] == check["rule_id"])
-        {
-            check["lint_profile"] = json!({
-                "identity": {"id": selection["profile_id"], "version": selection["profile_version"]},
-                "scope": {"target_selection": selection["target_selection"], "all_targets": flag(&selection["all_targets"])},
-                "execution_attempted": flag(&selection["execution_attempted"]),
-                "backend": {"versions": {"clippy_driver": {"stdout_tail": selection["clippy_version"]}}},
-                "selected_lints": lints.iter().filter(|lint| lint["profile_id"] == selection["profile_id"]).map(|lint| json!({
-                    "name": lint["name"], "requested_level": lint["requested_level"],
-                    "default_level_observed": lint["default_level_observed"],
-                    "local_override_possible": flag(&lint["local_override_possible"]),
-                })).collect::<Vec<_>>(),
-                "local_overrides": {"effective_per_item_levels_known": false, "records": overrides.iter().map(|record| json!({
-                    "path": record["path"], "line": record["line"], "column": record["column"], "level": record["level"],
-                    "lints": record["lints"].as_str().unwrap_or_default().split(',').filter(|lint| !lint.is_empty()).collect::<Vec<_>>(),
-                    "reason": record["reason"], "conditional": flag(&record["conditional"]),
-                })).collect::<Vec<_>>()},
-            });
+        let selected = profile(&check["rule_id"])?;
+        if !selected.is_null() {
+            check["lint_profile"] = selected;
         }
-        check["diagnostics"] =
-            Value::Array(
-                diagnostics
-                    .iter()
-                    .filter(|finding| {
-                        decode_detail(&finding["detail"]).is_some_and(|detail| {
-                            detail["observations"].as_array().into_iter().flatten().any(
-                                |observation| {
-                                    observation["check_index"].as_u64() == Some(index as u64)
-                                },
-                            )
-                        })
-                    })
-                    .cloned()
-                    .collect(),
-            );
+        check["diagnostics"] = Value::Array(observed_by(&diagnostics, index));
         checks.push(check);
     }
     Ok(
         json!({"checks": checks, "measurement_confidence": document["measurement_confidence"],
         "input_fingerprint": document["input_fingerprint"]}),
     )
+}
+
+/// The diagnostics whose observations name the check at `index`.
+fn observed_by(diagnostics: &[Value], index: usize) -> Vec<Value> {
+    let names_check = |detail: Value| {
+        let observations = detail["observations"].as_array().cloned();
+        let index = Some(index as u64);
+        observations
+            .into_iter()
+            .flatten()
+            .any(|observation| observation["check_index"].as_u64() == index)
+    };
+    let attached = diagnostics
+        .iter()
+        .filter(|finding| decode_detail(&finding["detail"]).is_some_and(names_check));
+    attached.cloned().collect()
+}
+
+/// The lint profile a practice check ran under, from its `selection` row
+/// and the profile's selected lints and authored overrides.
+fn lint_profile(config: &Path, selection: &Value) -> Result<Value> {
+    let flag = |value: &Value| value == &json!(1);
+    let lints = tool_rows(config, "lint_selected", "practices")?;
+    let selected = lints
+        .iter()
+        .filter(|lint| lint["profile_id"] == selection["profile_id"])
+        .map(|lint| {
+            json!({
+                "name": lint["name"], "requested_level": lint["requested_level"],
+                "default_level_observed": lint["default_level_observed"],
+                "local_override_possible": flag(&lint["local_override_possible"]),
+            })
+        });
+    let overrides = tool_rows(config, "lint_override", "practices")?;
+    let records = overrides.iter().map(|record| {
+        let lints = record["lints"].as_str().unwrap_or_default().split(',');
+        json!({
+            "path": record["path"], "line": record["line"], "column": record["column"], "level": record["level"],
+            "lints": lints.filter(|lint| !lint.is_empty()).collect::<Vec<_>>(),
+            "reason": record["reason"], "conditional": flag(&record["conditional"]),
+        })
+    });
+    Ok(json!({
+        "identity": {"id": selection["profile_id"], "version": selection["profile_version"]},
+        "scope": {"target_selection": selection["target_selection"], "all_targets": flag(&selection["all_targets"])},
+        "execution_attempted": flag(&selection["execution_attempted"]),
+        "backend": {"versions": {"clippy_driver": {"stdout_tail": selection["clippy_version"]}}},
+        "selected_lints": selected.collect::<Vec<_>>(),
+        "local_overrides": {"effective_per_item_levels_known": false, "records": records.collect::<Vec<_>>()},
+    }))
 }
 
 /// API documentation evidence rebuilt in the shape tests inspect: per-file
@@ -158,30 +159,24 @@ pub fn api_health(config: &Path) -> Result<Value> {
                     record[key] = json!(record[key] == json!(1));
                 }
             }
-            record["findings"] = Value::Array(
-                findings
-                    .iter()
-                    .filter(|finding| finding["path"] == record["path"])
-                    .cloned()
-                    .collect(),
-            );
+            let own = findings
+                .iter()
+                .filter(|finding| finding["path"] == record["path"]);
+            record["findings"] = Value::Array(own.cloned().collect());
             record
         })
         .collect::<Vec<_>>();
-    let files = query(
-        config,
-        "SELECT * FROM api_coverage_file WHERE tool = 'api-health'",
-    )?
-    .into_iter()
-    .map(|mut file| {
-        let roots = file["cargo_root_count"].as_u64().unwrap_or_default();
-        file["cargo_roots"] = Value::Array((0..roots).map(|_| json!({})).collect());
-        for key in ["test_scope", "hidden_ancestry", "ambiguous_mount"] {
-            file[key] = json!(file[key] == json!(1));
-        }
-        file
-    })
-    .collect::<Vec<_>>();
+    let files = tool_rows(config, "api_coverage_file", "api-health")?
+        .into_iter()
+        .map(|mut file| {
+            let roots = file["cargo_root_count"].as_u64().unwrap_or_default();
+            file["cargo_roots"] = Value::Array((0..roots).map(|_| json!({})).collect());
+            for key in ["test_scope", "hidden_ancestry", "ambiguous_mount"] {
+                file[key] = json!(file[key] == json!(1));
+            }
+            file
+        })
+        .collect::<Vec<_>>();
     Ok(json!({
         "measurement_confidence": document["measurement_confidence"],
         "input_fingerprint": document["input_fingerprint"],
@@ -212,12 +207,4 @@ pub fn findings(config: &Path, tool: &str) -> Result<Vec<Value>> {
 
 fn decode_detail(detail: &Value) -> Option<Value> {
     serde_json::from_str(detail.as_str()?).ok()
-}
-
-/// A JSON file kept beside the evidence: the last `policy_report.json`, or
-/// the exported `rqlens.sarif`.
-pub fn file(analysis: &Path, name: &str) -> Result<Value> {
-    Ok(serde_json::from_slice(&std::fs::read(
-        analysis.join(name),
-    )?)?)
 }
