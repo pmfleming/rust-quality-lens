@@ -131,6 +131,19 @@ pub(crate) struct FileGraphFacts {
     /// each imports: a path starting with such a name is read through it.
     #[serde(default)]
     pub(crate) imported_names: Vec<ImportedName>,
+    /// Method calls, at the method's name.
+    #[serde(default)]
+    pub(crate) method_calls: Vec<NamedSite>,
+    /// Accesses of named fields, at the field's name.
+    #[serde(default)]
+    pub(crate) field_accesses: Vec<NamedSite>,
+    /// Names of the methods the file's impl blocks and traits declare.
+    #[serde(default)]
+    pub(crate) declared_methods: Vec<String>,
+    /// Names of the named fields of the file's structs, enum variants and
+    /// unions.
+    #[serde(default)]
+    pub(crate) declared_fields: Vec<String>,
     pub(crate) child_modules: Vec<String>,
     #[serde(default)]
     pub(crate) module_files: Vec<ModuleFileFact>,
@@ -177,6 +190,15 @@ pub(crate) struct ModuleFileFact {
     pub(crate) documentation_test_scope: bool,
     #[serde(default)]
     pub(crate) documentation_scope_unknown: bool,
+}
+
+/// A name written at a position of a file: a method call's or a field
+/// access's name.
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct NamedSite {
+    pub(crate) name: String,
+    pub(crate) line: usize,
+    pub(crate) column: usize,
 }
 
 /// A name a `use` declaration binds and the path it imports, as written.

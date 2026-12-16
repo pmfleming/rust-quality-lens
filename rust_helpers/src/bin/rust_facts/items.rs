@@ -384,6 +384,47 @@ impl FactVisitor {
         self.types.push(fact);
     }
 
+    /// Records the method names an impl block or trait declares and the
+    /// named fields a struct, enum or union declares: the names a method
+    /// call or field access must have to reach the workspace.
+    pub(super) fn declare_members(&mut self, item: &syn::Item) {
+        let named = |fields: &Fields| -> Vec<String> {
+            let names = fields.iter().filter_map(|field| field.ident.as_ref());
+            names.map(ToString::to_string).collect()
+        };
+        match item {
+            syn::Item::Struct(item) => self.declared_fields.extend(named(&item.fields)),
+            syn::Item::Enum(item) => {
+                for variant in &item.variants {
+                    self.declared_fields.extend(named(&variant.fields));
+                }
+            }
+            syn::Item::Union(item) => {
+                let names = item
+                    .fields
+                    .named
+                    .iter()
+                    .filter_map(|field| field.ident.as_ref());
+                self.declared_fields.extend(names.map(ToString::to_string));
+            }
+            syn::Item::Impl(item) => {
+                let methods = item.items.iter().filter_map(|member| match member {
+                    ImplItem::Fn(method) => Some(method.sig.ident.to_string()),
+                    _ => None,
+                });
+                self.declared_methods.extend(methods);
+            }
+            syn::Item::Trait(item) => {
+                let methods = item.items.iter().filter_map(|member| match member {
+                    syn::TraitItem::Fn(method) => Some(method.sig.ident.to_string()),
+                    _ => None,
+                });
+                self.declared_methods.extend(methods);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn record_use(&mut self, item: &ItemUse) {
         collect_use_tree(
             ("", None),

@@ -11,7 +11,7 @@ use crate::fingerprint::InputFiles;
 use crate::util::{FNV_SEED, canonical_key, fnv1a, normalize_slashes, stable_hash};
 
 /// Version of the key and entry format; a change makes every entry a miss.
-pub(super) const FORMAT: u64 = 21;
+pub(super) const FORMAT: u64 = 22;
 
 /// What the key is made of besides the configuration and the facts: what
 /// the input snapshot read, and what resolution would send the analyzer.

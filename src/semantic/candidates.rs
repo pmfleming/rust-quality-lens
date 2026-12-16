@@ -1,27 +1,31 @@
-//! Which dependency references need rust-analyzer: those that may name a
-//! module of the measured workspace rather than an external crate.
+//! Which dependency references need rust-analyzer: paths that may name a
+//! module of the measured workspace rather than an external crate, and
+//! method calls and field accesses whose name a method or field of the
+//! workspace has.
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::facts::{DependencyReferenceFact, FileFacts};
+use crate::facts::{DependencyReferenceFact, FileFacts, NamedSite};
 
-/// The references of each fact, in fact order, that need resolving.
+/// The references of each fact, in fact order, that need resolving: its
+/// candidate paths, then its candidate method calls and field accesses.
 pub(super) fn semantic_candidates(facts: &[FileFacts]) -> Vec<Vec<DependencyReferenceFact>> {
     let index = CandidateIndex::new(facts);
     facts
         .iter()
         .map(|fact| {
-            fact.graph
-                .dependency_references
-                .iter()
-                .filter(|reference| index.is_candidate(&reference.raw_path, fact))
-                .cloned()
-                .collect()
+            let references = fact.graph.dependency_references.iter();
+            let paths =
+                references.filter(|reference| index.is_candidate(&reference.raw_path, fact));
+            let mut candidates: Vec<_> = paths.cloned().collect();
+            candidates.extend(index.member_candidates(fact));
+            candidates
         })
         .collect()
 }
 
 /// The module keys and library names of the measured files, looked up per
-/// reference instead of scanning every file for each one.
+/// reference instead of scanning every file for each one, and the method
+/// and field names the workspace declares.
 struct CandidateIndex<'a> {
     /// (package, target, module key) of every file.
     module_keys: HashSet<(&'a str, &'a str, &'a str)>,
@@ -30,6 +34,11 @@ struct CandidateIndex<'a> {
     /// The (package, target) owners of each library target, by the name a
     /// path uses for it.
     libraries: HashMap<String, BTreeSet<(&'a str, &'a str)>>,
+    /// Names of the methods of the workspace's impl blocks and traits.
+    methods: HashSet<&'a str>,
+    /// Names of the named fields of the workspace's structs, enum variants
+    /// and unions.
+    fields: HashSet<&'a str>,
 }
 
 impl<'a> CandidateIndex<'a> {
@@ -38,6 +47,8 @@ impl<'a> CandidateIndex<'a> {
             module_keys: HashSet::new(),
             first_segments: HashSet::new(),
             libraries: HashMap::new(),
+            methods: HashSet::new(),
+            fields: HashSet::new(),
         };
         for fact in facts {
             let owner = (fact.package_name.as_str(), fact.target_name.as_str());
@@ -50,6 +61,12 @@ impl<'a> CandidateIndex<'a> {
                 let name = fact.target_name.replace('-', "_");
                 index.libraries.entry(name).or_default().insert(owner);
             }
+            index
+                .methods
+                .extend(fact.graph.declared_methods.iter().map(String::as_str));
+            index
+                .fields
+                .extend(fact.graph.declared_fields.iter().map(String::as_str));
         }
         index
     }
@@ -70,6 +87,30 @@ impl<'a> CandidateIndex<'a> {
         imports
             .filter(|import| import.name == first)
             .any(|import| self.names_workspace(&import.path, source))
+    }
+
+    /// The method calls and field accesses of `source` whose name a method
+    /// or field of the workspace has, as references at the name: `.name()`
+    /// for a call, `.name` for a field. A name the workspace does not
+    /// declare cannot reach it.
+    fn member_candidates<'b>(
+        &'b self,
+        source: &'b FileFacts,
+    ) -> impl Iterator<Item = DependencyReferenceFact> + 'b {
+        let reference = |raw_path: String, site: &NamedSite| DependencyReferenceFact {
+            raw_path,
+            line: site.line,
+            column: site.column,
+        };
+        let calls = source.graph.method_calls.iter();
+        let calls = calls
+            .filter(|site| self.methods.contains(site.name.as_str()))
+            .map(move |site| reference(format!(".{}()", site.name), site));
+        let fields = source.graph.field_accesses.iter();
+        let fields = fields
+            .filter(|site| self.fields.contains(site.name.as_str()))
+            .map(move |site| reference(format!(".{}", site.name), site));
+        calls.chain(fields)
     }
 
     /// Whether `raw`, read without the file's imports, may name a module of
@@ -219,6 +260,33 @@ mod tests {
         let tool = raw_paths(selected[5].iter());
         assert!(tool.contains(&"flow::analyze"));
         assert!(!tool.contains(&"Widget::make"), "domain is not tool-kit's");
+    }
+
+    /// A method call or field access is resolved, at its name, when a
+    /// method or named field of any measured file has that name, and after
+    /// the file's paths.
+    #[test]
+    fn members_named_by_the_workspace_are_candidates_after_paths() {
+        let mut facts = workspace();
+        facts[2].graph.declared_methods = vec!["input_fingerprint".into()];
+        facts[6].graph.declared_fields = vec!["project_root".into()];
+        let site = |name: &str, column| crate::facts::NamedSite {
+            name: name.into(),
+            line: 3,
+            column,
+        };
+        facts[3].graph.method_calls = vec![site("input_fingerprint", 9), site("len", 20)];
+        facts[3].graph.field_accesses = vec![site("project_root", 30), site("other", 40)];
+        let selected = semantic_candidates(&facts);
+        let paths = semantic_candidates(&workspace())[3].len();
+        assert_eq!(selected[3].len(), paths + 2);
+        let members = &selected[3][paths..];
+        assert_eq!(
+            raw_paths(members.iter()),
+            [".input_fingerprint()", ".project_root"]
+        );
+        assert_eq!((members[0].line, members[0].column), (3, 9));
+        assert_eq!((members[1].line, members[1].column), (3, 30));
     }
 
     fn raw_paths<'a>(

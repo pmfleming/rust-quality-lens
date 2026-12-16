@@ -115,6 +115,13 @@ impl<'ast> Visit<'ast> for FactVisitor {
         visit::visit_expr_path(self, i);
     }
 
+    fn visit_expr_field(&mut self, access: &'ast syn::ExprField) {
+        if let Some(site) = super::references::field_access(access) {
+            self.field_accesses.push(super::NamedSite::at(site));
+        }
+        visit::visit_expr_field(self, access);
+    }
+
     fn visit_expr_raw_addr(&mut self, i: &'ast ExprRawAddr) {
         self.bump_escape("raw_borrow", i.and_token.span);
         visit::visit_expr_raw_addr(self, i);
@@ -134,6 +141,8 @@ impl<'ast> Visit<'ast> for FactVisitor {
     }
 
     fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
+        let site = super::references::method_call(expression);
+        self.method_calls.push(super::NamedSite::at(site));
         let method = expression.method.to_string();
         if is_raw_memory_api(&method) {
             self.record_raw_memory_api(&method, expression.method.span());
@@ -195,6 +204,7 @@ impl FactVisitor {
 
     fn visit_item_kind(&mut self, i: &Item) {
         self.record_structural_public_api(i);
+        self.declare_members(i);
         match i {
             Item::Enum(item) => self.record_enum(item),
             Item::Fn(item) => return self.visit_function_item(i, item),

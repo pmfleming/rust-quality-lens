@@ -128,6 +128,34 @@ fn paths_in_expression_macro_arguments_are_references_at_their_last_segment() {
 }
 
 #[test]
+fn method_calls_and_named_field_accesses_are_recorded_at_their_name() {
+    fn at<'a>(source: &str, sites: &'a [super::NamedSite]) -> Vec<(&'a str, bool)> {
+        sites
+            .iter()
+            .map(|site| {
+                let line = source.lines().nth(site.line - 1).unwrap_or_default();
+                (
+                    site.name.as_str(),
+                    line[site.column..].starts_with(&site.name),
+                )
+            })
+            .collect::<Vec<_>>()
+    }
+    let source = "struct Config { root: u8 }\nenum Shape { Round { radius: u8 }, Flat(u8) }\ntrait Fingerprint { fn digest(&self) -> u8; }\nimpl Config { fn input(&self) -> u8 { self.root } }\nfn f(c: Config, pair: (u8, u8)) {\n    let _ = c.input() + pair.0 + c.root;\n    assert_eq!(c.input(), vec![c.root].len() as u8);\n}\n";
+    let facts = facts(source);
+    assert_eq!(
+        at(source, &facts.method_calls),
+        [("input", true), ("input", true), ("len", true)]
+    );
+    assert_eq!(
+        at(source, &facts.field_accesses),
+        [("root", true), ("root", true), ("root", true)]
+    );
+    assert_eq!(facts.declared_methods, ["digest", "input"]);
+    assert_eq!(facts.declared_fields, ["radius", "root"]);
+}
+
+#[test]
 fn glob_navigation_points_to_the_module_but_escape_evidence_points_to_the_star() {
     let source = "use self::__interfaces::*;\nuse crate::protocol::{\n    *, nested::{*}\n};\n";
     let facts = facts(source);

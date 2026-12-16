@@ -1,5 +1,5 @@
-//! Which paths are dependency references, and the paths written in the
-//! arguments of a macro call.
+//! Which paths, method calls and field accesses are dependency references,
+//! including those written in the arguments of a macro call.
 //!
 //! An expression path is a reference when it has a leading `::`, more than
 //! one segment, or starts with `crate`, `self` or `super`; a bare name is a
@@ -9,17 +9,24 @@
 //! reference. Each is positioned at its last segment, where the resolver
 //! finds the item it names.
 //!
+//! A method call (`value.name(…)`) and a named field access (`value.name`)
+//! are references too, positioned at the name; which declaration they reach
+//! depends on the receiver's type, which only the resolver knows. A
+//! positional field (`value.0`) is not recorded: it has no name that could
+//! tell a field of the workspace from one of a tuple, which has no
+//! declaration at all.
+//!
 //! Macro arguments are tokens to the parser. When they parse as a
 //! comma-separated list of expressions, as those of `vec!`, `format!` or
-//! `assert_eq!` do, the paths in them are references like any other; other
-//! macro bodies, such as `json!` objects or `macro_rules!` rules, are not
-//! read.
+//! `assert_eq!` do, the paths, method calls and field accesses in them are
+//! references like any other; other macro bodies, such as `json!` objects or
+//! `macro_rules!` rules, are not read.
 use super::syntax::{path_to_string, type_dependency_string};
 use proc_macro2::Span;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Expr, ExprPath, Token, TypePath};
+use syn::{Expr, ExprField, ExprMethodCall, ExprPath, Token, TypePath};
 
 /// The position of `path`'s last segment, where it is resolved.
 fn last_segment(path: &syn::Path) -> Span {
@@ -57,18 +64,39 @@ pub(super) fn macro_reference(mac: &syn::Macro) -> (String, Span) {
     (path_to_string(&mac.path), last_segment(&mac.path))
 }
 
-/// The references written in the arguments of `mac`, in source order,
-/// including those of macro calls nested in them; none when the arguments
-/// are not a list of expressions.
-pub(super) fn macro_argument_references(mac: &syn::Macro) -> Vec<(String, Span)> {
-    let mut arguments = MacroArguments::default();
-    arguments.read(mac);
-    arguments.references
+/// The name of the method a call calls, at its position.
+pub(super) fn method_call(call: &ExprMethodCall) -> (String, Span) {
+    (call.method.to_string(), call.method.span())
 }
 
+/// The name of the field an access reads, at its position; `None` for a
+/// positional field.
+pub(super) fn field_access(access: &ExprField) -> Option<(String, Span)> {
+    match &access.member {
+        syn::Member::Named(name) => Some((name.to_string(), name.span())),
+        syn::Member::Unnamed(_) => None,
+    }
+}
+
+/// What the arguments of `mac` refer to, in source order, including the
+/// macro calls nested in them; nothing when the arguments are not a list of
+/// expressions.
+pub(super) fn macro_arguments(mac: &syn::Macro) -> MacroArguments {
+    let mut arguments = MacroArguments::default();
+    arguments.read(mac);
+    arguments
+}
+
+/// What the arguments of a macro call refer to.
 #[derive(Default)]
-struct MacroArguments {
-    references: Vec<(String, Span)>,
+pub(super) struct MacroArguments {
+    /// Paths, recorded as [`expression_reference`], [`type_references`]
+    /// and [`macro_reference`] record them.
+    pub(super) references: Vec<(String, Span)>,
+    /// Method calls, as [`method_call`] records them.
+    pub(super) method_calls: Vec<(String, Span)>,
+    /// Named field accesses, as [`field_access`] records them.
+    pub(super) field_accesses: Vec<(String, Span)>,
 }
 
 impl MacroArguments {
@@ -92,6 +120,16 @@ impl<'ast> Visit<'ast> for MacroArguments {
     fn visit_type_path(&mut self, path: &'ast TypePath) {
         self.references.extend(type_references(path));
         visit::visit_type_path(self, path);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
+        self.method_calls.push(method_call(call));
+        visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_expr_field(&mut self, access: &'ast ExprField) {
+        self.field_accesses.extend(field_access(access));
+        visit::visit_expr_field(self, access);
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {

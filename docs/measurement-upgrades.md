@@ -134,11 +134,12 @@ and macro-generated references remain visible as syntax fallbacks.
 
 ### Dependency edges (graph model 2)
 
-A module depends on another when its file names an item the other defines:
-a function, type, constant, macro or module. The facts helper records each
-path with its position; rust-analyzer resolves the paths that may name the
-workspace, and the defining file is the edge's target. Graph model 2 changed
-which paths are asked and how a module answer is read:
+A module depends on another when its file names an item the other defines
+(a function, type, constant, macro or module) or calls a method or reads a
+field the other defines. The facts helper records each path, method call and
+field access with its position; rust-analyzer resolves those that may reach
+the workspace, and the defining file is the edge's target. Graph model 2
+changed which references are asked and how a module answer is read:
 
 - A path whose first segment is a name the file imports is resolved like any
   other path when the import may name the workspace: `flow::analyze()` after
@@ -154,20 +155,42 @@ which paths are asked and how a module answer is read:
   expressions (`vec!`, `format!`, `assert_eq!` and the like) are read like
   code outside it: `vec![slow::check()]` depends on `slow`. Other macro
   bodies, such as `json!` objects, are still not read.
+- Calling a method or reading a field defined in the workspace depends on
+  the module that defines it: `config.input_fingerprint()` on the module
+  whose impl block defines `input_fingerprint`, `context.config.project_root`
+  on the module declaring the struct with `project_root`. Which declaration
+  a call or access reaches depends on the receiver's type, so each is
+  resolved at its name. Only names that some method (of an impl block or
+  trait) or named field of the workspace declares are asked; `.len()` is
+  asked only if the workspace declares a method `len`, and then resolves
+  outside it and adds no edge. Positional fields (`.0`) are not asked: no
+  name tells a field of a workspace tuple struct from one of a tuple, which
+  has no declaration, so the analyzer's empty answer for the second would
+  read as a gap.
 
-A path the analyzer cannot resolve is an unresolved reference, counted in
-`semantic_identity.unresolved_by_status` and making the evidence partial, as
-before. Without rust-analyzer the syntax fallback reads a path through the
+A reference the analyzer cannot resolve is an unresolved reference, counted
+in `semantic_identity.unresolved_by_status` and making the evidence partial,
+as before. Without rust-analyzer the syntax fallback reads a path through the
 import of its first segment when the file imports that name from exactly one
 path (`flow::analyze` as `super::flow::analyze`) and maps it to the longest
 measured module prefix; its edges say `syntax_fallback`, and every candidate
-reference still counts as not resolved. It cannot tell which module an impl
-block lives in.
+reference, method calls and field accesses included, still counts as not
+resolved. It cannot tell which module an impl block lives in, nor what a
+method call or field access reaches, so those add no edge.
 
-On this repository model 2 added 25 dependency edges (992 to 1,017) and one
-unresolved reference (`Cli::parse()`, which clap's derive generates while
-procedural macros are off), and lowered project code's mean locality from
-97.06 to 96.91.
+On this repository (at the commit before model 2) the paths added 25
+dependency edges (992 to 1,017) and the method calls and field accesses 92
+more (to 1,109): 46 through fields alone, 32 through methods alone, 14
+through both. Of 15,036 method calls, 5,061 have a name the workspace
+declares; of 5,870 named field accesses, 5,425. Definition requests rose
+from 2,416 to 13,969, answered in 3.7 s instead of 1.0 s after a 3.6 s load,
+so a cold `measure static --no-reuse` takes 8.7 s instead of 6.3 s and one
+with a current semantic cache 1.52 s instead of 1.48 s. 71 references are
+unresolved: `Cli::parse()` and 70 method calls and field accesses the
+analyzer cannot type while build scripts and procedural macros are off (64
+of them `span.start().line` and the like, proc-macro2 methods that exist
+only under a cfg its build script sets), or in code for another platform. Project code's mean locality fell from 97.06 to
+95.81.
 
 Target facts identify libraries, binaries, tests, benches, examples, and module
 files. Runnable entrypoints remain visible in map, locality, leverage, clone,

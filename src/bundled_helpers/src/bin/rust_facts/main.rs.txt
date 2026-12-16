@@ -118,6 +118,15 @@ struct DependencyReferenceFact {
     column: usize,
 }
 
+/// A name written at a position of the file: a method call's or a named
+/// field access's name.
+#[derive(Serialize)]
+struct NamedSite {
+    name: String,
+    line: usize,
+    column: usize,
+}
+
 /// A name a `use` declaration of the file binds, and the full path it
 /// imports as written.
 #[derive(Serialize)]
@@ -199,6 +208,15 @@ struct FactVisitor {
     dependency_references: Vec<DependencyReferenceFact>,
     /// The names the file's `use` declarations bind, anywhere in the file.
     imported_names: Vec<ImportedName>,
+    /// Method calls, at the method's name, in source order.
+    method_calls: Vec<NamedSite>,
+    /// Accesses of named fields, at the field's name, in source order.
+    field_accesses: Vec<NamedSite>,
+    /// Names of the methods the file's impl blocks and traits declare.
+    declared_methods: Vec<String>,
+    /// Names of the named fields of the file's structs, enum variants and
+    /// unions.
+    declared_fields: Vec<String>,
     child_modules: Vec<String>,
     module_files: Vec<ModuleFileFact>,
     unsupported_patterns: Vec<String>,

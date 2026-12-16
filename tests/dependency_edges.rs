@@ -1,5 +1,6 @@
 //! Which dependency edges the map sees: paths read through the names a file
-//! imports, references to a module, and paths in macro arguments.
+//! imports, references to a module, paths in macro arguments, and method
+//! calls and field accesses.
 #[path = "support/project.rs"]
 pub mod project;
 use project::Project;
@@ -10,9 +11,11 @@ use std::process::Command;
 /// missed: `flow::analyze` through `use super::flow`, a module whose file
 /// starts with `use`, `slow::check` inside `vec![…]`, and `Widget::make`
 /// through `use crate::types::Widget` where `make` is defined in an impl
-/// block of a child module of `types`.
+/// block of a child module of `types`; and `audit`, which reaches `settings`
+/// only through a method call and a field access on a value `report` gives
+/// it.
 fn fixture(resolution: &str) -> anyhow::Result<Project> {
-    let lib = "pub mod balance;\npub mod checks;\npub mod report;\npub mod types;\n";
+    let lib = "pub mod audit;\npub mod balance;\npub mod checks;\npub mod report;\npub mod settings;\npub mod types;\n";
     let project = Project::library("edges", lib)?;
     project
         .write(
@@ -48,7 +51,15 @@ fn fixture(resolution: &str) -> anyhow::Result<Project> {
         )?
         .write(
             "src/report.rs",
-            "use crate::balance;\nuse crate::types::Widget;\n\npub fn render() -> usize {\n    balance::total() + Widget::make().size\n}\n",
+            "use crate::balance;\nuse crate::types::Widget;\n\npub fn render() -> usize {\n    balance::total() + Widget::make().size\n}\n\npub fn settings() -> crate::settings::Settings {\n    crate::settings::load()\n}\n",
+        )?
+        .write(
+            "src/settings.rs",
+            "pub struct Settings {\n    pub root: usize,\n}\n\nimpl Settings {\n    pub fn fingerprint(&self) -> usize {\n        self.root\n    }\n}\n\npub fn load() -> Settings {\n    Settings { root: 1 }\n}\n",
+        )?
+        .write(
+            "src/audit.rs",
+            "pub fn audit() -> usize {\n    let settings = crate::report::settings();\n    settings.fingerprint() + settings.root\n}\n",
         )?;
     project.commit_all("initial")?;
     project.run(&["measure", "map"])?;
@@ -80,7 +91,7 @@ fn edges(project: &Project) -> anyhow::Result<Vec<Value>> {
 }
 
 #[test]
-fn resolved_edges_include_imported_names_modules_and_macro_arguments() -> anyhow::Result<()> {
+fn resolved_edges_include_imports_modules_macro_arguments_and_members() -> anyhow::Result<()> {
     let mut version = Command::new("rust-analyzer");
     if version.arg("--version").output().is_err() {
         return Ok(());
@@ -93,6 +104,7 @@ fn resolved_edges_include_imported_names_modules_and_macro_arguments() -> anyhow
         ("report", "types::widget_ops"),
         ("report", "balance"),
         ("report", "types"),
+        ("audit", "settings"),
     ] {
         assert!(
             edges.contains(&json!([source, target, "rust_analyzer"])),
@@ -107,11 +119,19 @@ fn resolved_edges_include_imported_names_modules_and_macro_arguments() -> anyhow
         "edges::edges::balance::flow,edges::edges::balance::flow::analyze",
         "the module itself and the function, not the file's first word"
     );
+    let audit = project.row(
+        "SELECT symbol_identities FROM map_edge WHERE source = 'edges::edges::audit' AND target = 'edges::edges::settings'",
+    )?;
+    assert_eq!(
+        audit["symbol_identities"],
+        "edges::edges::settings::fingerprint,edges::edges::settings::root"
+    );
     Ok(())
 }
 
 /// Without resolution the same paths are read through the file's imports and
-/// marked as syntax evidence; an impl block's module is not guessed.
+/// marked as syntax evidence; an impl block's module, and what a method call
+/// or field access reaches, are not guessed.
 #[test]
 fn syntax_fallback_reads_imports_and_macro_arguments() -> anyhow::Result<()> {
     let project = fixture("disabled")?;
@@ -127,5 +147,6 @@ fn syntax_fallback_reads_imports_and_macro_arguments() -> anyhow::Result<()> {
         );
     }
     assert!(!edges.iter().any(|edge| edge[1] == "types::widget_ops"));
+    assert!(!edges.contains(&json!(["audit", "settings", "syntax_fallback"])));
     Ok(())
 }

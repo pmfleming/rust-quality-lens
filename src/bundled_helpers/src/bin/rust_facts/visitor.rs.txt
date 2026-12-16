@@ -6,7 +6,7 @@ use super::references;
 use super::syntax::{is_linkage_attribute, is_test_attribute, path_to_string, span_start_line};
 use super::{
     DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, ImportedName, LineSpan,
-    LocationFact, QualityFinding, TestFact,
+    LocationFact, NamedSite, QualityFinding, TestFact,
 };
 use proc_macro2::Span;
 use quote::ToTokens;
@@ -72,6 +72,10 @@ impl FactVisitor {
             path: path.clone(),
         });
         self.imported_names = imported.collect();
+        self.declared_methods.sort();
+        self.declared_methods.dedup();
+        self.declared_fields.sort();
+        self.declared_fields.dedup();
         self.module_files
             .sort_by(|a, b| a.module_key.cmp(&b.module_key));
         self.unsupported_patterns.sort();
@@ -175,12 +179,20 @@ impl FactVisitor {
         }
     }
 
-    /// Records a macro call's path and the paths in its arguments.
+    /// Records a macro call's path and the paths, method calls and field
+    /// accesses in its arguments.
     pub(super) fn add_macro_dependencies(&mut self, mac: &syn::Macro) {
         let (path, span) = references::macro_reference(mac);
         self.add_dependency_at(path, span);
-        for (path, span) in references::macro_argument_references(mac) {
+        let arguments = references::macro_arguments(mac);
+        for (path, span) in arguments.references {
             self.add_dependency_at(path, span);
+        }
+        for site in arguments.method_calls {
+            self.method_calls.push(NamedSite::at(site));
+        }
+        for site in arguments.field_accesses {
+            self.field_accesses.push(NamedSite::at(site));
         }
     }
 
@@ -378,4 +390,16 @@ fn own_halstead(
     let mut own_lines = std::collections::BTreeSet::new();
     let own = nested.own_tokens(tokens, &mut own_lines);
     (halstead::measure(&own), nested.item_lines(&own_lines))
+}
+
+impl NamedSite {
+    /// The site of `name` at the start of `span`.
+    pub(super) fn at((name, span): (String, Span)) -> Self {
+        let start = span.start();
+        Self {
+            name,
+            line: start.line,
+            column: start.column,
+        }
+    }
 }
