@@ -3,7 +3,8 @@ use crate::store::Table;
 use serde::{Deserialize, Serialize};
 
 /// One group of similar code. `engine` is `token`, `ast`, `test-ast` or
-/// `module-responsibility`; `hash` identifies the group within its engine.
+/// `module-responsibility`; `hash` identifies the group within its engine (for
+/// `token`, the normalized window that first formed it).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct CloneGroup {
     pub(crate) engine: String,
@@ -69,6 +70,8 @@ pub(crate) struct CloneSummary {
     pub(crate) duplicated_line_count: usize,
     pub(crate) source_nonblank_line_count: usize,
     pub(crate) duplication_percent: f64,
+    /// 3: token windows compare fields, methods, path segments and keys by
+    /// name (`docs/measurement-upgrades.md`); 2 normalized every identifier.
     pub(crate) duplication_model_version: usize,
 }
 

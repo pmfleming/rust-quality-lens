@@ -165,6 +165,37 @@ Clone output separates four signals:
 - `module-responsibility`: similar API, type, impl, and dependency footprints;
 - `test-ast`: repeated non-trivial test bodies from Cargo test targets.
 
+### Token clones (duplication model 3)
+
+A token clone is a run of 50 tokens, inside function spans and over at least
+three lines, that repeats; overlapping repeats coalesce into a group, and a
+group needs a member spanning at least five lines. Windows compare by shape
+and by the names that carry their meaning. An identifier keeps its spelling
+when it is:
+
+- right after `.`: a field or a method (`.name`, `.name(…)`), but not the end
+  of a range such as `0..len`;
+- a segment of a `::` path (`Kind::Text`, `std::fs::write`);
+- the name before the `:` of an entry of a `{ }` list: a field of a struct
+  literal, pattern or declaration (`name: value`), or a quoted key written the
+  same way (`json!({"name": value})`).
+
+Every other identifier becomes `ID`: local variables, parameters, closures,
+bare function and macro names, and the names a declaration introduces, so a
+copy with renamed locals is still found. Numbers become `LIT`; the words of
+string and character literals and of comments are normalized and never kept
+(except a quoted key as above); keywords and punctuation stay as written.
+
+So `name: source.name.clone(),` five times over and `id: input.id.clone(),`
+five times over are no longer one clone, nor are two builder chains calling
+different methods, two `json!` objects with different keys, or two matches over
+different enums. Model 2 normalized every identifier and reported such runs as
+clones of each other: on this repository at the time, 37 of its 47 project
+token clone groups were field lists, key lists, variant tables or other
+look-alikes. Two lists of string literals that differ only in their strings
+still match, as literals always have. The window, the minimum span and the
+declaration filter are unchanged.
+
 AST hashing normalizes names and literals while preserving operators, calls,
 and type structure. Minimum-size thresholds suppress trivial wrappers.
 Module-responsibility matches are coarse design signals, not proof that modules

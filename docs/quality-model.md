@@ -84,6 +84,11 @@ unchanged; intentional coverage loss requires review, not silent suppression.
   test with neither ([test-quality signals](testing-policy.md#test-quality-signals)).
   Name resolution is not type resolution: method calls and names several
   functions share credit nothing.
+- A token clone is code repeated in shape and in the names that carry its
+  meaning: fields, methods, path segments and `{ }` keys must agree, while
+  local names, literals and comments may differ. Field lists, key lists and
+  match arms of the same shape with different names are not clones
+  ([duplication model 3](measurement-upgrades.md#token-clones-duplication-model-3)).
 - Coverage is aggregate execution evidence from `cargo-llvm-cov`. It does not
   prove assertion quality or identify which test covered a line. Unsupported
   branch instrumentation is reported as unavailable, not as 100% coverage.

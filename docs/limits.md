@@ -81,7 +81,14 @@ The project-wide limits are computed per class:
 - **Duplication:** each nonblank line in a token clone counts for the class of
   the code it lies in (the file's class, or inline tests inside a test-only
   item of a project file), over that class's nonblank source lines. The three
-  classes' counts add up to the overall `clone_summary`.
+  classes' counts add up to the overall `clone_summary`. The 16.14% standard
+  was calibrated under duplication model 2, which normalized every identifier
+  and so also counted field lists, key lists and match arms of the same shape
+  as clones. Model 3 compares fields, methods, paths and keys by name
+  ([token clones](measurement-upgrades.md#token-clones-duplication-model-3)),
+  which lowers duplication on every project, so the unchanged limit is now
+  easier to meet; on this repository project-code duplication fell from 1.47%
+  to 0.33%. Whether to recalibrate it is open.
 - **Syntax-tree clone groups:** a group with any member in project code is
   project code; otherwise it takes the strictest class among its members,
   inline tests before external tests. A member counts as project code unless

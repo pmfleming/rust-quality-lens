@@ -2,16 +2,21 @@
 
 These observations are advisory and do not change calibrated architecture scores.
 
-## Clone coverage (summary model 2)
+## Clone coverage (summary model 3)
 
-`clones.json` identifies its summary calculation with
-`summary.duplication_model_version = 2`. `duplicated_line_count` is the union of
+`clone_summary` identifies its calculation with
+`duplication_model_version = 3`. `duplicated_line_count` is the union of
 **nonblank** lines in token-clone snippets, keyed by file and source line. Overlaps
 count once; AST and responsibility groups do not enter this numerator.
 `duplication_percent` divides by measured nonblank source lines (zero for an empty
 inventory). Comments remain nonblank lines; this is not executable-line coverage.
-Model 1 incorrectly included blank span lines in the numerator. Remeasure both
-revisions with model 2 rather than crediting that correction as a refactor gain.
+Model 1 incorrectly included blank span lines in the numerator. Model 2
+normalized every identifier in a token window, so runs of struct-literal
+fields, `json!` keys, builder chains or match arms of the same shape matched
+whatever their names; model 3 compares the names that carry a window's meaning
+([token clones](measurement-upgrades.md#token-clones-duplication-model-3)).
+Remeasure both revisions with the same model rather than crediting a
+correction as a refactor gain.
 
 ## Executable line coverage
 

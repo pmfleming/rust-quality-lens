@@ -199,3 +199,208 @@ fn windows_count_only_inside_a_function() -> anyhow::Result<()> {
     assert_eq!(key.split('|').count(), super::CLONE_WINDOW_TOKENS);
     Ok(())
 }
+
+/// Pairs of functions of the same shape whose fields, keys, methods or
+/// paths differ: each pair was one token clone group while every name was
+/// normalized.
+const LOOK_ALIKES: &str = r#"pub fn person(source: &Person) -> Person {
+    Person {
+        name: source.name.clone(),
+        email: source.email.clone(),
+        phone: source.phone.clone(),
+        city: source.city.clone(),
+        country: source.country.clone(),
+        age: source.age,
+    }
+}
+
+pub fn order(input: &Order) -> Order {
+    Order {
+        id: input.id.clone(),
+        item: input.item.clone(),
+        price: input.price.clone(),
+        store: input.store.clone(),
+        buyer: input.buyer.clone(),
+        count: input.count,
+    }
+}
+
+pub fn totals(files: usize, failed: usize) -> Value {
+    json!({
+        "files": files,
+        "failed": failed,
+        "passed": files - failed,
+        "ratio": failed * 100 / files,
+        "state": "measured",
+        "complete": true,
+    })
+}
+
+pub fn timings(start: usize, end: usize) -> Value {
+    json!({
+        "start": start,
+        "end": end,
+        "length": start - end,
+        "share": end * 100 / start,
+        "unit": "milliseconds",
+        "exact": true,
+    })
+}
+
+pub fn window(builder: Builder, size: u32) -> Window {
+    builder
+        .width(size)
+        .height(size)
+        .title(size)
+        .visible(size)
+        .resizable(size)
+        .decorated(size)
+        .focused(size)
+        .build()
+}
+
+pub fn server(builder: Builder, size: u32) -> Server {
+    builder
+        .port(size)
+        .host(size)
+        .threads(size)
+        .timeout(size)
+        .backlog(size)
+        .workers(size)
+        .retries(size)
+        .build()
+}
+
+pub fn shape_name(shape: &Shape) -> &'static str {
+    match shape {
+        Shape::Circle(_) => "circle",
+        Shape::Square(_) => "square",
+        Shape::Line(_) => "line",
+        Shape::Point(_) => "point",
+        Shape::Arc(_) => "arc",
+        _ => "other",
+    }
+}
+
+pub fn colour_name(colour: &Colour) -> &'static str {
+    match colour {
+        Colour::Red(_) => "red",
+        Colour::Green(_) => "green",
+        Colour::Blue(_) => "blue",
+        Colour::Black(_) => "black",
+        Colour::White(_) => "white",
+        _ => "other",
+    }
+}
+"#;
+
+/// Copies whose local names, literals and comments differ but whose fields,
+/// methods and paths agree.
+const COPIES: &str = r#"pub fn person(source: &Person) -> Person {
+    Person {
+        name: source.name.clone(),
+        email: source.email.clone(),
+        phone: source.phone.clone(),
+        city: source.city.clone(),
+        country: source.country.clone(),
+        age: source.age,
+    }
+}
+
+pub fn customer(origin: &Person) -> Person {
+    Person {
+        name: origin.name.clone(),
+        email: origin.email.clone(),
+        phone: origin.phone.clone(),
+        city: origin.city.clone(),
+        country: origin.country.clone(),
+        age: origin.age,
+    }
+}
+
+pub fn first_segment(raw: &str) -> bool {
+    let raw = raw.trim_start_matches("::").trim_end_matches("::*");
+    // A keyword alone names nothing.
+    if matches!(raw, "crate" | "self" | "super") {
+        return false;
+    }
+    let first = raw.split("::").next().expect("value.is_present");
+    if matches!(first, "crate" | "self" | "super") {
+        return true;
+    }
+    first.len() > 3
+}
+
+pub fn leading_segment(path: &str) -> bool {
+    let path = path.trim_start_matches("::").trim_end_matches("::*");
+    // The prefix alone matches everything.
+    if matches!(path, "crate" | "self" | "super") {
+        return false;
+    }
+    let head = path.split("::").next().expect("other.is_missing");
+    if matches!(head, "crate" | "self" | "super") {
+        return true;
+    }
+    head.len() > 3
+}
+"#;
+
+/// Member spans of each token clone group found in `source`.
+fn token_groups(source: &str) -> anyhow::Result<Vec<Vec<(usize, usize)>>> {
+    let (_root, config) = source_project(Some(source))?;
+    let context = RunContext::new(&config, &[MeasureTool::Clones])?;
+    let mut groups = super::super::Groups::default();
+    super::token_clone_rows(&mut groups, &context.source_files, &context.source_facts)?;
+    Ok(groups
+        .groups
+        .iter()
+        .map(|group| {
+            groups
+                .instances
+                .iter()
+                .filter(|member| member.hash == group.hash)
+                .map(|member| (member.start_line.unwrap_or(0), member.end_line.unwrap_or(0)))
+                .collect()
+        })
+        .collect())
+}
+
+#[test]
+fn look_alikes_whose_fields_keys_methods_or_paths_differ_are_not_clones() -> anyhow::Result<()> {
+    assert_eq!(
+        token_groups(LOOK_ALIKES)?,
+        Vec::<Vec<(usize, usize)>>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn copies_with_other_local_names_literals_and_comments_are_clones() -> anyhow::Result<()> {
+    let mut groups = token_groups(COPIES)?;
+    groups.sort();
+    assert_eq!(groups, [vec![(1, 10), (12, 21)], vec![(23, 34), (36, 47)]]);
+    Ok(())
+}
+
+#[test]
+fn only_referring_names_outside_literals_and_comments_are_kept() -> anyhow::Result<()> {
+    let source = r###"fn f<'a>(item: &'a Item, end: usize) -> Value {
+    let c = '"'; let q = '\''; // item.ignored: x
+    let s = r#"inner.ignored "quoted" { key: 1 }"#;
+    /* block.ignored /* nested.ignored */ still.ignored */
+    for i in 0..end { item.count(i); }
+    json!({"kept_key": c, "two words": q, other: Item::Variant { field: s }})
+}"###;
+    let token_re = regex::Regex::new(super::TOKEN_PATTERN)?;
+    let mut kept = Vec::new();
+    super::names::scan(source, &token_re, |token, _, keep| {
+        if keep {
+            kept.push(token);
+        }
+    });
+    assert_eq!(
+        kept,
+        ["count", "kept_key", "other", "Item", "Variant", "field"]
+    );
+    Ok(())
+}

@@ -1,6 +1,10 @@
 //! Token-window clones: normalized 50-token windows repeated across function
 //! bodies, coalesced into groups.
 //!
+//! Windows compare by shape and by the names that carry their meaning:
+//! fields, methods, path segments and keys keep their spelling, while local
+//! names, literals and comments are normalized ([`names`]).
+//!
 //! Each file's normalized tokens are joined by `|` into one string, so a
 //! window's key, the `|`-joined tokens that name it, is a slice of that string
 //! and windows that never repeat allocate nothing. Members are kept as line
@@ -16,6 +20,8 @@ use anyhow::Result;
 use regex::Regex;
 use std::collections::HashMap;
 use std::fs;
+
+mod names;
 
 const TOKEN_PATTERN: &str =
     r"[A-Za-z_][A-Za-z0-9_]*|\d+|::|->|=>|==|!=|<=|>=|&&|\|\||[{}\(\)\[\];,.:+\-*/%&|^!<>=?]";
@@ -89,15 +95,13 @@ impl TokenFile {
     ) -> Self {
         let mut joined = String::new();
         let mut tokens = Vec::new();
-        for (index, line) in text.lines().enumerate() {
-            for token in token_re.find_iter(line) {
-                if !tokens.is_empty() {
-                    joined.push('|');
-                }
-                tokens.push((joined.len(), index + 1));
-                joined.push_str(normalize_token(token.as_str()));
+        names::scan(&text, token_re, |token, line, kept| {
+            if !tokens.is_empty() {
+                joined.push('|');
             }
-        }
+            tokens.push((joined.len(), line));
+            push_token(&mut joined, token, kept);
+        });
         let functions = Functions::new(function_ranges);
         let count = (tokens.len() + 1).saturating_sub(CLONE_WINDOW_TOKENS);
         let windows = (0..count)
@@ -174,21 +178,26 @@ pub(super) struct Span {
     end_line: usize,
 }
 
-pub(super) fn normalize_token(token: &str) -> &str {
+/// Appends `token` to a key as windows compare it: an identifier becomes `ID`
+/// unless it is a keyword, or is `kept` and is written after `#` (which no
+/// token contains, so it never equals a normalized token); a number becomes
+/// `LIT`; anything else stays.
+fn push_token(joined: &mut String, token: &str, kept: bool) {
     const KEYWORDS: &[&str] = &[
         "fn", "let", "pub", "struct", "enum", "impl", "if", "match", "for", "while", "loop", "use",
         "mod", "return", "Self", "self",
     ];
-    let is_identifier = token
-        .chars()
-        .next()
-        .is_some_and(|character| character.is_ascii_alphabetic() || character == '_');
-    if is_identifier && !KEYWORDS.contains(&token) {
-        "ID"
+    if names::is_identifier(token) && !KEYWORDS.contains(&token) {
+        if kept {
+            joined.push('#');
+            joined.push_str(token);
+        } else {
+            joined.push_str("ID");
+        }
     } else if token.chars().all(|character| character.is_ascii_digit()) {
-        "LIT"
+        joined.push_str("LIT");
     } else {
-        token
+        joined.push_str(token);
     }
 }
 

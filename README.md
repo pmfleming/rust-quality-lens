@@ -520,7 +520,9 @@ counting rules, aggregation, research references, and historical compatibility.
 
 The `clones` evidence distinguishes four engines:
 
-- `token`: normalized token-window repeats within extracted function spans;
+- `token`: token-window repeats within extracted function spans, with local
+  names, literals and comments normalized but fields, methods, path segments
+  and keys compared by name;
 - `ast`: repeated function or method structure;
 - `module-responsibility`: similar module responsibilities;
 - `test-ast`: repeated non-trivial test bodies.

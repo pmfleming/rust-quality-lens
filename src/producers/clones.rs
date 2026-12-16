@@ -23,7 +23,7 @@ struct CloneInstance {
 const CLONE_WINDOW_TOKENS: usize = 50;
 const MIN_CLONE_LINE_SPAN: usize = 5;
 const MIN_RESPONSIBILITY_LINES: usize = 8;
-const DUPLICATION_MODEL_VERSION: usize = 2;
+const DUPLICATION_MODEL_VERSION: usize = 3;
 
 /// Clone groups with their members and score components.
 #[derive(Default)]
