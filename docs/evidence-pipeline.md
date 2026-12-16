@@ -12,6 +12,19 @@ when it was read with the flags they would pass (default features offline for
 the MSRV check, `--all-features` for semantic identity); otherwise they run
 their own `cargo metadata`.
 
+A command that only labels or enables evidence (a probe such as
+`rust-analyzer --version`, `rustc --print cfg`, `git rev-parse`,
+`cargo --version`, `cargo llvm-cov --version`, `time --version`, or the
+configuration's `cargo metadata`) has the same bound as the command whose
+result it labels or enables: `identity_timeout_seconds` for the analyzer's
+version and the target cfg set of semantic identity,
+`verification.timeout_seconds` for Git history, coverage and resource
+profiles, and the default command bound of 10 minutes otherwise. A late
+answer on a busy machine is still the answer; only a probe that never
+answers is stopped. Waits that decide no evidence keep short bounds:
+opening the evidence store or run history, and the language server's
+shutdown after its answers are in.
+
 `InputSnapshot` captures toolchain provenance and the quality-input fingerprint
 before extraction. `RunContext` owns that snapshot, the source/test inventories,
 extracted facts, and a lazily initialized module graph. It is prepared for the

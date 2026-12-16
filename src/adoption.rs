@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
 
 use crate::config::LensConfig;
 
@@ -207,7 +206,7 @@ fn changed_rust_lines(root: &Path, revision: &str) -> Option<u64> {
     let git = |args: &[&str]| {
         crate::command_runner::checked_output(
             Command::new("git").args(args).current_dir(root),
-            Duration::from_secs(30),
+            crate::command_runner::DEFAULT_TIMEOUT,
         )
         .ok()
         .map(|output| output.stdout)

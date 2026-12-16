@@ -260,20 +260,15 @@ impl LensConfig {
 
     /// The configuration's Cargo metadata when it is what `cargo metadata
     /// --format-version 1` prints with `features`, offline if `offline`, and
-    /// dependencies resolved, read within `timeout`: loading asked for the
-    /// same with `--locked` when configured, which only adds a way to fail,
-    /// so a success resolves the same graph. Only manifests that change
-    /// after loading, which the input fingerprint covers, could tell them
-    /// apart.
-    pub(crate) fn metadata_as_if_run(
-        &self,
-        offline: bool,
-        features: &[&str],
-        timeout: std::time::Duration,
-    ) -> Option<&Value> {
+    /// dependencies resolved: loading asked for the same with `--locked`
+    /// when configured, which only adds a way to fail, so a success resolves
+    /// the same graph. How long either call may wait does not matter: a
+    /// bound only stops a command that never answers. Only manifests that
+    /// change after loading, which the input fingerprint covers, could tell
+    /// them apart.
+    pub(crate) fn metadata_as_if_run(&self, offline: bool, features: &[&str]) -> Option<&Value> {
         let same = self.identity_offline == offline
-            && self.verification.cargo_feature_arguments() == features
-            && timeout >= cargo::METADATA_TIMEOUT;
+            && self.verification.cargo_feature_arguments() == features;
         let metadata = self.cargo_metadata.as_ref()?;
         (same && !metadata["resolve"].is_null()).then_some(metadata)
     }

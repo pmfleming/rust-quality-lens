@@ -35,6 +35,11 @@ mod tests;
 
 const DEFAULT_OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
 
+/// How long a command may run when nothing more specific bounds it: long
+/// enough that only a command that never answers is stopped, so a late
+/// answer on a busy machine is still the answer.
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_mins(10);
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum CommandStatus {
@@ -114,7 +119,7 @@ impl CommandRequest {
             args: args.to_vec(),
             current_dir: current_dir.to_path_buf(),
             environment: BTreeMap::new(),
-            timeout: Duration::from_mins(10),
+            timeout: DEFAULT_TIMEOUT,
             tail_lines: 40,
             max_output_bytes: DEFAULT_OUTPUT_LIMIT,
         }
@@ -336,7 +341,7 @@ pub(crate) fn git_revision(root: &Path) -> Option<String> {
         Command::new("git")
             .args(["rev-parse", "HEAD"])
             .current_dir(root),
-        Duration::from_secs(10),
+        DEFAULT_TIMEOUT,
     )
     .ok()
     .map(|output| output.stdout.trim().to_string())

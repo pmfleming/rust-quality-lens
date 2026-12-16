@@ -145,8 +145,7 @@ pub(super) fn msrv_dependency_check(config: &LensConfig, manifest: Option<&toml:
 /// when it was read the same way, otherwise run here. A failure is the
 /// check's unavailable outcome.
 fn offline_metadata(config: &LensConfig) -> Result<Value, Box<Value>> {
-    let timeout = std::time::Duration::from_secs(config.verification.timeout_seconds);
-    if let Some(metadata) = config.metadata_as_if_run(true, &[], timeout) {
+    if let Some(metadata) = config.metadata_as_if_run(true, &[]) {
         return Ok(metadata.clone());
     }
     let arguments = ["metadata", "--format-version", "1", "--offline"]

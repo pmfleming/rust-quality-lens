@@ -1,6 +1,8 @@
 //! CLI trust regressions: compare evidence without sorting or deleting findings.
 #[path = "support/evidence.rs"]
 pub mod evidence;
+#[path = "support/fake.rs"]
+pub mod fake;
 #[path = "support/project.rs"]
 pub mod project;
 #[path = "support/report.rs"]
@@ -295,5 +297,39 @@ fn published_locality(root: &Path) -> anyhow::Result<Value> {
 fn assert_locality_kept(root: &Path, previous: &Value, why: &str) -> anyhow::Result<()> {
     project::expect(&mut project::command(root, &["measure", "locality"]), false)?;
     assert_eq!(&published_locality(root)?, previous, "{why}");
+    Ok(())
+}
+
+/// A probe that answers late, as on a busy machine, still labels and
+/// enables evidence: Git history and the analyzer's version wait as long as
+/// the commands they stand for, not a few seconds.
+#[test]
+fn late_probes_still_label_and_enable_evidence() -> anyhow::Result<()> {
+    let root = fixture("pub mod other; pub fn call() { other::go(); }\n")?;
+    root.write("src/other.rs", "pub fn go() {}\n")?;
+    root.write("rqlens.toml", "[rust]\nidentity_resolution = 'auto'\n")?;
+    root.commit_all("fixture")?;
+    let history = tempfile::tempdir()?;
+    let slow = "git rev-parse --is-inside-work-tree;rust-analyzer --version";
+    fake::faked(
+        &root,
+        &history.path().join("runs.db"),
+        &["measure", "map", "--no-reuse"],
+        fake::NO_TRIGGER,
+        &[("FAKE_SLOW", slow)],
+    )?
+    .succeeded()?;
+    let config = root.config_path();
+    let input = |sql: &str| -> anyhow::Result<Value> {
+        let rows = evidence::query(&config, sql)?;
+        rows.into_iter().next().context("no row")
+    };
+    let git = input("SELECT status FROM map_input WHERE name = 'git_history'")?;
+    assert_eq!(git["status"], "available");
+    let analyzer = input(
+        "SELECT text FROM artifact_input \
+         WHERE tool = 'map' AND name = 'semantic_identity.analyzer_version'",
+    )?;
+    assert_eq!(analyzer["text"], "rust-analyzer 0.0.0-fake");
     Ok(())
 }

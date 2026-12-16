@@ -433,12 +433,14 @@ fn unresolved(
     }
 }
 
+/// The analyzer's version line, asked within the identity timeout like the
+/// resolution it labels: it keys the semantic cache and the reuse basis.
 fn analyzer_version(config: &LensConfig) -> Option<String> {
     crate::command_runner::checked_output(
         Command::new(&config.rust_analyzer)
             .arg("--version")
             .current_dir(&config.project_root),
-        Duration::from_secs(3),
+        Duration::from_secs(config.identity_timeout_seconds),
     )
     .ok()
     .map(|output| output.stdout)
@@ -489,11 +491,13 @@ fn current_key(
 }
 
 /// Whether `rust-analyzer` runs here: tests that need it pass without it.
+/// A slow answer is still an answer, so a busy machine does not skip them.
 #[cfg(test)]
 fn analyzer_available() -> bool {
     let mut version = Command::new("rust-analyzer");
     version.arg("--version");
-    crate::command_runner::checked_output(&mut version, Duration::from_secs(3)).is_ok()
+    crate::command_runner::checked_output(&mut version, crate::command_runner::DEFAULT_TIMEOUT)
+        .is_ok()
 }
 
 #[cfg(test)]

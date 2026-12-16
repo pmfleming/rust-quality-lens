@@ -398,7 +398,7 @@ fn git_revision(root: &Path) -> Option<String> {
         Command::new("git")
             .args(["rev-parse", "HEAD"])
             .current_dir(root),
-        std::time::Duration::from_secs(3),
+        crate::command_runner::DEFAULT_TIMEOUT,
     )
     .ok()
     .map(|output| output.stdout)

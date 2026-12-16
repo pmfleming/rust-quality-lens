@@ -2,7 +2,6 @@
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
 
 use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run as run_command};
 use crate::config::LensConfig;
@@ -46,12 +45,11 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
     Ok(produced.unwrap_or_else(|reason| unavailable(&reason, "unsupported_pattern")))
 }
 
-/// The installed cargo-llvm-cov's version line.
+/// The installed cargo-llvm-cov's version line, asked within the
+/// verification timeout like the coverage run it enables.
 fn require_coverage_tool(config: &LensConfig) -> std::result::Result<String, String> {
     let arguments = ["llvm-cov", "--version"].map(str::to_string);
-    let mut request = CommandRequest::new("cargo", &arguments, &config.project_root);
-    request.timeout = Duration::from_secs(30);
-    let outcome = run_command(request);
+    let outcome = run_command(CommandRequest::in_project(config, "cargo", &arguments));
     if outcome.status == CommandStatus::Passed {
         Ok(outcome.stdout.trim().to_string())
     } else {

@@ -4,11 +4,8 @@
 use serde::Serialize;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
 
 use super::Config;
-
-const GIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The commit the project's limits were compared with, or why none was.
 #[derive(Debug, Default, Serialize)]
@@ -95,7 +92,7 @@ pub(super) fn limits_from_toml(text: &str) -> Result<Config, String> {
 fn git(directory: &Path, args: &[&str]) -> anyhow::Result<String> {
     let outcome = crate::command_runner::checked_output(
         Command::new("git").args(args).current_dir(directory),
-        GIT_TIMEOUT,
+        crate::command_runner::DEFAULT_TIMEOUT,
     )?;
     Ok(outcome.stdout)
 }

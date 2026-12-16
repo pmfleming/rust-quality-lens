@@ -274,7 +274,7 @@ fn git_diff(project_root: &Path, base: &str) -> Result<String> {
                 "--",
             ])
             .current_dir(project_root),
-        std::time::Duration::from_secs(30),
+        crate::command_runner::DEFAULT_TIMEOUT,
     )
     .with_context(|| format!("running git diff from {}", project_root.display()))?;
     Ok(output.stdout)

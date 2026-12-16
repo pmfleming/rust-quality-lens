@@ -111,12 +111,14 @@ fn unavailable(reason: &str) -> GitHistoryIndex {
     }
 }
 
+/// Whether the project is in a Git work tree, asked within the verification
+/// timeout like the `git log` it enables.
 fn is_git_work_tree(config: &LensConfig) -> bool {
     crate::command_runner::checked_output(
         Command::new("git")
             .args(["rev-parse", "--is-inside-work-tree"])
             .current_dir(&config.project_root),
-        std::time::Duration::from_secs(3),
+        std::time::Duration::from_secs(config.verification.timeout_seconds),
     )
     .is_ok()
 }

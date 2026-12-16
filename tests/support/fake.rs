@@ -1,6 +1,9 @@
 //! `rqlens` with Cargo and Git replaced by scripts that log every Cargo call,
 //! answer the expensive subcommands at once and hand everything else
-//! (metadata, versions, helper builds) to the real programs.
+//! (metadata, versions, helper builds) to the real programs, and with a
+//! rust-analyzer that only knows its version. Each answers the calls named
+//! in `$FAKE_SLOW` (`;`-separated, such as `git rev-parse HEAD`) 4 seconds
+//! late, as a busy machine may.
 use anyhow::{Context, Result};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -20,6 +23,7 @@ use super::project::Project;
 /// `cargo --version` answers `$FAKE_CARGO_VERSION` when it is set.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_LOG"
+case ";$FAKE_SLOW;" in *";cargo $*;"*) sleep 4 ;; esac
 if [ "$1 $2" = "llvm-cov --no-clean" ]; then shift 2; set -- llvm-cov "$@"; fi
 case "$*" in
   "$FAKE_TRIGGER"*) printf 'pub fn added() {}\n' > "$FAKE_WRITE" ;;
@@ -58,7 +62,16 @@ const FAKE_GIT: &str = r#"#!/bin/sh
 case "$*" in
   "$FAKE_GIT_TRIGGER"*) printf 'pub fn added() {}\n' > "$FAKE_WRITE" ;;
 esac
+case ";$FAKE_SLOW;" in *";git $*;"*) sleep 4 ;; esac
 exec "$REAL_GIT" "$@"
+"#;
+
+/// Stands in for rust-analyzer: answers `--version` and fails to start as
+/// a language server, so semantic identity is unavailable.
+const FAKE_ANALYZER: &str = r#"#!/bin/sh
+case ";$FAKE_SLOW;" in *";rust-analyzer $*;"*) sleep 4 ;; esac
+[ "$*" = --version ] && { echo "rust-analyzer 0.0.0-fake"; exit 0; }
+exit 1
 "#;
 
 /// A trigger no call starts with.
@@ -100,10 +113,25 @@ impl Faked {
     }
 }
 
-/// `rqlens <args>` with Cargo and Git replaced, recording run history in
-/// `history`. A file appears when a Cargo call starts with `trigger`, or a
-/// Git call with what follows `git `. `environment` adds variables, such as
-/// the `FAKE_*` ones above.
+/// Writes the fake programs into `bin`.
+fn install(bin: &Path) -> Result<()> {
+    std::fs::create_dir_all(bin)?;
+    for (name, script) in [
+        ("cargo", FAKE_CARGO),
+        ("git", FAKE_GIT),
+        ("rust-analyzer", FAKE_ANALYZER),
+    ] {
+        let fake = bin.join(name);
+        std::fs::write(&fake, script)?;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+/// `rqlens <args>` with Cargo, Git and rust-analyzer replaced, recording run
+/// history in `history`. A file appears when a Cargo call starts with
+/// `trigger`, or a Git call with what follows `git `. `environment` adds
+/// variables, such as the `FAKE_*` ones above.
 pub fn faked(
     project: &Project,
     history: &Path,
@@ -113,12 +141,7 @@ pub fn faked(
 ) -> Result<Faked> {
     // One place per history, so that repeated runs see the same toolchain.
     let bin = history.with_file_name("bin");
-    std::fs::create_dir_all(&bin)?;
-    for (name, script) in [("cargo", FAKE_CARGO), ("git", FAKE_GIT)] {
-        let fake = bin.join(name);
-        std::fs::write(&fake, script)?;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))?;
-    }
+    install(&bin)?;
     let (cargo_trigger, git_trigger) = match trigger.strip_prefix("git ") {
         Some(git) => (NO_TRIGGER, git),
         None => (trigger, NO_TRIGGER),
@@ -147,6 +170,7 @@ pub fn faked(
         "FAKE_MUTANTS",
         "FAKE_MUTANTS_EXIT",
         "FAKE_PUBLIC_API",
+        "FAKE_SLOW",
     ] {
         command.env_remove(name);
     }

@@ -3,7 +3,6 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use crate::command_runner::{CommandOutcome, CommandRequest, CommandStatus, run};
 use crate::config::LensConfig;
@@ -368,13 +367,15 @@ fn compiler_rule_id(code: Option<&str>) -> String {
     }
 }
 
+/// The Cargo version that labels practice checks, asked once per process
+/// within the default command bound, so a late answer is still recorded.
 fn cargo_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
     VERSION
         .get_or_init(|| {
             crate::command_runner::checked_output(
                 Command::new("cargo").arg("--version"),
-                Duration::from_secs(3),
+                crate::command_runner::DEFAULT_TIMEOUT,
             )
             .ok()
             .map(|output| output.stdout.trim().to_string())

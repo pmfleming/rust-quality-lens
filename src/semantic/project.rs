@@ -30,7 +30,7 @@ pub(super) fn detached_rust_project(
     } else {
         roots
     };
-    let target_cfgs = rustc_cfgs(&config.project_root);
+    let target_cfgs = rustc_cfgs(config);
     let crates = roots
         .iter()
         .enumerate()
@@ -71,7 +71,7 @@ fn cargo_loads(config: &LensConfig) -> bool {
     let timeout = Duration::from_secs(config.identity_timeout_seconds);
     let offline = config.identity_offline;
     if config
-        .metadata_as_if_run(offline, &["--all-features"], timeout)
+        .metadata_as_if_run(offline, &["--all-features"])
         .is_some()
     {
         return true;
@@ -85,12 +85,14 @@ fn cargo_loads(config: &LensConfig) -> bool {
         .is_ok()
 }
 
-fn rustc_cfgs(project_root: &Path) -> Vec<String> {
+/// The target's cfg set for the detached project, asked within the identity
+/// timeout like the resolution it enables.
+fn rustc_cfgs(config: &LensConfig) -> Vec<String> {
     crate::command_runner::checked_output(
         Command::new("rustc")
             .args(["--print", "cfg"])
-            .current_dir(project_root),
-        Duration::from_secs(3),
+            .current_dir(&config.project_root),
+        Duration::from_secs(config.identity_timeout_seconds),
     )
     .ok()
     .map(|output| output.stdout)

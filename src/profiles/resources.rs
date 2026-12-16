@@ -13,7 +13,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 pub(super) fn measure(config: &LensConfig, profile: &ResourceProfile) -> Value {
@@ -195,10 +194,12 @@ fn profiler(config: &LensConfig) -> Result<String> {
         std::env::consts::OS == "linux",
         "peak RSS collection currently requires GNU time on Linux"
     );
-    let args = vec!["--version".into()];
-    let mut request = CommandRequest::new("time", &args, &config.project_root);
-    request.timeout = Duration::from_secs(5);
-    let outcome = run(request);
+    // Within the verification timeout, like the profiled command it enables.
+    let outcome = run(CommandRequest::in_project(
+        config,
+        "time",
+        &["--version".into()],
+    ));
     ensure!(
         outcome.status == CommandStatus::Passed
             && format!("{}{}", outcome.stdout, outcome.stderr).contains("GNU"),
