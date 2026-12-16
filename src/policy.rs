@@ -126,8 +126,7 @@ pub(crate) fn evaluate(
     Ok(report)
 }
 
-/// Each configured rule over the active findings; an unavailable design
-/// review or missing inputs make a rule unavailable.
+/// Configured rules over the active findings, unavailable without their inputs.
 fn rule_evaluations(
     config: &LensConfig,
     groups: &Groups,
@@ -335,8 +334,7 @@ fn store_outcome(config: &LensConfig, report: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Inputs the requested policies need but lack: stale or missing evidence,
-/// external reports and, with `--fail-on adoption`, capabilities in use.
+/// What the requested policies lack: evidence, external reports, adopted capabilities.
 fn input_failures(
     config: &LensConfig,
     fail_on: &[FailPolicy],

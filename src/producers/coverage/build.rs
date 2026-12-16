@@ -143,28 +143,30 @@ fn executables(directory: &Path) -> Vec<(String, u64, u128)> {
             let Ok(entries) = std::fs::read_dir(directory.join(profile).join(sub)) else {
                 continue;
             };
-            for entry in entries.flatten() {
-                let Ok(metadata) = entry.metadata() else {
-                    continue;
-                };
-                if !metadata.is_file() {
-                    continue;
-                }
-                let modified = metadata
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |time| time.as_nanos());
-                let name = entry.path().strip_prefix(directory).map_or_else(
-                    |_| entry.path().display().to_string(),
-                    |path| path.display().to_string(),
-                );
-                files.push((name, metadata.len(), modified));
-            }
+            files.extend(
+                entries
+                    .flatten()
+                    .filter_map(|entry| executable(directory, &entry)),
+            );
         }
     }
     files.sort();
     files
+}
+
+/// A file's path under `directory`, size and modification time in nanoseconds.
+fn executable(directory: &Path, entry: &std::fs::DirEntry) -> Option<(String, u64, u128)> {
+    let metadata = entry.metadata().ok().filter(std::fs::Metadata::is_file)?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |time| time.as_nanos());
+    let name = entry.path().strip_prefix(directory).map_or_else(
+        |_| entry.path().display().to_string(),
+        |path| path.display().to_string(),
+    );
+    Some((name, metadata.len(), modified))
 }
 
 #[cfg(test)]

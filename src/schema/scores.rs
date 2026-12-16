@@ -106,15 +106,7 @@ pub(crate) struct Halstead {
     pub(crate) kind: String,
     pub(crate) path: String,
     pub(crate) subject: String,
-    pub(crate) distinct_operators: usize,
-    pub(crate) total_operators: usize,
-    pub(crate) distinct_operands: usize,
-    pub(crate) total_operands: usize,
-    pub(crate) vocabulary: usize,
-    pub(crate) length: usize,
-    pub(crate) volume: f64,
-    pub(crate) difficulty: Option<f64>,
-    pub(crate) effort: Option<f64>,
+    pub(crate) counts: crate::facts::HalsteadMetrics,
     /// `project`, `inline_tests` or `external_tests`: the class of the
     /// function, or of the file for a `module` row.
     pub(crate) code_class: String,
@@ -137,15 +129,7 @@ impl Halstead {
             kind: kind.into(),
             path: path.into(),
             subject: subject.into(),
-            distinct_operators: metrics.distinct_operators,
-            total_operators: metrics.total_operators,
-            distinct_operands: metrics.distinct_operands,
-            total_operands: metrics.total_operands,
-            vocabulary: metrics.vocabulary,
-            length: metrics.length,
-            volume: metrics.volume,
-            difficulty: metrics.difficulty,
-            effort: metrics.effort,
+            counts: metrics.clone(),
         }
     }
 }

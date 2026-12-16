@@ -498,20 +498,28 @@ fn components(adjacency: &[BTreeSet<usize>]) -> Vec<Vec<usize>> {
     let mut unseen: BTreeSet<_> = (0..adjacency.len()).collect();
     let mut groups = Vec::new();
     while let Some(start) = unseen.pop_first() {
-        let mut stack = vec![start];
-        let mut group = Vec::new();
-        while let Some(index) = stack.pop() {
-            group.push(index);
-            for neighbor in &adjacency[index] {
-                if unseen.remove(neighbor) {
-                    stack.push(*neighbor);
-                }
-            }
-        }
-        group.sort();
-        groups.push(group);
+        groups.push(component(adjacency, start, &mut unseen));
     }
     groups
+}
+
+/// The sorted members reachable from `start` among `unseen`, which loses them.
+fn component(
+    adjacency: &[BTreeSet<usize>],
+    start: usize,
+    unseen: &mut BTreeSet<usize>,
+) -> Vec<usize> {
+    let mut stack = vec![start];
+    let mut group = Vec::new();
+    while let Some(index) = stack.pop() {
+        group.push(index);
+        let reached = adjacency[index]
+            .iter()
+            .filter(|neighbor| unseen.remove(neighbor));
+        stack.extend(reached);
+    }
+    group.sort();
+    group
 }
 
 #[cfg(test)]

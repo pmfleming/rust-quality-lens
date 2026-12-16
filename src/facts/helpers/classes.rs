@@ -148,11 +148,11 @@ fn in_target_directory(root: &Path, path: &str) -> bool {
 fn closure<'a>(
     facts: &[FileFacts],
     paths: &'a DocumentationPaths,
-    mut set: BTreeSet<&'a str>,
+    set: BTreeSet<&'a str>,
     qualifies: impl Fn(&ModuleFileFact) -> bool,
     excluded: &BTreeSet<&'a str>,
 ) -> BTreeSet<&'a str> {
-    loop {
+    crate::util::closure(set, |set| {
         // Path -> whether every mount of it so far qualifies.
         let mut mounts = BTreeMap::<&str, bool>::new();
         for (fact, path, modules) in paths.mounts(facts) {
@@ -162,16 +162,11 @@ fn closure<'a>(
                 *every &= parent || qualifies(module);
             }
         }
-        let additions = mounts
+        let qualified = mounts
             .into_iter()
-            .filter(|(path, every)| *every && !set.contains(path) && !excluded.contains(path))
-            .map(|(path, _)| path)
-            .collect::<Vec<_>>();
-        if additions.is_empty() {
-            return set;
-        }
-        set.extend(additions);
-    }
+            .filter(|(path, every)| *every && !excluded.contains(path));
+        qualified.map(|(path, _)| path).collect()
+    })
 }
 
 #[cfg(test)]

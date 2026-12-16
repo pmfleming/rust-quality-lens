@@ -121,8 +121,7 @@ fn ranked_before(matches: &[usize], cutoff: usize) -> usize {
     matches.iter().filter(|index| **index < cutoff).count()
 }
 
-/// The mean percentile of the labelled modules' ranks among `count` ranked
-/// modules, 100 for the top.
+/// Mean percentile (100 for the top) of the labelled modules among `count` ranked.
 fn mean_percentile_rank(matches: &[usize], count: usize) -> Option<f64> {
     let percentile = |index: usize| {
         if count == 1 {
@@ -135,8 +134,7 @@ fn mean_percentile_rank(matches: &[usize], count: usize) -> Option<f64> {
     (!matches.is_empty()).then(|| round2(sum / matches.len() as f64))
 }
 
-/// How much more often labelled modules rank in the top quartile of `count`
-/// than overall.
+/// How much more often labelled modules rank in the top quartile than overall.
 fn top_quartile_lift(matches: &[usize], count: usize) -> Option<f64> {
     let quartile = count.div_ceil(4).max(1);
     let overall_rate = matches.len() as f64 / count as f64;

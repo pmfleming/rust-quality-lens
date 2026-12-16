@@ -1,10 +1,10 @@
 use crate::command_runner::{CommandRequest, CommandStatus, run_once};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub(crate) struct ToolchainSnapshot {
     pub(crate) rustc_version: Option<String>,
     pub(crate) rustc_release: Option<String>,

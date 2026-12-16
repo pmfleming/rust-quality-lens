@@ -27,39 +27,39 @@ pub(crate) struct ArchitectureRule {
 impl ArchitectureConfig {
     pub(super) fn validate(&self) -> Result<()> {
         let mut ids = BTreeSet::new();
-        for rule in &self.rules {
-            if rule.id.trim().is_empty() || rule.from.is_empty() {
-                bail!("architecture rules require a non-empty id and from patterns");
-            }
-            if rule.allow.is_empty() && rule.deny.is_empty() {
-                bail!(
-                    "architecture rule {} requires allow or deny patterns",
-                    rule.id
-                );
-            }
-            if !ids.insert(&rule.id) {
-                bail!("duplicate architecture rule ID {}", rule.id);
-            }
-            if rule
-                .from
-                .iter()
-                .chain(&rule.allow)
-                .chain(&rule.deny)
-                .any(|pattern| pattern.trim().is_empty())
-            {
-                bail!("architecture rule {} has an empty module pattern", rule.id);
-            }
+        self.rules
+            .iter()
+            .try_for_each(|rule| rule.validate(&mut ids))
+    }
+}
+
+impl ArchitectureRule {
+    /// Checks this rule, whose ID must not be in `ids` yet.
+    fn validate<'a>(&'a self, ids: &mut BTreeSet<&'a String>) -> Result<()> {
+        if self.id.trim().is_empty() || self.from.is_empty() {
+            bail!("architecture rules require a non-empty id and from patterns");
+        }
+        if self.allow.is_empty() && self.deny.is_empty() {
+            bail!(
+                "architecture rule {} requires allow or deny patterns",
+                self.id
+            );
+        }
+        if !ids.insert(&self.id) {
+            bail!("duplicate architecture rule ID {}", self.id);
+        }
+        let mut patterns = self.from.iter().chain(&self.allow).chain(&self.deny);
+        if patterns.any(|pattern| pattern.trim().is_empty()) {
+            bail!("architecture rule {} has an empty module pattern", self.id);
         }
         Ok(())
     }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct PolicyConfig {
-    #[serde(default)]
     pub(crate) rules: BTreeMap<String, PolicyRule>,
-    #[serde(default)]
     pub(crate) waivers: Vec<PolicyWaiver>,
 }
 
@@ -74,15 +74,11 @@ pub(crate) enum PolicyRuleLevel {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct PolicyRule {
-    #[serde(default)]
     pub(crate) level: PolicyRuleLevel,
-    #[serde(default)]
     pub(crate) max: usize,
-    #[serde(default)]
     pub(crate) exclude_paths: Vec<String>,
-    #[serde(default)]
     pub(crate) exclude_packages: Vec<String>,
 }
 
@@ -90,7 +86,6 @@ pub(crate) struct PolicyRule {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PolicyWaiver {
     pub(crate) rule_id: String,
-    #[serde(default)]
     pub(crate) path: Option<String>,
     pub(crate) reason: String,
     pub(crate) owner: String,
@@ -132,21 +127,7 @@ impl PolicyConfig {
                 bail!("policy rule {rule_id} has an empty exclusion");
             }
         }
-        for waiver in &self.waivers {
-            if waiver.rule_id.trim().is_empty()
-                || waiver.reason.trim().is_empty()
-                || waiver.owner.trim().is_empty()
-            {
-                bail!("policy waivers require non-empty rule_id, reason, and owner");
-            }
-            crate::clock::parse_date(&waiver.expires).with_context(|| {
-                format!(
-                    "policy waiver {} has invalid expiry {}; expected YYYY-MM-DD",
-                    waiver.rule_id, waiver.expires
-                )
-            })?;
-        }
-        Ok(())
+        self.waivers.iter().try_for_each(PolicyWaiver::validate)
     }
 }
 
@@ -171,6 +152,22 @@ impl PolicyRuleLevel {
 }
 
 impl PolicyWaiver {
+    fn validate(&self) -> Result<()> {
+        if self.rule_id.trim().is_empty()
+            || self.reason.trim().is_empty()
+            || self.owner.trim().is_empty()
+        {
+            bail!("policy waivers require non-empty rule_id, reason, and owner");
+        }
+        crate::clock::parse_date(&self.expires).with_context(|| {
+            format!(
+                "policy waiver {} has invalid expiry {}; expected YYYY-MM-DD",
+                self.rule_id, self.expires
+            )
+        })?;
+        Ok(())
+    }
+
     fn matches(&self, rule_id: &str, path: Option<&str>) -> bool {
         self.rule_id == rule_id
             && self

@@ -204,8 +204,7 @@ impl MapArtifacts {
     }
 }
 
-/// The tool whose correctness evidence the map reads: executed evidence wins
-/// over a static inventory.
+/// The correctness evidence to read: executed evidence wins over an inventory.
 fn correctness_tool(evidence: &Transaction<'_>, digest: &str) -> &'static str {
     ["correctness-run", "correctness"]
         .into_iter()
@@ -245,8 +244,7 @@ impl ModuleScore for Leverage {
     }
 }
 
-/// Module scores from `tool`'s rows of `T`, by module id and by module key;
-/// `None` when the rows cannot be read.
+/// Module scores by module id and key from `tool`'s rows; `None` if unreadable.
 fn module_index<T: ModuleScore>(
     evidence: &Transaction<'_>,
     tool: &str,

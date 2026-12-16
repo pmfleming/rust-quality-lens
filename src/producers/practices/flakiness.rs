@@ -190,25 +190,24 @@ fn parse_inventory(stdout: &str) -> Result<Vec<String>> {
 
 fn parse_results(stdout: &str) -> BTreeMap<String, Vec<String>> {
     let mut statuses: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for line in stdout.lines() {
-        if let Some((name, status)) = line
-            .strip_prefix("test ")
-            .and_then(|line| line.rsplit_once(" ... "))
-        {
-            let status = if status.starts_with("ignored") {
-                "ignored"
-            } else {
-                status
-            };
-            if matches!(status, "ok" | "FAILED" | "ignored") {
-                statuses
-                    .entry(name.to_string())
-                    .or_default()
-                    .push(status.to_string());
-            }
-        }
+    for (name, status) in stdout.lines().filter_map(test_result) {
+        statuses
+            .entry(name.to_string())
+            .or_default()
+            .push(status.to_string());
     }
     statuses
+}
+
+/// The name and status of a libtest `test NAME ... STATUS` line.
+fn test_result(line: &str) -> Option<(&str, &str)> {
+    let (name, status) = line.strip_prefix("test ")?.rsplit_once(" ... ")?;
+    let status = if status.starts_with("ignored") {
+        "ignored"
+    } else {
+        status
+    };
+    matches!(status, "ok" | "FAILED" | "ignored").then_some((name, status))
 }
 
 #[derive(Default)]

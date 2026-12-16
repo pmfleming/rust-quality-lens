@@ -333,33 +333,34 @@ fn strings(value: &Value, separator: &str) -> String {
 
 /// Numeric leaves of a check's metrics, named by their dotted path.
 fn practice_metrics(check: &Value) -> Vec<PracticeMetric> {
-    fn walk(prefix: &str, value: &Value, rule: &str, output: &mut Vec<PracticeMetric>) {
-        match value {
-            Value::Object(object) => {
-                for (key, child) in object {
-                    if key == "measurement_confidence" {
-                        continue;
-                    }
-                    let name = if prefix.is_empty() {
-                        key.clone()
-                    } else {
-                        format!("{prefix}.{key}")
-                    };
-                    walk(&name, child, rule, output);
-                }
-            }
-            Value::Number(number) => output.push(PracticeMetric {
-                rule_id: rule.into(),
-                name: prefix.into(),
-                value: number.as_f64().unwrap_or_default(),
-            }),
-            _ => {}
-        }
-    }
     let mut output = Vec::new();
     let rule = check["rule_id"].as_str().unwrap_or_default();
-    walk("", &check["metrics"]["summary"], rule, &mut output);
+    metric_leaves("", &check["metrics"]["summary"], rule, &mut output);
     output
+}
+
+fn metric_leaves(prefix: &str, value: &Value, rule: &str, output: &mut Vec<PracticeMetric>) {
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object
+                .iter()
+                .filter(|(key, _)| *key != "measurement_confidence")
+            {
+                let name = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                metric_leaves(&name, child, rule, output);
+            }
+        }
+        Value::Number(number) => output.push(PracticeMetric {
+            rule_id: rule.into(),
+            name: prefix.into(),
+            value: number.as_f64().unwrap_or_default(),
+        }),
+        _ => {}
+    }
 }
 
 fn practice_summary(data: &Value) -> PracticeSummary {

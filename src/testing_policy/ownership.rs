@@ -66,6 +66,20 @@ impl Execution {
             })
             .map_or_else(|| "unknown".into(), |test| test.last_status.clone())
     }
+
+    /// How `selector` resolves among `tests`, and its execution if it does.
+    fn observe(&self, selector: &TestSelector, tests: &[Value]) -> Observation {
+        let resolution = resolve(selector, tests);
+        Observation {
+            test: selector.clone(),
+            resolution: resolution.into(),
+            execution: if resolution == "resolved" {
+                self.status_for(selector)
+            } else {
+                "unknown".into()
+            },
+        }
+    }
 }
 
 pub(super) fn review_behavior(
@@ -79,27 +93,17 @@ pub(super) fn review_behavior(
         .owner
         .tests
         .iter()
-        .map(|selector| {
-            let resolution = resolve(selector, tests);
-            Observation {
-                test: selector.clone(),
-                resolution: resolution.into(),
-                execution: if resolution == "resolved" {
-                    execution.status_for(selector)
-                } else {
-                    "unknown".into()
-                },
-            }
-        })
+        .map(|selector| execution.observe(selector, tests))
         .collect::<Vec<_>>();
     let status = owner_status(&observed, &execution.status);
     if status != "observed_pass" {
-        findings.push(finding(path, &behavior, "rust.testing.owner-review", match status {
-            "unresolved" => "Resolve a primary owner at the highest practical level; missing discovery is not proof that no protection exists.",
-            "observed_failure" => "Repair the retained owner; do not add duplicate tests by default.",
-            _ if execution.status == "partial" => "Inspect the correctness-run evidence gaps before rerunning tests; a passing suite can still have incomplete inventory or attribution. This is not an observed owner failure.",
-            _ => "Run the retained owner in its required scope; execution is unknown, skipped, stale or incomplete.",
-        }));
+        let advice = owner_advice(status, &execution.status);
+        findings.push(finding(
+            path,
+            &behavior,
+            "rust.testing.owner-review",
+            advice,
+        ));
     }
     if !behavior.substituted_boundaries.is_empty() {
         findings.push(finding(path, &behavior, "rust.testing.boundary-review",
@@ -121,6 +125,22 @@ pub(super) fn review_behavior(
         declared: behavior,
         observed,
         status: status.into(),
+    }
+}
+
+/// What to do about an owner that was not observed to pass.
+fn owner_advice(status: &str, run: &str) -> &'static str {
+    match status {
+        "unresolved" => {
+            "Resolve a primary owner at the highest practical level; missing discovery is not proof that no protection exists."
+        }
+        "observed_failure" => "Repair the retained owner; do not add duplicate tests by default.",
+        _ if run == "partial" => {
+            "Inspect the correctness-run evidence gaps before rerunning tests; a passing suite can still have incomplete inventory or attribution. This is not an observed owner failure."
+        }
+        _ => {
+            "Run the retained owner in its required scope; execution is unknown, skipped, stale or incomplete."
+        }
     }
 }
 

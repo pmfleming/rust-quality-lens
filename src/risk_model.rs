@@ -110,8 +110,7 @@ impl ArchitectureRiskScores {
         .collect()
     }
 
-    /// What each score sums: the maintainability, change and correctness
-    /// `parts` and the `architecture` components, then the combined scores.
+    /// What each score sums, from its `parts` and the `architecture` components.
     fn components(
         &self,
         inputs: &ArchitectureRiskInputs,

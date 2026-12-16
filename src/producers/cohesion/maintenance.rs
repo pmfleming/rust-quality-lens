@@ -319,8 +319,7 @@ impl Window {
         }
     }
 
-    /// How often modules `a` and `b` changed together in this window, given
-    /// each module's own commit count in `totals`.
+    /// How often `a` and `b` changed together here, given each one's own commits.
     fn co_change(
         &self,
         name: &str,

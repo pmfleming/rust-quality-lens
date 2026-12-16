@@ -10,41 +10,90 @@ pub(super) struct DiffScope {
 }
 
 pub(super) fn parse(text: &str) -> Result<DiffScope> {
-    let mut scope = DiffScope::default();
-    let mut old_path = None;
-    let mut new_path = None;
-    let mut hunk: Option<Hunk> = None;
+    let mut parser = Parser::default();
     for (index, line) in text.lines().enumerate() {
-        let result = parse_line(line, &mut scope, &mut old_path, &mut new_path, &mut hunk);
+        let result = parser.line(line);
         result.with_context(|| format!("invalid diff at line {}", index + 1))?;
     }
     ensure!(
-        hunk.is_none_or(|hunk| hunk.finished()),
+        parser.hunk.is_none_or(|hunk| hunk.finished()),
         "truncated diff hunk"
     );
-    Ok(scope)
+    Ok(parser.scope)
 }
 
-fn parse_line(
-    line: &str,
-    scope: &mut DiffScope,
-    old_path: &mut Option<String>,
-    new_path: &mut Option<String>,
-    hunk: &mut Option<Hunk>,
-) -> Result<()> {
-    if line == "\\ No newline at end of file" {
-        return Ok(());
-    }
-    if let Some(active) = hunk.as_mut()
-        && !active.finished()
-    {
-        let added = active.consume(line)?;
-        if added {
-            record_addition(scope, new_path.as_deref(), active.new_line - 1);
+/// The diff read so far and the current file's paths and open hunk.
+#[derive(Default)]
+struct Parser {
+    scope: DiffScope,
+    old_path: Option<String>,
+    new_path: Option<String>,
+    hunk: Option<Hunk>,
+}
+
+impl Parser {
+    fn line(&mut self, line: &str) -> Result<()> {
+        if line == "\\ No newline at end of file" {
+            return Ok(());
         }
-        return Ok(());
+        if let Some(active) = self.hunk.as_mut()
+            && !active.finished()
+        {
+            let added = active.consume(line)?;
+            if added {
+                let number = active.new_line - 1;
+                record_addition(&mut self.scope, self.new_path.as_deref(), number);
+            }
+            return Ok(());
+        }
+        if line.starts_with("@@") {
+            return self.start_hunk(line);
+        }
+        self.header(line)
     }
-    parse_header(line, scope, old_path, new_path, hunk)
+
+    fn header(&mut self, line: &str) -> Result<()> {
+        match line.split_once(' ') {
+            Some(("diff", raw)) if raw.starts_with("--git ") => {
+                self.old_path = None;
+                self.new_path = None;
+                self.hunk = None;
+            }
+            Some(("diff", raw)) if raw.starts_with("--cc ") || raw.starts_with("--combined ") => {
+                bail!("combined diffs are unsupported; supply a unified diff against one parent");
+            }
+            Some(("---", raw)) => {
+                self.old_path = header_path(raw, "a/")?;
+                self.new_path = None;
+            }
+            Some(("+++", raw)) => {
+                self.new_path = header_path(raw, "b/")?;
+                if let Some(path) = self.new_path.as_ref().or(self.old_path.as_ref()) {
+                    self.scope.paths.insert(path.clone());
+                }
+            }
+            Some(("rename" | "copy", raw)) if raw.starts_with("to ") => self.renamed(&raw[3..])?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// A rename or copy header names the file's new path.
+    fn renamed(&mut self, raw: &str) -> Result<()> {
+        let path = checked_path(decode_path(raw)?)?;
+        self.scope.paths.insert(path.clone());
+        self.new_path = Some(path);
+        Ok(())
+    }
+
+    fn start_hunk(&mut self, line: &str) -> Result<()> {
+        ensure!(
+            self.old_path.is_some() || self.new_path.is_some(),
+            "hunk has no file header"
+        );
+        self.hunk = Some(Hunk::parse(line)?);
+        Ok(())
+    }
 }
 
 fn record_addition(scope: &mut DiffScope, path: Option<&str>, number: u64) {
@@ -59,49 +108,6 @@ fn record_addition(scope: &mut DiffScope, path: Option<&str>, number: u64) {
     } else {
         ranges.push([number, number]);
     }
-}
-
-fn parse_header(
-    line: &str,
-    scope: &mut DiffScope,
-    old_path: &mut Option<String>,
-    new_path: &mut Option<String>,
-    hunk: &mut Option<Hunk>,
-) -> Result<()> {
-    match line.split_once(' ') {
-        Some(("diff", raw)) if raw.starts_with("--git ") => {
-            *old_path = None;
-            *new_path = None;
-            *hunk = None;
-        }
-        Some(("diff", raw)) if raw.starts_with("--cc ") || raw.starts_with("--combined ") => {
-            bail!("combined diffs are unsupported; supply a unified diff against one parent");
-        }
-        Some(("---", raw)) => {
-            *old_path = header_path(raw, "a/")?;
-            *new_path = None;
-        }
-        Some(("+++", raw)) => {
-            *new_path = header_path(raw, "b/")?;
-            if let Some(path) = new_path.as_ref().or(old_path.as_ref()) {
-                scope.paths.insert(path.clone());
-            }
-        }
-        Some(("rename" | "copy", raw)) if raw.starts_with("to ") => {
-            let path = checked_path(decode_path(&raw[3..])?)?;
-            scope.paths.insert(path.clone());
-            *new_path = Some(path);
-        }
-        _ if line.starts_with("@@") => {
-            ensure!(
-                old_path.is_some() || new_path.is_some(),
-                "hunk has no file header"
-            );
-            *hunk = Some(Hunk::parse(line)?);
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 struct Hunk {

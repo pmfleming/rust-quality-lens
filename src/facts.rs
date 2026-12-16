@@ -36,7 +36,6 @@ pub(crate) struct FileFacts {
     pub(crate) identity_backend: String,
     #[serde(default)]
     pub(crate) target_kind: String,
-    #[serde(default)]
     pub(crate) entrypoint_kind: Option<String>,
     #[serde(default)]
     pub(crate) is_entrypoint: bool,
@@ -124,13 +123,9 @@ pub(crate) struct FileGraphFacts {
     pub(crate) module_files: Vec<ModuleFileFact>,
     pub(crate) unsupported_patterns: Vec<String>,
     pub(crate) public_api_count: usize,
-    #[serde(default)]
     pub(crate) documentation_public_api_count: Option<usize>,
-    #[serde(default)]
     pub(crate) documentation_documented_public_api_count: Option<usize>,
-    #[serde(default)]
     pub(crate) documentation_production_public_api_count: Option<usize>,
-    #[serde(default)]
     pub(crate) documentation_production_documented_public_api_count: Option<usize>,
     #[serde(default)]
     pub(crate) documentation_production_limitations: Vec<String>,
@@ -197,11 +192,10 @@ pub(crate) struct SourceMetrics {
     pub(crate) source_nonblank_line_count: usize,
     pub(crate) source_comment_line_count: usize,
     pub(crate) function_count: usize,
-    #[serde(default)]
     pub(crate) halstead: Option<HalsteadMetrics>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub(crate) struct HalsteadMetrics {
     pub(crate) distinct_operators: usize,
     pub(crate) total_operators: usize,
@@ -217,7 +211,6 @@ pub(crate) struct HalsteadMetrics {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct FileItems {
     pub(crate) type_identity_limitations: Vec<String>,
-    #[serde(default)]
     pub(crate) macro_invocations: Option<Vec<MacroInvocation>>,
     pub(crate) types: Vec<TypeFact>,
     pub(crate) impls: Vec<ImplFact>,
@@ -260,7 +253,6 @@ pub(crate) struct FunctionFact {
     pub(crate) cyclomatic_complexity: usize,
     #[serde(default)]
     pub(crate) cognitive_complexity: usize,
-    #[serde(default)]
     pub(crate) halstead: Option<HalsteadMetrics>,
 }
 

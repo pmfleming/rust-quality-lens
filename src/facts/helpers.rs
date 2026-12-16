@@ -301,15 +301,10 @@ fn documentation_paths<'a>(
 fn mark_test_module_findings(facts: &mut [FileFacts]) {
     let mut test_modules = HashMap::<String, HashSet<String>>::new();
     for fact in facts.iter() {
-        for module in fact
-            .graph
-            .module_files
-            .iter()
-            .filter(|module| module.test_code)
-        {
-            let modules = test_modules.entry(fact.package_name.clone()).or_default();
-            modules.insert(module.module_key.clone());
-        }
+        let files = fact.graph.module_files.iter();
+        let tests = files.filter(|module| module.test_code);
+        let modules = test_modules.entry(fact.package_name.clone()).or_default();
+        modules.extend(tests.map(|module| module.module_key.clone()));
     }
     for fact in facts {
         let Some(modules) = test_modules.get(&fact.package_name) else {

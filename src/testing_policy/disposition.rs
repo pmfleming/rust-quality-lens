@@ -40,7 +40,6 @@ pub(crate) struct Disposition {
     review_revision: String,
     preserved_risks: Vec<String>,
     estimated_effort_hours: f64,
-    #[serde(default)]
     support_decision: Option<SupportDecision>,
 }
 

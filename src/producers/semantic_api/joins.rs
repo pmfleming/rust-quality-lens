@@ -103,20 +103,22 @@ impl Joins<'_> {
         )
     }
     pub fn implementations(&self, owner: &str, body: &Value) -> (Vec<Value>, Value, Vec<String>) {
-        let mut rows = Vec::new();
         let mut unknown = Vec::new();
-        let mut debug = Vec::new();
-        for id in body["impls"].as_array().into_iter().flatten() {
-            if let Some(row) = self.implementation(owner, id, &mut unknown) {
-                if row["standard_debug_identity"] == true
+        let rows = body["impls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.implementation(owner, id, &mut unknown))
+            .collect::<Vec<_>>();
+        let debug = rows
+            .iter()
+            .filter(|row| {
+                row["standard_debug_identity"] == true
                     && row["ownership_known"] == true
                     && row["implementation"]["is_negative"] == false
-                {
-                    debug.push(row["rustdoc_id"].clone());
-                }
-                rows.push(row);
-            }
-        }
+            })
+            .map(|row| row["rustdoc_id"].clone())
+            .collect::<Vec<_>>();
         let status = if !debug.is_empty() {
             "standard-debug-implementation-observed"
         } else if unknown.is_empty() {

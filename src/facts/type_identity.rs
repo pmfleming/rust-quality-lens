@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use super::{FileFacts, ImplFact};
 
 type TypeIdentity = (String, String, String);
+/// Declared type names by package and target.
+type Definitions<'a> = BTreeMap<(&'a str, &'a str), BTreeSet<String>>;
 
 #[derive(Default)]
 pub(crate) struct ImplSummary {
@@ -29,20 +31,26 @@ fn identity(fact: &FileFacts, name: &str) -> TypeIdentity {
     )
 }
 
-impl TypeImplIndex {
-    pub(crate) fn new(facts: &[FileFacts]) -> Self {
-        let mut definitions = BTreeMap::<(&str, &str), BTreeSet<String>>::new();
-        let mut ambiguous = BTreeSet::new();
-        for fact in facts {
-            let scope = definitions
-                .entry((fact.package_name.as_str(), fact.target_name.as_str()))
-                .or_default();
-            for ty in &fact.items.types {
-                if !scope.insert(ty.qualified_name.clone()) {
-                    ambiguous.insert(identity(fact, &ty.qualified_name));
-                }
+/// The types each package target declares, and those it declares twice.
+fn definitions(facts: &[FileFacts]) -> (Definitions<'_>, BTreeSet<TypeIdentity>) {
+    let mut definitions = Definitions::new();
+    let mut ambiguous = BTreeSet::new();
+    for fact in facts {
+        let scope = definitions
+            .entry((fact.package_name.as_str(), fact.target_name.as_str()))
+            .or_default();
+        for ty in &fact.items.types {
+            if !scope.insert(ty.qualified_name.clone()) {
+                ambiguous.insert(identity(fact, &ty.qualified_name));
             }
         }
+    }
+    (definitions, ambiguous)
+}
+
+impl TypeImplIndex {
+    pub(crate) fn new(facts: &[FileFacts]) -> Self {
+        let (definitions, ambiguous) = definitions(facts);
         let mut index = Self::default();
         index.unsupported.extend(
             facts

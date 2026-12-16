@@ -82,7 +82,7 @@ impl Measurements {
             }
             Metric::FunctionEffort => each(&self.halstead, |row| {
                 let ours = row.kind == "function" && row.code_class == class;
-                let effort = row.effort.filter(|_| ours)?;
+                let effort = row.counts.effort.filter(|_| ours)?;
                 Some((format!("{} {}", relative(&row.path), row.subject), effort))
             }),
             Metric::FileLines => each(&self.files, |row| {

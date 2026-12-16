@@ -33,8 +33,7 @@ pub(super) fn produce(
     Ok(Produced::rows_with_confidence(rows, confidence))
 }
 
-/// Marks `confidence` partial: rules cannot judge dependency references
-/// that were not resolved.
+/// Marks `confidence` partial for dependency references rules cannot judge.
 fn mark_unresolved(confidence: &mut Value, unresolved: usize) {
     let Some(object) = confidence.as_object_mut() else {
         return;

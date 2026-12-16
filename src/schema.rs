@@ -69,13 +69,7 @@ pub(crate) struct Artifact {
     pub(crate) input_complete: bool,
     pub(crate) model_id: String,
     pub(crate) model_version: i64,
-    pub(crate) rustc_version: Option<String>,
-    pub(crate) rustc_release: Option<String>,
-    pub(crate) cargo_version: Option<String>,
-    pub(crate) host: Option<String>,
-    pub(crate) llvm_version: Option<String>,
-    pub(crate) declared_rust_version: Option<String>,
-    pub(crate) pinned_channel: Option<String>,
+    pub(crate) toolchain: crate::toolchain::ToolchainSnapshot,
 }
 
 impl Table for Artifact {
@@ -418,13 +412,7 @@ impl Artifact {
             input_complete: fingerprint["complete"] == true,
             model_id: crate::measurement::MODEL_ID.to_string(),
             model_version: i64::try_from(crate::measurement::MODEL_VERSION).unwrap_or(i64::MAX),
-            rustc_version: toolchain.rustc_version.clone(),
-            rustc_release: toolchain.rustc_release.clone(),
-            cargo_version: toolchain.cargo_version.clone(),
-            host: toolchain.host.clone(),
-            llvm_version: toolchain.llvm_version.clone(),
-            declared_rust_version: toolchain.declared_rust_version.clone(),
-            pinned_channel: toolchain.pinned_channel.clone(),
+            toolchain: toolchain.clone(),
         }
     }
 }

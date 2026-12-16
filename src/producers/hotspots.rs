@@ -36,19 +36,7 @@ struct Sink {
 
 fn hotspot_rows(fact: &FileFacts, sink: &mut Sink) {
     if fact.parse_status != "ok" {
-        if !fact.source_metrics_available {
-            return;
-        }
-        sink.modules.push(partial_module_row(fact));
-        if fact.syntax_backend == "tree-sitter-rust" {
-            sink.functions.extend(
-                fact.items
-                    .functions
-                    .iter()
-                    .map(|function| function_row(fact, function, None)),
-            );
-        }
-        return;
+        return unparsed_rows(fact, sink);
     }
     let terms = module_terms(fact);
     let module = module_row(fact, &terms);
@@ -76,6 +64,19 @@ fn hotspot_rows(fact: &FileFacts, sink: &mut Sink) {
             ));
         }
         sink.functions.push(row);
+    }
+}
+
+/// An unparsed file keeps its size row and any tree-sitter functions, unscored.
+fn unparsed_rows(fact: &FileFacts, sink: &mut Sink) {
+    if !fact.source_metrics_available {
+        return;
+    }
+    sink.modules.push(partial_module_row(fact));
+    if fact.syntax_backend == "tree-sitter-rust" {
+        let functions = fact.items.functions.iter();
+        sink.functions
+            .extend(functions.map(|function| function_row(fact, function, None)));
     }
 }
 

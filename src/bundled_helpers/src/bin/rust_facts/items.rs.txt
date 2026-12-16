@@ -135,23 +135,24 @@ impl FactVisitor {
         let mut method_count = 0;
         for method in methods {
             method_count += 1;
-            if test_only_attrs(&method.attrs) {
-                self.enter_test_only(method.span());
-                self.test_only_depth -= 1;
-            }
-            if method.sig.unsafety.is_some() {
-                self.bump_escape("unsafe_fn", method.sig.fn_token.span);
-                if item.trait_.is_none() && is_public(&method.vis) {
-                    self.record_safety_contract(
-                        &method.attrs,
-                        method.sig.fn_token.span,
-                        "unsafe-method",
-                    );
-                }
-            }
-            self.record_method_metrics(&owner, method);
+            self.record_method(item, &owner, method);
         }
         self.record_impl_fact(item, method_count);
+    }
+
+    fn record_method(&mut self, item: &ItemImpl, owner: &str, method: &ImplItemFn) {
+        if test_only_attrs(&method.attrs) {
+            self.enter_test_only(method.span());
+            self.test_only_depth -= 1;
+        }
+        if method.sig.unsafety.is_some() {
+            self.bump_escape("unsafe_fn", method.sig.fn_token.span);
+            if item.trait_.is_none() && is_public(&method.vis) {
+                let span = method.sig.fn_token.span;
+                self.record_safety_contract(&method.attrs, span, "unsafe-method");
+            }
+        }
+        self.record_method_metrics(owner, method);
     }
 
     pub(super) fn record_unsafe_impl(&mut self, item: &ItemImpl) {

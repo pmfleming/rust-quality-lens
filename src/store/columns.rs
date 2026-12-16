@@ -118,8 +118,7 @@ pub(crate) fn decode<T: DeserializeOwned>(values: Vec<Value>, columns: &[ColumnS
     Ok(serde_json::from_value(object)?)
 }
 
-/// The serde form of `row` with every embedded struct's fields in its place,
-/// keyed as the table's columns are.
+/// `row`'s serde form with embedded structs' fields in place, keyed as columns.
 pub(crate) fn flat_json<T: Serialize>(row: &T) -> serde_json::Value {
     let Ok(serde_json::Value::Object(fields)) = serde_json::to_value(row) else {
         return serde_json::Value::Null;

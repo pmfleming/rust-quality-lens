@@ -438,8 +438,7 @@ pub(crate) fn discover_config(start: impl AsRef<Path>) -> Option<PathBuf> {
     }
 }
 
-/// The configured source roots resolved against the project root, or the
-/// discovered ones.
+/// Configured source roots resolved against the project root, else discovered ones.
 fn source_roots(
     configured: Option<Vec<String>>,
     project_root: &Path,

@@ -190,7 +190,7 @@ pub(super) fn capture(
                 .as_ref()
                 .map(|artifact| artifact.input_digest.clone()),
             config_digest: Some(settings_digest(config)),
-            rustc_version: artifact.and_then(|artifact| artifact.rustc_version),
+            rustc_version: artifact.and_then(|artifact| artifact.toolchain.rustc_version),
             source_digest,
             ..RunTool::default()
         },

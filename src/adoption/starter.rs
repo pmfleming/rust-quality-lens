@@ -18,16 +18,13 @@ pub(crate) fn config(name: &str, root: &Path, config: Option<&LensConfig>) -> St
         },
         Project::detect,
     );
-    let on = |flag: bool| if flag { "true" } else { "false" };
-    let lint_profile = if project.published_library {
-        "library-v1"
+    let (lint_profile, public_api) = if project.published_library {
+        ("library-v1", "public_api_backend = \"rustdoc-json-v1\"")
     } else {
-        "application-v1"
-    };
-    let public_api = if project.published_library {
-        "public_api_backend = \"rustdoc-json-v1\""
-    } else {
-        "# public_api_backend = \"rustdoc-json-v1\" # publishable libraries only"
+        (
+            "application-v1",
+            "# public_api_backend = \"rustdoc-json-v1\" # publishable libraries only",
+        )
     };
     let fuzz_targets = fuzz_targets(root)
         .iter()
@@ -227,6 +224,10 @@ jobs:
           path: target/analysis/lens.db
           key: rqlens-slow-${{ github.sha }}
 "#;
+
+fn on(flag: bool) -> &'static str {
+    if flag { "true" } else { "false" }
+}
 
 /// `rqlens init`: a config with every applicable capability on, a starter
 /// testing manifest (kept if present) and, with `ci`, a GitHub workflow.

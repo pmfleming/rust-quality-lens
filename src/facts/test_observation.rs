@@ -192,8 +192,7 @@ impl RunContext {
         Ok(observation)
     }
 
-    /// A passed observation an earlier command stored under `key`, unless
-    /// reuse is off or the slow tier saw flaky tests.
+    /// An earlier command's stored observation, unless reuse is off or tests were flaky.
     fn stored_observation(
         &self,
         evidence: &Transaction<'_>,
