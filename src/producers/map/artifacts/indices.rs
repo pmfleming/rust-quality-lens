@@ -82,3 +82,45 @@ fn update_correctness(facts: &mut CorrectnessFacts, status: &str) {
         _ => facts.unknown_count += 1,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{coverage_index, update_correctness};
+    use crate::risk_model::CorrectnessFacts;
+    use crate::schema::CoverageMetric;
+
+    #[test]
+    fn test_statuses_are_counted_by_outcome() {
+        let mut facts = CorrectnessFacts::default();
+        for status in ["passed", "failed", "skipped", "ignored", "timed-out"] {
+            update_correctness(&mut facts, status);
+        }
+        let counts = (facts.failed_count, facts.skipped_count, facts.unknown_count);
+        assert_eq!((facts.test_count, counts), (5, (1, 2, 1)));
+    }
+
+    /// Modules are indexed by identity where coverage names one, else by key;
+    /// a file without a percentage is not a zero.
+    #[test]
+    fn file_coverage_is_indexed_by_module_identity_or_key() {
+        let file = |module_id: Option<&str>, module_key: &str, percent| CoverageMetric {
+            path: None,
+            module_key: Some(module_key.into()),
+            module_id: module_id.map(str::to_string),
+            package_name: None,
+            target_name: None,
+            metric: "lines".into(),
+            count: 4,
+            covered: 2,
+            percent,
+            available: true,
+        };
+        let index = coverage_index(&[
+            file(Some("p::t::a"), "a", Some(50.0)),
+            file(None, "b", Some(25.0)),
+            file(None, "c", None),
+        ]);
+        let expected = [("b".to_string(), 25.0), ("p::t::a".to_string(), 50.0)];
+        assert_eq!(index, expected.into());
+    }
+}

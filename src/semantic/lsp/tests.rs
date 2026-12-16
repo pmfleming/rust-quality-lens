@@ -7,9 +7,10 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
-type Script = Sender<Result<Value, String>>;
+pub(in crate::semantic) type Script = Sender<Result<Value, String>>;
 
-fn scripted_client() -> anyhow::Result<(LspClient, Script)> {
+/// A client whose responses are what the test sends on the returned script.
+pub(in crate::semantic) fn scripted_client() -> anyhow::Result<(LspClient, Script)> {
     let mut child = Command::new("cat")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

@@ -1,5 +1,8 @@
 #[path = "support/evidence.rs"]
 pub mod evidence;
+#[cfg(unix)]
+#[path = "support/fake.rs"]
+pub mod fake;
 #[path = "support/project.rs"]
 pub mod project;
 #[path = "support/report.rs"]
@@ -335,5 +338,46 @@ fn standard_profile_environment_change_rejects_reuse_of_executed_lint_evidence()
     run(&root, &["verify"], false, active, true)?;
     let repaired = check(active, false)?;
     assert_eq!(report::evaluation(&repaired, rule)?["observed_findings"], 1);
+    Ok(())
+}
+
+/// Without the rustdoc backend, cargo-public-api's signature lines are the
+/// items; its headings and blank lines are not, and a missing tool counts
+/// nothing.
+#[cfg(unix)]
+#[test]
+fn cargo_public_api_signatures_are_the_items_and_a_missing_tool_counts_none() -> Result<()> {
+    let root = fixture("//! Crate.\npub fn answer() -> u8 { 42 }\n")?;
+    configure(&root, "public_api=true", "")?;
+    let scratch = tempfile::tempdir()?;
+    let listing = scratch.path().join("public-api.txt");
+    std::fs::write(
+        &listing,
+        "Public API of semantic-fixture\n\npub fn semantic_fixture::answer() -> u8\npub mod semantic_fixture\n",
+    )?;
+    let history = scratch.path().join("runs.db");
+    let measure = |environment: &[(&str, &str)]| -> Result<Value> {
+        let args = ["measure", "semantic-api"];
+        fake::faked(&root, &history, &args, fake::NO_TRIGGER, environment)?.succeeded()?;
+        root.row("SELECT status, item_count FROM api_inventory")
+    };
+    let listed = measure(&[("FAKE_PUBLIC_API", &listing.to_string_lossy())])?;
+    assert_eq!(
+        listed,
+        serde_json::json!({"status": "completed", "item_count": 2})
+    );
+    let items = root.query("SELECT signature, backend FROM api_item ORDER BY signature")?;
+    assert_eq!(
+        items,
+        [
+            serde_json::json!({"signature": "pub fn semantic_fixture::answer() -> u8", "backend": "cargo-public-api"}),
+            serde_json::json!({"signature": "pub mod semantic_fixture", "backend": "cargo-public-api"}),
+        ]
+    );
+    let missing = measure(&[])?;
+    assert_eq!(
+        missing,
+        serde_json::json!({"status": "unavailable", "item_count": null})
+    );
     Ok(())
 }

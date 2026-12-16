@@ -313,3 +313,35 @@ fn low_value_and_retirement(root: &Path) -> Result<()> {
     assert_eq!(candidate_status(root)?, "retirement_review");
     Ok(())
 }
+
+/// Without a policy, test-quality still reports tests whose bodies assert
+/// nothing or call nothing it can see, and ignored tests, as advice.
+#[test]
+fn tests_without_assertions_and_ignored_tests_are_advised() -> Result<()> {
+    let source = "pub fn one() -> u8 { 1 }\n#[test]\nfn checked() { assert_eq!(one(), 1); }\n#[test]\nfn unchecked() { one(); }\n#[test]\n#[ignore]\nfn later() { assert_eq!(one(), 1); }\n";
+    let root = project::Project::library("advice-fixture", source)?;
+    root.run(&["measure", "test-quality"])?;
+    let advice = root.query(
+        "SELECT rule_id, line, severity FROM finding WHERE tool = 'test-quality' ORDER BY line, rule_id",
+    )?;
+    let advice = advice
+        .iter()
+        .map(|row| {
+            (
+                row["rule_id"].as_str(),
+                row["line"].as_u64(),
+                row["severity"].as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+    // Each is located at its test attribute.
+    let advisory = |rule, line| (Some(rule), Some(line), Some("advisory"));
+    assert_eq!(
+        advice,
+        [
+            advisory("rust.test.no-assertion", 4),
+            advisory("rust.test.ignored", 6)
+        ]
+    );
+    Ok(())
+}

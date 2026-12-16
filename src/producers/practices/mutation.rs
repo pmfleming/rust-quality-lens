@@ -142,9 +142,32 @@ fn mutant_record(outcome: &Value) -> Result<(&'static str, Value)> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize;
+    use super::{mutation_arguments, normalize};
+    use crate::config::LensConfig;
     use anyhow::Result;
     use serde_json::json;
+    use std::path::Path;
+
+    /// cargo-mutants mutates the packages and features the configuration
+    /// verifies, against its lockfile, and writes only to the directory given.
+    #[test]
+    fn mutants_run_on_the_verified_packages_features_and_lockfile() {
+        let mut config = LensConfig::test_config("mutants", Path::new("/project"));
+        let out = Path::new("/out");
+        let base = ["mutants", "--no-times", "--output", "/out"];
+        config.verification.workspace = false;
+        config.verification.locked = false;
+        assert_eq!(mutation_arguments(&config, out), base);
+        let verification = &mut config.verification;
+        verification.workspace = true;
+        verification.exclude = vec!["slow".into()];
+        verification.features = vec!["a".into(), "b".into()];
+        verification.locked = true;
+        let scope = ["--workspace", "--exclude", "slow", "--features", "a,b"];
+        let all = [&base[..], &scope, &["--", "--locked"]].concat();
+        assert_eq!(mutation_arguments(&config, out), all);
+    }
+
     #[test]
     fn mutation_denominator_and_locations_are_explicit() -> Result<()> {
         let mut rows = vec![json!({"scenario": "Baseline", "summary": "Success"})];

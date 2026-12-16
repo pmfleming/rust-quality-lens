@@ -532,4 +532,4 @@ pub(super) fn percent_decode(value: &str) -> Option<String> {
 }
 
 #[cfg(all(test, unix))]
-mod tests;
+pub(super) mod tests;

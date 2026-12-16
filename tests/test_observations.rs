@@ -255,3 +255,61 @@ fn a_failed_test_run_is_never_reused_and_ends_an_earlier_pass() -> Result<()> {
     );
     Ok(())
 }
+
+/// Coverage measured from other inputs counts nothing as covered: the
+/// correctness review is partial and says why.
+#[test]
+fn stale_coverage_makes_the_correctness_review_partial() -> Result<()> {
+    let fixture = Fixture::new("stale-coverage")?;
+    let export = fixture.file("export.json");
+    let coverage = [("FAKE_COVERAGE", export.as_str())];
+    fixture
+        .run(&["measure", "coverage"], &coverage)?
+        .succeeded()?;
+    let source = SOURCE.replace("{ 1 }", "{ 1 + 0 }");
+    fixture.project.write("src/lib.rs", &source)?;
+    fixture.run(&["measure", "correctness"], &[])?.succeeded()?;
+    let gap = fixture
+        .row("SELECT detail FROM artifact_gap WHERE tool = 'correctness' AND kind = 'stale'")?;
+    assert_eq!(gap["detail"], "coverage.json input fingerprint is stale");
+    let case = fixture.row("SELECT coverage_observed_modules FROM test_case")?;
+    assert_eq!(case["coverage_observed_modules"], "");
+    Ok(())
+}
+
+/// cargo-mutants' outcomes, not its exit status, give the mutation check its
+/// score; without cargo-mutants the check is unavailable, not passed.
+#[test]
+fn mutation_outcomes_decide_the_mutation_check() -> Result<()> {
+    let fixture = Fixture::new("mutants")?;
+    fixture
+        .project
+        .config("[verification]\nmutation = true\n")?;
+    let mutant = |summary: &str| {
+        serde_json::json!({"summary": summary, "scenario": {"Mutant": {"file": "src/lib.rs",
+            "span": {"start": {"line": 1}}, "function": {"function_name": "value"}}}})
+    };
+    let outcomes = serde_json::json!({"total_mutants": 2, "outcomes": [
+        {"scenario": "Baseline", "summary": "Success"},
+        mutant("CaughtMutant"), mutant("MissedMutant")]});
+    std::fs::write(
+        fixture.scratch.path().join("outcomes.json"),
+        outcomes.to_string(),
+    )?;
+    let outcomes = fixture.file("outcomes.json");
+    let check = |environment: &[(&str, &str)]| -> Result<Value> {
+        fixture
+            .run(&["measure", "practices-slow"], environment)?
+            .succeeded()?;
+        fixture.row("SELECT status FROM practice_check WHERE rule_id = 'rust.tests.mutation'")
+    };
+    let missed = check(&[("FAKE_MUTANTS", &outcomes), ("FAKE_MUTANTS_EXIT", "2")])?;
+    assert_eq!(missed["status"], "failed");
+    let score = fixture.row(
+        "SELECT value FROM practice_metric WHERE rule_id = 'rust.tests.mutation' \
+         AND name = 'mutation_score_percent'",
+    )?;
+    assert_eq!(score["value"], 50.0);
+    assert_eq!(check(&[])?["status"], "unavailable");
+    Ok(())
+}

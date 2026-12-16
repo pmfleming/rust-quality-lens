@@ -442,3 +442,24 @@ pub(crate) fn run(config: &LensConfig) -> Result<()> {
     println!("Evidence written to {}", path.display());
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    /// Miri applies to code that declares or uses `unsafe`, in any form.
+    #[test]
+    fn unsafe_code_is_found_in_every_form_it_takes() {
+        for (source, found) in [
+            ("pub fn safe() -> u8 { 1 }", false),
+            ("// unsafe { }\npub const NOTE: &str = \"unsafe\";", false),
+            ("pub fn read(p: *const u8) -> u8 { unsafe { *p } }", true),
+            ("pub unsafe fn raw() {}", true),
+            ("pub unsafe trait Marker {}", true),
+            ("pub trait Safe { fn f(&self) {} }", false),
+            ("struct S; unsafe impl Send for S {}", true),
+            ("extern \"C\" { fn abs(input: i32) -> i32; }", true),
+            ("fn broken(", true),
+        ] {
+            assert_eq!(super::has_unsafe(source), found, "{source}");
+        }
+    }
+}

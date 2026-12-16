@@ -472,17 +472,62 @@ mod tests {
         assert_eq!(values[3], Value::Integer(1));
         assert_eq!(values[2], Value::Null);
         assert_eq!(decode::<Probe>(values, columns)?, row);
+        Ok(())
+    }
 
+    /// A newtype is a column of the type it wraps; a field the store cannot
+    /// type is refused, saying what it is, and never guessed.
+    #[test]
+    fn newtypes_unwrap_and_unsupported_field_types_are_refused() -> Result<()> {
         #[derive(Deserialize)]
-        struct Nested {
-            _items: Vec<String>,
-        }
+        struct Id(#[allow(dead_code)] String);
         #[derive(Deserialize)]
-        struct Pair {
-            _pair: (u8, u8),
+        struct Wrapped {
+            _id: Id,
         }
-        assert!(super::columns::<Nested>().is_err());
-        assert!(super::columns::<Pair>().is_err());
+        let wrapped = columns::<Wrapped>()?;
+        assert_eq!((wrapped[0].name, wrapped[0].kind), ("_id", Kind::Text));
+        #[derive(Deserialize)]
+        struct Marker;
+        #[derive(Deserialize)]
+        struct Point(#[allow(dead_code)] u8, #[allow(dead_code)] u8);
+        #[derive(Deserialize)]
+        enum Choice {
+            A,
+        }
+        /// A row of one `T` field; why its columns cannot be traced.
+        fn refusal<T: serde::de::DeserializeOwned + 'static>() -> String {
+            #[derive(Deserialize)]
+            struct Row<T> {
+                _field: T,
+            }
+            let error = columns::<Row<T>>().err();
+            error.map(|error| error.to_string()).unwrap_or_default()
+        }
+        for (kind, error) in [
+            ("seq", refusal::<Vec<String>>()),
+            ("tuples", refusal::<(u8, u8)>()),
+            ("map", refusal::<std::collections::HashMap<String, u8>>()),
+            ("unit", refusal::<()>()),
+            ("any", refusal::<serde_json::Value>()),
+            ("unit structs", refusal::<Marker>()),
+            ("tuple structs", refusal::<Point>()),
+            ("enums", refusal::<Choice>()),
+        ] {
+            assert!(
+                error.contains(&format!("cannot be {kind};")),
+                "{kind}: {error}"
+            );
+        }
+        // A field type's own refusal is reported as it is.
+        struct Refused;
+        impl<'de> Deserialize<'de> for Refused {
+            fn deserialize<D: serde::Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
+                Err(serde::de::Error::custom("refused by the field type"))
+            }
+        }
+        let custom = refusal::<Refused>();
+        assert!(custom.contains("refused by the field type"), "{custom}");
         Ok(())
     }
 

@@ -375,9 +375,31 @@ fn is_rust_file(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUNDLED_HELPERS, cache_root, repo_root};
+    use super::{BUNDLED_HELPERS, cache_root, repo_root, write_if_changed};
     use std::path::PathBuf;
     use walkdir::WalkDir;
+
+    /// An installed rqlens writes its bundled helper sources only when they
+    /// differ, so an unchanged helper keeps its build.
+    #[test]
+    fn bundled_files_are_rewritten_only_when_their_contents_change() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("helpers/src/lib.rs");
+        write_if_changed(&path, "one")?;
+        assert_eq!(std::fs::read_to_string(&path)?, "one");
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let modified = || std::fs::metadata(&path)?.modified();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(old)?;
+        write_if_changed(&path, "one")?;
+        assert_eq!(modified()?, old, "unchanged contents are not written");
+        write_if_changed(&path, "two")?;
+        assert_eq!(std::fs::read_to_string(&path)?, "two");
+        assert_ne!(modified()?, old);
+        Ok(())
+    }
 
     #[test]
     fn a_named_cache_directory_replaces_the_user_cache() {

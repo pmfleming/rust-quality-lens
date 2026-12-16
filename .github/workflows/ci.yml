@@ -48,6 +48,9 @@ jobs:
       - name: Macro expansion observations (trusted local fixture)
         run: cargo test --locked --test source_expansion -- --ignored
 
+      - name: Independent projects resolve apart (rust-analyzer)
+        run: cargo test --locked --test trust -- --ignored
+
       - name: Documentation
         env:
           RUSTDOCFLAGS: -D warnings

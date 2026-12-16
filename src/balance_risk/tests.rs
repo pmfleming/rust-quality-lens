@@ -55,6 +55,13 @@ fn nesting_branching_and_early_error_paths_are_not_call_count_comparisons() -> R
         assert!(potential(&row) > 0, "{body}: {row}");
         assert_eq!(row["status"], "evaluated", "{body}: {row}");
     }
+    // A trait's default method is a body like any other; a required one is none.
+    let row = analyze(
+        &pair(),
+        "trait Scoped { fn required(&self); fn scoped(s: &mut Scopes) { s.enter(); if flag { return; } s.leave(); } }",
+    )?;
+    assert_eq!(row["functions"].as_array().map(Vec::len), Some(1), "{row}");
+    assert_eq!(potential(&row), 1, "{row}");
     Ok(())
 }
 

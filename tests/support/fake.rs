@@ -14,6 +14,9 @@ use super::project::Project;
 /// `$FAKE_COVERAGE` set to a file (with or without `--no-clean`) copies it as
 /// its export and prints `$FAKE_TESTS`, or fails when it is `fail`, and else
 /// writes nothing.
+/// `cargo mutants` copies `$FAKE_MUTANTS` as its outcomes and exits with
+/// `$FAKE_MUTANTS_EXIT`, or is not installed when it is unset.
+/// `cargo public-api` prints `$FAKE_PUBLIC_API` when it is set.
 /// `cargo --version` answers `$FAKE_CARGO_VERSION` when it is set.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_LOG"
@@ -38,6 +41,12 @@ case "$1" in
     [ -n "$FAKE_TESTS" ] && cat "$FAKE_TESTS"
     exit "${FAKE_TEST_EXIT:-0}" ;;
   fmt|check|clippy|doc|llvm-cov) exit 0 ;;
+  public-api)
+    [ -n "$FAKE_PUBLIC_API" ] && { cat "$FAKE_PUBLIC_API"; exit 0; } ;;
+  mutants)
+    [ -n "$FAKE_MUTANTS" ] || { echo "error: no such command: mutants" >&2; exit 101; }
+    mkdir -p "$4/mutants.out" && cp "$FAKE_MUTANTS" "$4/mutants.out/outcomes.json"
+    exit "${FAKE_MUTANTS_EXIT:-0}" ;;
 esac
 exec "$REAL_CARGO" "$@"
 "#;
@@ -135,6 +144,9 @@ pub fn faked(
         "FAKE_TEST_EXIT",
         "FAKE_COVERAGE",
         "FAKE_CARGO_VERSION",
+        "FAKE_MUTANTS",
+        "FAKE_MUTANTS_EXIT",
+        "FAKE_PUBLIC_API",
     ] {
         command.env_remove(name);
     }

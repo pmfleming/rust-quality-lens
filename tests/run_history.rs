@@ -123,6 +123,34 @@ fn opted_out_projects_and_switched_off_history_record_nothing() -> Result<()> {
     Ok(())
 }
 
+/// Unset, the history is the user's state directory: `$XDG_STATE_HOME`
+/// when it is absolute, else `~/.local/state`.
+#[test]
+fn the_history_defaults_to_the_user_state_directory() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let state = home.path().join("state");
+    for (xdg, expected) in [
+        (state.as_os_str(), state.join("rqlens/runs.db")),
+        (
+            "relative".as_ref(),
+            home.path().join(".local/state/rqlens/runs.db"),
+        ),
+    ] {
+        let mut command = project::rqlens();
+        command
+            .env_remove(RUNS_DB)
+            .env("HOME", home.path())
+            .env("XDG_STATE_HOME", xdg)
+            .args(["runs", "path"]);
+        let output = project::expect(&mut command, true)?;
+        assert_eq!(
+            String::from_utf8(output.stdout)?.trim(),
+            expected.to_string_lossy()
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn an_unreadable_history_is_moved_aside_and_recording_continues() -> Result<()> {
     let directory = tempfile::tempdir()?;

@@ -117,6 +117,21 @@ fn structural_cohesion_is_published_with_explicit_scope() -> anyhow::Result<()> 
         project.row("SELECT complete FROM artifact WHERE tool = 'module-cohesion'")?["complete"],
         0
     );
+    // Committed, the change entropy is measured from the history, here of
+    // changes split between two modules.
+    project
+        .append("src/lib.rs", "\npub mod other;\n")?
+        .write("src/other.rs", "pub fn other() -> i32 {\n    1\n}\n")?;
+    project.commit_all("initial")?;
+    project.run(&["measure", "module-cohesion"])?;
+    let summary = project.row("SELECT * FROM cohesion_summary")?;
+    assert!(summary["history_error"].is_null(), "{summary}");
+    assert!(
+        summary["total_changed_lines"].as_u64() > Some(0),
+        "{summary}"
+    );
+    let entropy = summary["change_entropy"].as_f64().unwrap_or_default();
+    assert!(entropy > 0.0 && entropy <= 1.0, "{summary}");
     Ok(())
 }
 

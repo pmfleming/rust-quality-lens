@@ -541,6 +541,7 @@ mod tests {
             "unknown!(self.x)",
             "self.outside()",
             "format!(\"{self:?}\").len() as i32",
+            "#[cfg(unix)] let x = self.x; x",
         ] {
             let source = format!(
                 "struct S {{ x: i32 }} impl S {{ fn a(&self) -> i32 {{ {body} }} fn b(&self) -> i32 {{ self.x }} }}"
@@ -549,10 +550,12 @@ mod tests {
             assert!(!records[0].0.complete);
             assert!(records[0].0.field_sharing_percent.is_none());
         }
-        // Formatting arguments are read; macros without `self` cannot reach it.
+        // Formatting arguments are read; macros without `self` cannot reach
+        // it; a nested item has its own receiver.
         for body in [
             "format!(\"{}\", self.x).len() as i32",
             "unknown!(1); self.x",
+            "struct T; impl T { fn t(&self) { unknown!(self) } } self.x",
         ] {
             let source = format!(
                 "struct S {{ x: i32 }} impl S {{ fn a(&self) -> i32 {{ {body} }} fn b(&self) -> i32 {{ self.x }} }}"

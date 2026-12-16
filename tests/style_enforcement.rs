@@ -90,6 +90,11 @@ fn failed_child_tests_publish_evidence_before_enforcement_fails() -> Result<()> 
 #[test]
 fn full_enforcement_also_refreshes_practices() -> Result<()> {
     let root = fixture(CLEAN, "")?;
+    root.replace(
+        "Cargo.toml",
+        "[workspace]",
+        "rust-version='1.95'\n[workspace]",
+    )?;
     let mut command = root.command(&["enforce"]);
     command
         .env("CARGO_NET_OFFLINE", "true")
@@ -109,6 +114,9 @@ fn full_enforcement_also_refreshes_practices() -> Result<()> {
         ])
     );
     assert_eq!(practice_status(&root, "rust.official.clippy")?, "passed");
+    // The declared rust-version is checked against the selected packages.
+    let msrv = practice_status(&root, "rust.project.msrv-compatible")?;
+    assert_eq!(msrv, "passed");
     assert!(root.join("analysis/lens.db").exists());
     // Missing Git history or optional coverage is allowed to fail the strict gate,
     // never to skip producing practices (which `measure all` excludes).

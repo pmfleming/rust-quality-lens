@@ -190,3 +190,46 @@ fn threshold_policy_rejects_unknown_scores() -> anyhow::Result<()> {
     assert!(run_check(&config, &[FailPolicy::Threshold], 1.0).is_err());
     Ok(())
 }
+
+/// A configured practice rule is judged only from its executed check, in
+/// the evidence of its tier: slow-tier rules read `practices-slow`.
+#[test]
+fn practice_rules_need_an_executed_check_of_their_tier() -> anyhow::Result<()> {
+    let (root, _) = fixture()?;
+    let rules = [
+        ("rust.official.rustfmt", "passed", "passed"),
+        ("rust.official.clippy", "unavailable", "incomplete"),
+        ("rust.tests.mutation", "passed", "incomplete"),
+    ];
+    let configured = rules
+        .iter()
+        .map(|(rule, ..)| format!("[policy.rules.{rule:?}]\nlevel = 'error'\nmax = 0\n"));
+    let path = root.path().join("rqlens.toml");
+    let text = format!(
+        "source_roots = [\"src\"]\n{}",
+        configured.collect::<String>()
+    );
+    fs::write(&path, text)?;
+    let config = LensConfig::load(Some(path))?;
+    let mut rows = crate::measurement::Rows::default();
+    let checks = rules.iter().map(|(rule, status, _)| {
+        serde_json::from_value::<crate::schema::PracticeCheck>(json!({"rule_id": rule,
+            "title": rule, "status": status, "severity": "error", "category": "verified-gate"}))
+    });
+    rows.add(checks.collect::<Result<Vec<_>, _>>()?);
+    crate::test_support::publish_rows(&config, "practices", true, rows)?;
+    let report = evaluate(&config, &[], 600.0)?;
+    for (rule, _, expected) in rules {
+        let evaluations = report["policy_rule_evaluations"].as_array();
+        let evaluation = evaluations
+            .into_iter()
+            .flatten()
+            .find(|row| row["rule_id"] == rule);
+        assert_eq!(
+            evaluation.map(|row| &row["status"]),
+            Some(&json!(expected)),
+            "{rule}"
+        );
+    }
+    Ok(())
+}
