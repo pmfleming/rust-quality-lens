@@ -48,7 +48,6 @@ fn escape_rows(
     }
     let path = normalize_slashes(&fact.path);
     let scoring_counts = scoring_escape_counts(&counts);
-    let grouped = grouped_counts(&counts);
     for (kind, count) in &counts {
         rows.counts.push(EscapeCount {
             path: path.clone(),
@@ -77,27 +76,48 @@ fn escape_rows(
             contribution: round2(*count as f64 * weights[kind.as_str()]),
         });
     }
-    rows.files.push(EscapeHatch {
-        path,
+    rows.files
+        .push(hatch_row(fact, &counts, &scoring_counts, weights, labels));
+}
+
+/// A file's totals, with its escape kinds counted in groups.
+fn hatch_row(
+    fact: &FileFacts,
+    counts: &BTreeMap<String, usize>,
+    scoring_counts: &BTreeMap<String, usize>,
+    weights: &BTreeMap<&'static str, f64>,
+    labels: &BTreeMap<&'static str, &'static str>,
+) -> EscapeHatch {
+    let total = |keys: &[&str]| keys.iter().map(|key| count(counts, key)).sum();
+    let allow_count = total(&["lint_suppression", "clippy_suppression"]);
+    EscapeHatch {
+        path: normalize_slashes(&fact.path),
         module_key: fact.module_key.clone(),
         module_id: fact.module_id.clone(),
         package_name: fact.package_name.clone(),
         target_name: fact.target_name.clone(),
-        score: escape_score(&scoring_counts, weights),
-        total_count,
-        unsafe_count: grouped.unsafe_count,
-        ffi_count: grouped.ffi_count,
-        global_mutability_count: count(&counts, "static_mut"),
-        raw_memory_count: grouped.raw_memory_count,
-        deref_coercion_count: grouped.deref_count,
-        glob_import_count: count(&counts, "glob_import"),
-        container_ref_return_count: count(&counts, "container_ref_return"),
-        layout_linkage_count: grouped.layout_linkage_count,
-        clippy_suppression_count: count(&counts, "clippy_suppression"),
-        lint_suppression_count: count(&counts, "lint_suppression"),
-        allow_attribute_count: grouped.allow_count,
-        signals: escape_signals(&counts, labels, grouped.allow_count).join(","),
-    });
+        score: escape_score(scoring_counts, weights),
+        total_count: counts.values().sum(),
+        unsafe_count: total(&["unsafe_block", "unsafe_fn", "unsafe_impl", "unsafe_trait"]),
+        ffi_count: total(&["extern_block", "extern_fn"]),
+        global_mutability_count: count(counts, "static_mut"),
+        raw_memory_count: total(&[
+            "union",
+            "raw_borrow",
+            "asm_macro",
+            "transmute",
+            "maybe_uninit",
+            "unsafe_api",
+        ]),
+        deref_coercion_count: total(&["deref_impl", "deref_mut_impl"]),
+        glob_import_count: count(counts, "glob_import"),
+        container_ref_return_count: count(counts, "container_ref_return"),
+        layout_linkage_count: total(&["repr_escape", "linkage_escape"]),
+        clippy_suppression_count: count(counts, "clippy_suppression"),
+        lint_suppression_count: count(counts, "lint_suppression"),
+        allow_attribute_count: allow_count,
+        signals: escape_signals(counts, labels, allow_count).join(","),
+    }
 }
 
 fn normalized_escape_counts(
@@ -134,35 +154,6 @@ fn escape_score(
             .map(|(key, count)| *count as f64 * weights[key.as_str()])
             .sum(),
     )
-}
-
-#[derive(Default)]
-struct GroupedCounts {
-    unsafe_count: usize,
-    ffi_count: usize,
-    raw_memory_count: usize,
-    deref_count: usize,
-    layout_linkage_count: usize,
-    allow_count: usize,
-}
-
-fn grouped_counts(counts: &BTreeMap<String, usize>) -> GroupedCounts {
-    let total = |keys: &[&str]| keys.iter().map(|key| count(counts, key)).sum();
-    GroupedCounts {
-        unsafe_count: total(&["unsafe_block", "unsafe_fn", "unsafe_impl", "unsafe_trait"]),
-        ffi_count: total(&["extern_block", "extern_fn"]),
-        raw_memory_count: total(&[
-            "union",
-            "raw_borrow",
-            "asm_macro",
-            "transmute",
-            "maybe_uninit",
-            "unsafe_api",
-        ]),
-        deref_count: total(&["deref_impl", "deref_mut_impl"]),
-        layout_linkage_count: total(&["repr_escape", "linkage_escape"]),
-        allow_count: total(&["lint_suppression", "clippy_suppression"]),
-    }
 }
 
 fn escape_signals(
@@ -235,13 +226,24 @@ fn escape_labels() -> BTreeMap<&'static str, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{grouped_counts, scoring_escape_counts};
+    use super::{escape_labels, escape_weights, hatch_row, scoring_escape_counts};
+    use crate::facts::FileFacts;
     use std::collections::BTreeMap;
 
     #[test]
     fn new_raw_memory_apis_are_visible_without_changing_scores() {
         let counts = BTreeMap::from([("unsafe_api".to_string(), 3)]);
-        assert!(!scoring_escape_counts(&counts).contains_key("unsafe_api"));
-        assert_eq!(grouped_counts(&counts).raw_memory_count, 3);
+        let scoring = scoring_escape_counts(&counts);
+        assert!(!scoring.contains_key("unsafe_api"));
+        let fact = FileFacts::test_fact("src/lib.rs", "lib");
+        let row = hatch_row(
+            &fact,
+            &counts,
+            &scoring,
+            &escape_weights(),
+            &escape_labels(),
+        );
+        assert_eq!(row.raw_memory_count, 3);
+        assert_eq!(row.score, 0.0);
     }
 }
