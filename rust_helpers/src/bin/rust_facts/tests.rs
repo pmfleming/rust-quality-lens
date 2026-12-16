@@ -76,6 +76,58 @@ crate::service::run();
 }
 
 #[test]
+fn imported_names_keep_the_full_path_they_import() {
+    let facts = facts(
+        "use super::{flow, Pair as P, nested::{self}, other::{self as alias}};\nuse std::collections::*;\nfn f() { mod inner { use crate::deep::Thing; } }\n",
+    );
+    let imported = facts
+        .imported_names
+        .iter()
+        .map(|import| (import.name.as_str(), import.path.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        imported,
+        [
+            ("P", "super::Pair"),
+            ("Thing", "crate::deep::Thing"),
+            ("alias", "super::other"),
+            ("flow", "super::flow"),
+            ("nested", "super::nested"),
+        ]
+    );
+}
+
+#[test]
+fn paths_in_expression_macro_arguments_are_references_at_their_last_segment() {
+    let source = "fn f() {\n    let v = vec![slow::check(), crate::fast::run(x)];\n    assert_eq!(format!(\"{}\", a::B), <T as c::Trait>::NAME);\n    json!({\"k\": d::e()});\n}\n";
+    let facts = facts(source);
+    let found = facts
+        .dependency_references
+        .iter()
+        .map(|reference| {
+            let line = source.lines().nth(reference.line - 1).unwrap_or_default();
+            let token = line[reference.column..]
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or_default();
+            (reference.raw_path.as_str(), token)
+        })
+        .collect::<Vec<_>>();
+    for expected in [
+        ("slow::check", "check"),
+        ("crate::fast::run", "run"),
+        ("a::B", "B"),
+        ("c::Trait::NAME", "NAME"),
+        ("format", "format"),
+        ("vec", "vec"),
+    ] {
+        assert!(found.contains(&expected), "{expected:?} in {found:?}");
+    }
+    // A `json!` object is not a list of expressions.
+    assert!(!found.iter().any(|(path, _)| path.starts_with("d::")));
+}
+
+#[test]
 fn glob_navigation_points_to_the_module_but_escape_evidence_points_to_the_star() {
     let source = "use self::__interfaces::*;\nuse crate::protocol::{\n    *, nested::{*}\n};\n";
     let facts = facts(source);

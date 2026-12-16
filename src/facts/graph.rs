@@ -150,7 +150,7 @@ fn record_resolved_dependencies(
         let Some(target) = resolved.target_module_id.as_ref() else {
             continue;
         };
-        if target == &fact.module_id || is_module_path_probe(resolved.symbol_identity.as_deref()) {
+        if target == &fact.module_id {
             continue;
         }
         edges.insert(target.clone());
@@ -183,7 +183,9 @@ fn record_syntax_dependencies(
         .iter()
         .filter(|raw| !resolved.contains(*raw))
     {
-        let Some(target_key) = resolve_dependency(raw, &fact.module_key, &modules) else {
+        let imported = through_import(raw, fact);
+        let read = imported.as_deref().unwrap_or(raw);
+        let Some(target_key) = resolve_dependency(read, &fact.module_key, &modules) else {
             continue;
         };
         if target_key == fact.module_key {
@@ -203,10 +205,23 @@ fn record_syntax_dependencies(
     }
 }
 
-fn is_module_path_probe(symbol: Option<&str>) -> bool {
-    symbol.is_some_and(|symbol| {
-        symbol.ends_with("::use") || symbol.ends_with("::self") || symbol.ends_with("::super")
-    })
+/// `raw` read through the name the file imports as its first segment:
+/// `flow::analyze` after `use super::flow` is `super::flow::analyze`. `None`
+/// when the file imports no such name, or imports it from several paths.
+fn through_import(raw: &str, fact: &FileFacts) -> Option<String> {
+    let (first, rest) = raw
+        .split_once("::")
+        .map_or((raw, None), |(first, rest)| (first, Some(rest)));
+    let mut paths = fact
+        .graph
+        .imported_names
+        .iter()
+        .filter(|import| import.name == first);
+    let path = &paths.next()?.path;
+    if paths.next().is_some() {
+        return None;
+    }
+    Some(rest.map_or_else(|| path.clone(), |rest| format!("{path}::{rest}")))
 }
 
 fn reverse_index(
@@ -280,7 +295,7 @@ fn dependency_prefix(raw: &str, modules: &[String], relative_base: Option<&str>)
 
 #[cfg(test)]
 mod tests {
-    use super::{is_module_path_probe, module_graph, resolve_dependency};
+    use super::{module_graph, resolve_dependency};
     use crate::facts::FileFacts;
 
     #[test]
@@ -347,9 +362,36 @@ mod tests {
             ),
             None
         );
-        assert!(is_module_path_probe(Some("crate::module::use")));
-        assert!(is_module_path_probe(Some("crate::module::self")));
-        assert!(!is_module_path_probe(Some("crate::module::function")));
+    }
+
+    /// Without resolution, a path is read through the name its file imports,
+    /// and the edge says it came from syntax; a name imported from two paths
+    /// is not guessed.
+    #[test]
+    fn syntax_fallback_reads_paths_through_imported_names() {
+        let mut inventory = FileFacts::test_fact("/src/balance/inventory.rs", "balance::inventory");
+        inventory.graph.dependencies = vec!["flow::analyze".into(), "twice::run".into()];
+        let import = |name: &str, path: &str| crate::facts::ImportedName {
+            name: name.into(),
+            path: path.into(),
+        };
+        inventory.graph.imported_names = vec![
+            import("flow", "super::flow"),
+            import("twice", "crate::balance"),
+            import("twice", "crate::report"),
+        ];
+        let facts = ["balance", "balance::flow", "report"]
+            .map(|key| FileFacts::test_fact(&format!("/src/{key}.rs"), key));
+        let mut all = facts.to_vec();
+        all.push(inventory.clone());
+        let graph = module_graph(&all);
+        let flow = facts[1].module_id.clone();
+        assert_eq!(
+            graph.dependencies[&inventory.module_id],
+            std::collections::HashSet::from([flow.clone()])
+        );
+        let provenance = &graph.dependency_provenance[&(inventory.module_id, flow)];
+        assert_eq!(provenance.iter().collect::<Vec<_>>(), ["syntax_fallback"]);
     }
 
     #[test]

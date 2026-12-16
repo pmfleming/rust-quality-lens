@@ -8,16 +8,20 @@
 //! before the name, after the file's imports are applied. Method calls, calls
 //! inside macros, and bare calls of a parameter or of a closure bound with
 //! `let` are not recorded. Items declared in the body are their own.
-use super::syntax::path_to_string;
+use super::syntax::{join_path, path_to_string};
 use std::collections::{BTreeMap, BTreeSet};
 use syn::visit::{self, Visit};
 use syn::{ExprCall, Item, Pat, UseTree};
 
 /// The names a file's `use` declarations bind, anywhere in the file, each
 /// mapped to the `qualifier::name` it imports, or to `None` when two
-/// declarations bind it to different items.
+/// declarations bind it to different items; and every full path each name
+/// is imported from, which dependency resolution reads paths through.
 #[derive(Default)]
-pub(super) struct Imports(BTreeMap<String, Option<String>>);
+pub(super) struct Imports {
+    calls: BTreeMap<String, Option<String>>,
+    paths: BTreeSet<(String, String)>,
+}
 
 impl Imports {
     pub(super) fn of(file: &syn::File) -> Self {
@@ -26,12 +30,21 @@ impl Imports {
         imports
     }
 
-    fn bind(&mut self, qualifier: &str, tree: &UseTree) {
+    /// Each name a `use` binds with the full path it imports, as written:
+    /// `use super::{flow, Pair as P}` gives (`flow`, `super::flow`) and
+    /// (`P`, `super::Pair`). Glob imports bind no name.
+    pub(super) fn paths(&self) -> impl Iterator<Item = &(String, String)> {
+        self.paths.iter()
+    }
+
+    fn bind(&mut self, prefix: &str, tree: &UseTree) {
         let (local, name) = match tree {
-            UseTree::Path(path) => return self.bind(&path.ident.to_string(), &path.tree),
+            UseTree::Path(path) => {
+                return self.bind(&join_path(prefix, &path.ident.to_string()), &path.tree);
+            }
             UseTree::Group(group) => {
                 for tree in &group.items {
-                    self.bind(qualifier, tree);
+                    self.bind(prefix, tree);
                 }
                 return;
             }
@@ -39,11 +52,28 @@ impl Imports {
             UseTree::Name(name) => (name.ident.to_string(), name.ident.to_string()),
             UseTree::Rename(rename) => (rename.rename.to_string(), rename.ident.to_string()),
         };
+        self.bind_path(prefix, &local, &name);
+        let qualifier = prefix.rsplit("::").next().unwrap_or_default();
         let item = format!("{qualifier}::{name}");
-        let bound = self.0.entry(local).or_insert_with(|| Some(item.clone()));
+        let bound = self
+            .calls
+            .entry(local)
+            .or_insert_with(|| Some(item.clone()));
         if bound.as_ref() != Some(&item) {
             *bound = None;
         }
+    }
+
+    /// Records that `local` names `prefix::name`; `self` names the prefix
+    /// itself (`use a::b::{self}` binds `b`).
+    fn bind_path(&mut self, prefix: &str, local: &str, name: &str) {
+        let (local, path) = match (local, name) {
+            (_, "self") if prefix.is_empty() => return,
+            ("self", "self") => (prefix.rsplit("::").next().unwrap_or(prefix), prefix.into()),
+            (_, "self") => (local, prefix.to_string()),
+            _ => (local, join_path(prefix, name)),
+        };
+        self.paths.insert((local.to_string(), path));
     }
 
     /// The key of a call of `path`; `None` when an import makes it ambiguous.
@@ -55,9 +85,9 @@ impl Imports {
             .map(|part| part.ident.to_string());
         let name = segments.next()?;
         let Some(qualifier) = segments.next() else {
-            return self.0.get(&name).cloned().unwrap_or(Some(name));
+            return self.calls.get(&name).cloned().unwrap_or(Some(name));
         };
-        let qualifier = match (path.segments.len(), self.0.get(&qualifier)) {
+        let qualifier = match (path.segments.len(), self.calls.get(&qualifier)) {
             (2, Some(imported)) => imported.as_deref()?.rsplit("::").next()?.to_string(),
             _ => qualifier,
         };

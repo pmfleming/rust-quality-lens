@@ -119,8 +119,12 @@ pub(super) fn resolved_definitions(
     let (status, target_module_id, target_module_key, symbol_identity) =
         match index.modules.get(&key).cloned() {
             Some((module_id, module_key)) => {
-                let symbol = index.local_symbol(reference, &location, (&path, &key), multiple);
-                let identity = format!("{module_id}::{symbol}");
+                let identity = if names_module(&location) {
+                    module_id.clone()
+                } else {
+                    let symbol = index.local_symbol(reference, &location, (&path, &key), multiple);
+                    format!("{module_id}::{symbol}")
+                };
                 let local = "resolved_local";
                 (local, Some(module_id), Some(module_key), Some(identity))
             }
@@ -158,6 +162,14 @@ pub(super) fn local_roots(config: &LensConfig) -> BTreeSet<PathBuf> {
         );
     }
     roots
+}
+
+/// Whether a definition at `location` is a module file itself: the analyzer
+/// places a module at the start of its file, where no item's name can be.
+/// A reference to a module depends on that module, whatever the file's
+/// first word is.
+fn names_module(location: &DefinitionLocation) -> bool {
+    location.line == 0 && location.character == 0
 }
 
 /// The last segment of a reference's path, the symbol it names.
@@ -305,6 +317,8 @@ mod tests {
             symbol(&source, 0, 7).as_deref(),
             Some("test::shared::lib::first")
         );
+        // The start of a file is the module itself, not the file's first word.
+        assert_eq!(symbol(&source, 0, 0).as_deref(), Some("test::shared::lib"));
         fs::write(&source, "")?;
         assert_eq!(
             symbol(&source, 1, 9).as_deref(),
@@ -351,7 +365,7 @@ mod tests {
                 .map(|path| DefinitionLocation {
                     uri: file_uri(path),
                     line: 0,
-                    character: 0,
+                    character: 1,
                 })
                 .collect::<Vec<_>>();
             let result = resolved_definitions(&reference, locations, &mut index);
@@ -361,7 +375,7 @@ mod tests {
                 .map(|path| DefinitionLocation {
                     uri: file_uri(path),
                     line: 0,
-                    character: 0,
+                    character: 1,
                 })
                 .collect();
             let result = resolved_definitions(&reference, locations, &mut index);

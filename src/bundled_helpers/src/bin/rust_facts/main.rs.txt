@@ -13,6 +13,7 @@ mod checks;
 mod complexity;
 mod fallback;
 mod items;
+mod references;
 mod syntax;
 #[cfg(test)]
 mod tests;
@@ -117,6 +118,14 @@ struct DependencyReferenceFact {
     column: usize,
 }
 
+/// A name a `use` declaration of the file binds, and the full path it
+/// imports as written.
+#[derive(Serialize)]
+struct ImportedName {
+    name: String,
+    path: String,
+}
+
 #[derive(Serialize)]
 struct ModuleFileFact {
     module_key: String,
@@ -188,6 +197,8 @@ struct FactVisitor {
     source_metrics_available: bool,
     dependencies: Vec<String>,
     dependency_references: Vec<DependencyReferenceFact>,
+    /// The names the file's `use` declarations bind, anywhere in the file.
+    imported_names: Vec<ImportedName>,
     child_modules: Vec<String>,
     module_files: Vec<ModuleFileFact>,
     unsupported_patterns: Vec<String>,

@@ -20,6 +20,6 @@ require_at_most 5 "$(sql "SELECT count(DISTINCT tool) AS v FROM artifact WHERE c
 require_at_most "$(sql "SELECT count(*) AS v FROM escape_hatch WHERE tool = 'escape-hatches'")" 0 "escape hatch files"
 require_at_most 1 "$(sql "SELECT count(*) AS v FROM leverage WHERE tool = 'leverage'")" "leverage rows (at least one)"
 # Observed reuse must reflect recorded consumers, not a positive isolation baseline.
-require_at_most "$(sql "SELECT count(*) AS v FROM leverage WHERE tool = 'leverage' AND (leverage_model != 'observed-reuse-v2' OR leverage_score != min(100.0, reach * 10.0))")" 0 "leverage rows outside observed reuse"
+require_at_most "$(sql "SELECT count(*) AS v FROM leverage WHERE tool = 'leverage' AND (leverage_model != 'observed-reuse-v3' OR leverage_score != min(100.0, reach * 10.0))")" 0 "leverage rows outside observed reuse"
 
 echo "Self checks passed."

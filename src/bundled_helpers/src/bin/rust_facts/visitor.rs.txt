@@ -2,10 +2,11 @@
 //! and per-function metrics.
 use super::checks::{BodyChecks, Imports};
 use super::complexity::{FunctionComplexity, NestedItems, StandardComplexity};
+use super::references;
 use super::syntax::{is_linkage_attribute, is_test_attribute, path_to_string, span_start_line};
 use super::{
-    DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, LineSpan, LocationFact,
-    QualityFinding, TestFact,
+    DependencyReferenceFact, FactVisitor, FileFacts, FunctionFact, ImportedName, LineSpan,
+    LocationFact, QualityFinding, TestFact,
 };
 use proc_macro2::Span;
 use quote::ToTokens;
@@ -66,6 +67,11 @@ impl FactVisitor {
         });
         self.child_modules.sort();
         self.child_modules.dedup();
+        let imported = self.imports.paths().map(|(name, path)| ImportedName {
+            name: name.clone(),
+            path: path.clone(),
+        });
+        self.imported_names = imported.collect();
         self.module_files
             .sort_by(|a, b| a.module_key.cmp(&b.module_key));
         self.unsupported_patterns.sort();
@@ -164,21 +170,17 @@ impl FactVisitor {
     }
 
     pub(super) fn add_expression_dependency(&mut self, path: &syn::Path) {
-        let first = path
-            .segments
-            .first()
-            .map(|segment| segment.ident.to_string());
-        if path.leading_colon.is_some()
-            || path.segments.len() > 1
-            || first
-                .as_deref()
-                .is_some_and(|name| matches!(name, "crate" | "self" | "super"))
-        {
-            let span = path
-                .segments
-                .last()
-                .map_or_else(|| path.span(), |segment| segment.ident.span());
-            self.add_dependency_at(path_to_string(path), span);
+        if let Some((path, span)) = references::expression_reference(path) {
+            self.add_dependency_at(path, span);
+        }
+    }
+
+    /// Records a macro call's path and the paths in its arguments.
+    pub(super) fn add_macro_dependencies(&mut self, mac: &syn::Macro) {
+        let (path, span) = references::macro_reference(mac);
+        self.add_dependency_at(path, span);
+        for (path, span) in references::macro_argument_references(mac) {
+            self.add_dependency_at(path, span);
         }
     }
 

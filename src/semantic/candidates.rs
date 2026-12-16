@@ -54,11 +54,27 @@ impl<'a> CandidateIndex<'a> {
         index
     }
 
+    /// Whether `raw` may name a module of the workspace, directly or through
+    /// a name the file imports from one: `flow::analyze` after
+    /// `use super::flow` is resolved like `super::flow::analyze`.
     fn is_candidate(&self, raw: &str, source: &FileFacts) -> bool {
-        let raw = raw.trim_start_matches("::").trim_end_matches("::*");
-        if matches!(raw, "crate" | "self" | "super") {
+        let trimmed = raw.trim_start_matches("::").trim_end_matches("::*");
+        if matches!(trimmed, "crate" | "self" | "super") {
             return false;
         }
+        if self.names_workspace(trimmed, source) {
+            return true;
+        }
+        let first = raw.split("::").next().unwrap_or_default();
+        let imports = source.graph.imported_names.iter();
+        imports
+            .filter(|import| import.name == first)
+            .any(|import| self.names_workspace(&import.path, source))
+    }
+
+    /// Whether `raw`, read without the file's imports, may name a module of
+    /// the workspace.
+    fn names_workspace(&self, raw: &str, source: &FileFacts) -> bool {
         let first = raw.split("::").next().unwrap_or_default();
         if matches!(first, "crate" | "self" | "super") {
             return true;
@@ -83,7 +99,7 @@ impl<'a> CandidateIndex<'a> {
 #[cfg(test)]
 mod tests {
     use super::semantic_candidates;
-    use crate::facts::{DependencyReferenceFact, FileFacts};
+    use crate::facts::{DependencyReferenceFact, FileFacts, ImportedName};
 
     fn fact(package: &str, target: &str, kind: &str, module_key: &str) -> FileFacts {
         let mut fact = FileFacts::test_fact(&format!("src/{module_key}.rs"), module_key);
@@ -93,12 +109,23 @@ mod tests {
         fact
     }
 
-    /// The rule the index answers, scanning every fact as resolution once did.
+    /// The rule the index answers, scanning every fact as resolution once
+    /// did, and reading a path through the names the file imports.
     fn scanned(raw: &str, source: &FileFacts, facts: &[FileFacts]) -> bool {
-        let raw = raw.trim_start_matches("::").trim_end_matches("::*");
-        if matches!(raw, "crate" | "self" | "super") {
+        let trimmed = raw.trim_start_matches("::").trim_end_matches("::*");
+        if matches!(trimmed, "crate" | "self" | "super") {
             return false;
         }
+        let first = raw.split("::").next().unwrap_or_default();
+        scanned_directly(trimmed, source, facts)
+            || source
+                .graph
+                .imported_names
+                .iter()
+                .any(|import| import.name == first && scanned_directly(&import.path, source, facts))
+    }
+
+    fn scanned_directly(raw: &str, source: &FileFacts, facts: &[FileFacts]) -> bool {
         let first = raw.split("::").next().unwrap_or_default();
         if matches!(first, "crate" | "self" | "super") {
             return true;
@@ -123,7 +150,11 @@ mod tests {
     }
 
     /// Paths that are and are not candidates for the files of [`workspace`].
-    const RAWS: [&str; 15] = [
+    const RAWS: [&str; 19] = [
+        "flow::analyze",
+        "Widget::make",
+        "Map::new",
+        "::flow::analyze",
         "crate",
         "self::x",
         "super::y",
@@ -159,10 +190,35 @@ mod tests {
             line: 1,
             column: 0,
         };
+        let import = |name: &str, path: &str| ImportedName {
+            name: name.into(),
+            path: path.into(),
+        };
         for fact in &mut facts {
             fact.graph.dependency_references = RAWS.iter().map(reference).collect();
+            fact.graph.imported_names = vec![
+                import("flow", "super::flow"),
+                import("Widget", "domain::model::Widget"),
+                import("Map", "std::collections::HashMap"),
+            ];
         }
         facts
+    }
+
+    /// A path through a name imported from the workspace is resolved; one
+    /// through an external import, or rooted outside the crate, is not.
+    #[test]
+    fn paths_through_imported_workspace_names_are_candidates() {
+        let facts = workspace();
+        let selected = semantic_candidates(&facts);
+        let library = raw_paths(selected[1].iter());
+        assert!(library.contains(&"flow::analyze"));
+        assert!(library.contains(&"Widget::make"));
+        assert!(!library.contains(&"Map::new"));
+        assert!(!library.contains(&"::flow::analyze"));
+        let tool = raw_paths(selected[5].iter());
+        assert!(tool.contains(&"flow::analyze"));
+        assert!(!tool.contains(&"Widget::make"), "domain is not tool-kit's");
     }
 
     fn raw_paths<'a>(

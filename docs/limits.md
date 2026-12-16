@@ -96,7 +96,14 @@ The project-wide limits are computed per class:
 - **Mean module locality:** the mean over the class's modules (files). Each
   module's own score is computed over the whole dependency graph as before;
   only the mean is split, so test modules no longer raise or lower project
-  code's mean.
+  code's mean. The standard of 97 was set under dependency graph model 1,
+  which missed calls through imported names, references to modules whose
+  file starts with `use`, and paths inside macro arguments. Graph model 2
+  ([dependency edges](measurement-upgrades.md#dependency-edges-graph-model-2))
+  sees them, so modules have more dependencies and locality is lower on
+  every project for the same code; on this repository project code's mean
+  fell from 97.06 to 96.91, below the standard. The limit is unchanged;
+  whether to recalibrate it is open.
 
 ## Strong and soft limits
 

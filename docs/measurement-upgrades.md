@@ -132,6 +132,43 @@ fingerprints. Offline projects can use a generated `rust-project.json` with
 local targets, cfgs, features, and dependencies. Inactive, platform-specific,
 and macro-generated references remain visible as syntax fallbacks.
 
+### Dependency edges (graph model 2)
+
+A module depends on another when its file names an item the other defines:
+a function, type, constant, macro or module. The facts helper records each
+path with its position; rust-analyzer resolves the paths that may name the
+workspace, and the defining file is the edge's target. Graph model 2 changed
+which paths are asked and how a module answer is read:
+
+- A path whose first segment is a name the file imports is resolved like any
+  other path when the import may name the workspace: `flow::analyze()` after
+  `use super::flow`, or `Widget::make()` after `use crate::types::Widget`,
+  which depends on the module whose impl block defines `make` (a child module
+  of `types`, if that is where it is written), not only on `types`.
+- A reference to a module depends on that module. The analyzer places a
+  module at the start of its file; model 1 read the file's first word there
+  as the symbol and dropped the edge when that word was `use`, `self` or
+  `super`, so `use super::flow` counted only when `flow.rs` began with
+  something else. The symbol of a module reference is now the module itself.
+- The arguments of a macro call that parse as a comma-separated list of
+  expressions (`vec!`, `format!`, `assert_eq!` and the like) are read like
+  code outside it: `vec![slow::check()]` depends on `slow`. Other macro
+  bodies, such as `json!` objects, are still not read.
+
+A path the analyzer cannot resolve is an unresolved reference, counted in
+`semantic_identity.unresolved_by_status` and making the evidence partial, as
+before. Without rust-analyzer the syntax fallback reads a path through the
+import of its first segment when the file imports that name from exactly one
+path (`flow::analyze` as `super::flow::analyze`) and maps it to the longest
+measured module prefix; its edges say `syntax_fallback`, and every candidate
+reference still counts as not resolved. It cannot tell which module an impl
+block lives in.
+
+On this repository model 2 added 25 dependency edges (992 to 1,017) and one
+unresolved reference (`Cli::parse()`, which clap's derive generates while
+procedural macros are off), and lowered project code's mean locality from
+97.06 to 96.91.
+
 Target facts identify libraries, binaries, tests, benches, examples, and module
 files. Runnable entrypoints remain visible in map, locality, leverage, clone,
 and review output but receive a bounded orchestration allowance. This prevents

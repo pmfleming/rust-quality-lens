@@ -219,7 +219,7 @@ impl Table for Locality {
     const NAME: &'static str = "locality";
 }
 
-/// Observed reuse of one module (leverage model v2) and the legacy pressure
+/// Observed reuse of one module (leverage model v3) and the legacy pressure
 /// complement.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Leverage {
@@ -301,7 +301,9 @@ pub(crate) struct MapEdge {
     pub(crate) layer_violation: bool,
     /// Comma-separated identity backends (dependency edges).
     pub(crate) identity_backends: String,
-    /// Comma-separated resolved symbol identities (dependency edges).
+    /// Comma-separated resolved symbol identities (dependency edges): the
+    /// defining module and item name, or the module alone for a reference
+    /// to the module itself.
     pub(crate) symbol_identities: String,
 }
 

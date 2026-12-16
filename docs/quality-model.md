@@ -98,6 +98,13 @@ unchanged; intentional coverage loss requires review, not silent suppression.
   when it runs inside a coverage run, so helper code that tests reach through
   `rqlens` counts ([helpers built inside a coverage
   run](evidence-pipeline.md#helpers-built-inside-a-coverage-run)).
+- A module depends on another when it names an item the other defines,
+  directly, through a name it imports (`flow::analyze` after `use super::flow`)
+  or in the arguments of a macro such as `vec!`; a reference to a module
+  depends on that module. rust-analyzer resolves each name to the file that
+  defines it; one it cannot resolve is a gap, not an absent dependency
+  ([dependency edges](measurement-upgrades.md#dependency-edges-graph-model-2)).
+  Locality, leverage, the map and architecture rules count these edges.
 - Architecture percentiles are triage bands from a limited corpus, not defect
   probabilities or ecosystem standards.
 - Criterion records estimates and percentage deltas. Existing results parsed

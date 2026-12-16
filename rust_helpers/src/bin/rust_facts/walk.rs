@@ -1,7 +1,7 @@
 //! The syntax walk that drives fact collection.
 use super::syntax::{
     declares_types, has_test_attrs, is_public, is_raw_memory_api, item_attributes, path_ends_with,
-    path_to_string, test_only_attrs, type_dependency_string,
+    path_to_string, test_only_attrs,
 };
 use super::{FactVisitor, LineSpan};
 use rust_quality_lens_helpers::{
@@ -154,13 +154,7 @@ impl<'ast> Visit<'ast> for FactVisitor {
     fn visit_macro(&mut self, i: &'ast syn::Macro) {
         let path = path_to_string(&i.path);
         self.note_type_macro(&path, i.path.span());
-        self.add_dependency_at(
-            path.clone(),
-            i.path
-                .segments
-                .last()
-                .map_or(i.path.span(), |segment| segment.ident.span()),
-        );
+        self.add_macro_dependencies(i);
         if path == "asm" || path == "global_asm" {
             self.bump_escape("asm_macro", i.path.span());
         }
@@ -177,23 +171,11 @@ impl<'ast> Visit<'ast> for FactVisitor {
     }
 
     fn visit_type_path(&mut self, i: &'ast TypePath) {
-        let path = path_to_string(&i.path);
         if path_ends_with(&i.path, "MaybeUninit") {
             self.bump_escape("maybe_uninit", i.path.span());
         }
-        if let Some(qself) = &i.qself
-            && let Some(value) = type_dependency_string(&qself.ty)
-        {
-            self.add_dependency_at(value, qself.ty.span());
-        }
-        if i.path.leading_colon.is_some() || i.path.segments.len() > 1 {
-            self.add_dependency_at(
-                path,
-                i.path
-                    .segments
-                    .last()
-                    .map_or_else(|| i.path.span(), |segment| segment.ident.span()),
-            );
+        for (path, span) in super::references::type_references(i) {
+            self.add_dependency_at(path, span);
         }
         visit::visit_type_path(self, i);
     }

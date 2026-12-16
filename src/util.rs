@@ -54,7 +54,7 @@ pub(crate) fn repo_root() -> Result<PathBuf> {
 
 /// The helper crate's sources, compiled in for installs without a checkout.
 /// `bundled_helper_sources_match_the_helper_crate` keeps them current.
-const BUNDLED_HELPERS: [(&str, &str); 16] = [
+const BUNDLED_HELPERS: [(&str, &str); 17] = [
     (
         "src/bin/ast_hasher.rs",
         include_str!("bundled_helpers/src/bin/ast_hasher.rs.txt"),
@@ -78,6 +78,10 @@ const BUNDLED_HELPERS: [(&str, &str); 16] = [
     (
         "src/bin/rust_facts/main.rs",
         include_str!("bundled_helpers/src/bin/rust_facts/main.rs.txt"),
+    ),
+    (
+        "src/bin/rust_facts/references.rs",
+        include_str!("bundled_helpers/src/bin/rust_facts/references.rs.txt"),
     ),
     (
         "src/bin/rust_facts/syntax.rs",

@@ -127,6 +127,10 @@ pub(crate) struct FileGraphFacts {
     pub(crate) dependency_references: Vec<DependencyReferenceFact>,
     #[serde(default)]
     pub(crate) resolved_dependencies: Vec<ResolvedDependencyFact>,
+    /// The names the file's `use` declarations bind, with the full path
+    /// each imports: a path starting with such a name is read through it.
+    #[serde(default)]
+    pub(crate) imported_names: Vec<ImportedName>,
     pub(crate) child_modules: Vec<String>,
     #[serde(default)]
     pub(crate) module_files: Vec<ModuleFileFact>,
@@ -173,6 +177,13 @@ pub(crate) struct ModuleFileFact {
     pub(crate) documentation_test_scope: bool,
     #[serde(default)]
     pub(crate) documentation_scope_unknown: bool,
+}
+
+/// A name a `use` declaration binds and the path it imports, as written.
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct ImportedName {
+    pub(crate) name: String,
+    pub(crate) path: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]

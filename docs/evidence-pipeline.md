@@ -414,7 +414,7 @@ Cargo extra arguments where it would prevent build-script loading.
 A resolution is stored under a key of what rust-analyzer's answers, and
 rqlens's reading of them, depend on, and nothing else:
 
-- the cache format (version 20) and rqlens version;
+- the cache format (version 21) and rqlens version;
 - the analyzer's version and canonical executable, the toolchain snapshot
   (`rustc` and `cargo` versions, host, LLVM), the sysroot, and every
   environment variable whose name starts with `CARGO` or `RUST`;

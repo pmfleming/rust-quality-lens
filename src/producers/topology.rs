@@ -78,7 +78,7 @@ pub(super) fn leverage(context: &RunContext) -> Produced {
                 reach: inbound,
                 outbound_dependencies: outbound,
                 leverage_score,
-                leverage_model: "observed-reuse-v2".into(),
+                leverage_model: "observed-reuse-v3".into(),
                 public_surface: module.public_api_count,
                 implementation_lines: module.source_nonblank_line_count,
                 pressure_score: round2(100.0 - score),
