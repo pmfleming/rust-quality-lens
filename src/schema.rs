@@ -141,7 +141,7 @@ impl Table for EvidenceRead {
 
 /// One finding from any producer. `detail` holds rule-specific fields as
 /// JSON for display only; policy, SARIF and scoring never read it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Finding {
     pub(crate) id: String,
     pub(crate) identity_version: String,
@@ -379,78 +379,10 @@ impl Header {
         fingerprint: &Value,
         toolchain: &crate::toolchain::ToolchainSnapshot,
     ) -> Self {
-        let text = |key: &str| confidence[key].as_str().map(str::to_string);
-        let mut gaps = Vec::new();
-        for (key, kind) in [
-            ("required_inputs", "required"),
-            ("missing_input", "missing"),
-            ("stale_input", "stale"),
-            ("unsupported_pattern", "unsupported"),
-        ] {
-            for detail in confidence[key].as_array().into_iter().flatten() {
-                gaps.push(ArtifactGap {
-                    kind: kind.to_string(),
-                    detail: detail
-                        .as_str()
-                        .map_or_else(|| detail.to_string(), str::to_string),
-                });
-            }
-        }
-        // Observed inputs keep their names; other detail groups (for example
-        // type_identity) are stored as `group.name`.
-        let detail_groups = confidence
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(key, value)| value.is_object() && key.as_str() != "observed_inputs")
-            .flat_map(|(group, value)| {
-                value
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(move |(name, value)| (format!("{group}.{name}"), value))
-            });
-        let inputs = confidence["observed_inputs"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(name, value)| (name.clone(), value))
-            .chain(detail_groups)
-            .filter(|(_, value)| !value.is_object() && !value.is_array())
-            .map(|(name, value)| ArtifactInput {
-                name,
-                count: value.as_i64().or_else(|| value.as_bool().map(i64::from)),
-                text: (!value.is_i64() && !value.is_boolean()).then(|| {
-                    value
-                        .as_str()
-                        .map_or_else(|| value.to_string(), str::to_string)
-                }),
-            })
-            .collect();
         Self {
-            artifact: Artifact {
-                complete: confidence["complete"] == true,
-                confidence_scope: text("confidence_scope"),
-                inventory_scope: text("inventory_scope"),
-                measured_at: crate::clock::now_rfc3339(),
-                generator_version: env!("CARGO_PKG_VERSION").to_string(),
-                input_digest: fingerprint["digest"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
-                input_complete: fingerprint["complete"] == true,
-                model_id: crate::measurement::MODEL_ID.to_string(),
-                model_version: i64::try_from(crate::measurement::MODEL_VERSION).unwrap_or(i64::MAX),
-                rustc_version: toolchain.rustc_version.clone(),
-                rustc_release: toolchain.rustc_release.clone(),
-                cargo_version: toolchain.cargo_version.clone(),
-                host: toolchain.host.clone(),
-                llvm_version: toolchain.llvm_version.clone(),
-                declared_rust_version: toolchain.declared_rust_version.clone(),
-                pinned_channel: toolchain.pinned_channel.clone(),
-            },
-            gaps,
-            inputs,
+            artifact: Artifact::new(confidence, fingerprint, toolchain),
+            gaps: ArtifactGap::all(confidence),
+            inputs: ArtifactInput::all(confidence),
         }
     }
 
@@ -463,5 +395,95 @@ impl Header {
         transaction.insert(tool, std::slice::from_ref(&self.artifact))?;
         transaction.insert(tool, &self.gaps)?;
         transaction.insert(tool, &self.inputs)
+    }
+}
+
+impl Artifact {
+    fn new(
+        confidence: &Value,
+        fingerprint: &Value,
+        toolchain: &crate::toolchain::ToolchainSnapshot,
+    ) -> Self {
+        let text = |key: &str| confidence[key].as_str().map(str::to_string);
+        Self {
+            complete: confidence["complete"] == true,
+            confidence_scope: text("confidence_scope"),
+            inventory_scope: text("inventory_scope"),
+            measured_at: crate::clock::now_rfc3339(),
+            generator_version: env!("CARGO_PKG_VERSION").to_string(),
+            input_digest: fingerprint["digest"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            input_complete: fingerprint["complete"] == true,
+            model_id: crate::measurement::MODEL_ID.to_string(),
+            model_version: i64::try_from(crate::measurement::MODEL_VERSION).unwrap_or(i64::MAX),
+            rustc_version: toolchain.rustc_version.clone(),
+            rustc_release: toolchain.rustc_release.clone(),
+            cargo_version: toolchain.cargo_version.clone(),
+            host: toolchain.host.clone(),
+            llvm_version: toolchain.llvm_version.clone(),
+            declared_rust_version: toolchain.declared_rust_version.clone(),
+            pinned_channel: toolchain.pinned_channel.clone(),
+        }
+    }
+}
+
+impl ArtifactGap {
+    /// The required, missing, stale and unsupported inputs a confidence names.
+    fn all(confidence: &Value) -> Vec<Self> {
+        let mut gaps = Vec::new();
+        for (key, kind) in [
+            ("required_inputs", "required"),
+            ("missing_input", "missing"),
+            ("stale_input", "stale"),
+            ("unsupported_pattern", "unsupported"),
+        ] {
+            for detail in confidence[key].as_array().into_iter().flatten() {
+                gaps.push(Self {
+                    kind: kind.to_string(),
+                    detail: detail
+                        .as_str()
+                        .map_or_else(|| detail.to_string(), str::to_string),
+                });
+            }
+        }
+        gaps
+    }
+}
+
+impl ArtifactInput {
+    /// The observed inputs a confidence counts, and its other detail groups'
+    /// scalar values (for example type_identity) as `group.name`.
+    fn all(confidence: &Value) -> Vec<Self> {
+        let detail_groups = confidence
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, value)| value.is_object() && key.as_str() != "observed_inputs")
+            .flat_map(|(group, value)| {
+                value
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(move |(name, value)| (format!("{group}.{name}"), value))
+            });
+        confidence["observed_inputs"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| (name.clone(), value))
+            .chain(detail_groups)
+            .filter(|(_, value)| !value.is_object() && !value.is_array())
+            .map(|(name, value)| Self {
+                name,
+                count: value.as_i64().or_else(|| value.as_bool().map(i64::from)),
+                text: (!value.is_i64() && !value.is_boolean()).then(|| {
+                    value
+                        .as_str()
+                        .map_or_else(|| value.to_string(), str::to_string)
+                }),
+            })
+            .collect()
     }
 }

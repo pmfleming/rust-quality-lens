@@ -3,12 +3,15 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::config::LensConfig;
+use crate::evidence::{InputStatus, state_in};
 use crate::facts::{FileFacts, ModuleGraph, ModuleInfo};
 use crate::measurement::source_confidence_from_inventory;
 use crate::risk_model::{
     ArchitectureRiskInputs, ArchitectureRiskScores, ChangeFacts, CorrectnessFacts,
     architecture_risk_scores,
 };
+use crate::schema::{Leverage, Locality, ModuleHotspot};
+use crate::store::{Table, Transaction};
 
 mod history;
 mod indices;
@@ -37,7 +40,7 @@ impl MapEvidence {
         config: &LensConfig,
         graph: &ModuleGraph,
         fingerprint: &Value,
-        evidence: &crate::store::Transaction<'_>,
+        evidence: &Transaction<'_>,
     ) -> Self {
         let artifacts = MapArtifacts::load(fingerprint, evidence);
         Self {
@@ -149,77 +152,30 @@ pub(crate) struct MapArtifacts {
 }
 
 impl MapArtifacts {
-    pub(crate) fn load(fingerprint: &Value, evidence: &crate::store::Transaction<'_>) -> Self {
+    pub(crate) fn load(fingerprint: &Value, evidence: &Transaction<'_>) -> Self {
         let digest = fingerprint["digest"].as_str().unwrap_or_default();
+        let correctness_tool = correctness_tool(evidence, digest);
         let hotspot_read = stored_read(evidence, "hotspots", true, digest);
-        // Executed correctness evidence wins over a static inventory.
-        let correctness_tool = ["correctness-run", "correctness"]
-            .into_iter()
-            .find(|tool| {
-                crate::evidence::state_in(evidence, tool, digest).status
-                    != crate::evidence::InputStatus::Missing
-            })
-            .unwrap_or("correctness-run");
         let correctness_read = stored_read(evidence, correctness_tool, true, digest);
         let locality_read = stored_read(evidence, "locality", true, digest);
         let leverage_read = stored_read(evidence, "leverage", true, digest);
         let coverage_read = stored_read(evidence, "coverage", false, digest);
-        let hotspots = (hotspot_read.status != "missing")
-            .then(|| {
-                evidence
-                    .rows::<crate::schema::ModuleHotspot>("hotspots")
-                    .ok()
-            })
-            .flatten()
-            .map(|rows| indices::hotspot_index(&rows));
-        let correctness = (correctness_read.status != "missing").then(|| {
-            CorrectnessIndex::from_rows(
-                &evidence
-                    .rows::<crate::schema::TestCase>(correctness_tool)
-                    .unwrap_or_default(),
-                evidence
-                    .rows::<crate::schema::TestRun>(correctness_tool)
-                    .unwrap_or_default()
-                    .first(),
-            )
-        });
-        let locality = (locality_read.status != "missing").then(|| {
-            indices::module_index(
-                evidence
-                    .rows::<crate::schema::Locality>("locality")
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|row| {
-                        (
-                            row.identity.module_id,
-                            row.identity.module_key,
-                            row.locality_risk,
-                        )
-                    }),
-            )
-        });
-        let leverage = (leverage_read.status != "missing").then(|| {
-            indices::module_index(
-                evidence
-                    .rows::<crate::schema::Leverage>("leverage")
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|row| {
-                        (
-                            row.identity.module_id,
-                            row.identity.module_key,
-                            row.pressure_score,
-                        )
-                    }),
-            )
-        });
+        let present = |read: &ArtifactRead| read.status != "missing";
+        let hotspots =
+            present(&hotspot_read).then(|| module_index::<ModuleHotspot>(evidence, "hotspots"));
+        let correctness =
+            present(&correctness_read).then(|| CorrectnessIndex::load(evidence, correctness_tool));
+        let locality = present(&locality_read)
+            .then(|| module_index::<Locality>(evidence, "locality").unwrap_or_default());
+        let leverage = present(&leverage_read)
+            .then(|| module_index::<Leverage>(evidence, "leverage").unwrap_or_default());
         let coverage = (coverage_read.status == "available").then(|| {
             indices::coverage_index(
                 &crate::evidence::coverage::file_metrics(evidence).unwrap_or_default(),
             )
         });
         Self {
-            hotspots,
+            hotspots: hotspots.flatten(),
             correctness,
             locality,
             leverage,
@@ -248,15 +204,70 @@ impl MapArtifacts {
     }
 }
 
+/// The tool whose correctness evidence the map reads: executed evidence wins
+/// over a static inventory.
+fn correctness_tool(evidence: &Transaction<'_>, digest: &str) -> &'static str {
+    ["correctness-run", "correctness"]
+        .into_iter()
+        .find(|tool| state_in(evidence, tool, digest).status != InputStatus::Missing)
+        .unwrap_or("correctness-run")
+}
+
+/// A stored row that scores one module.
+trait ModuleScore: Table {
+    /// The module's id and key, with its score when known.
+    fn module_score(self) -> Option<(String, String, f64)>;
+}
+
+impl ModuleScore for ModuleHotspot {
+    fn module_score(self) -> Option<(String, String, f64)> {
+        Some((self.module_id, self.module_key, self.score?))
+    }
+}
+
+impl ModuleScore for Locality {
+    fn module_score(self) -> Option<(String, String, f64)> {
+        Some((
+            self.identity.module_id,
+            self.identity.module_key,
+            self.locality_risk,
+        ))
+    }
+}
+
+impl ModuleScore for Leverage {
+    fn module_score(self) -> Option<(String, String, f64)> {
+        Some((
+            self.identity.module_id,
+            self.identity.module_key,
+            self.pressure_score,
+        ))
+    }
+}
+
+/// Module scores from `tool`'s rows of `T`, by module id and by module key;
+/// `None` when the rows cannot be read.
+fn module_index<T: ModuleScore>(
+    evidence: &Transaction<'_>,
+    tool: &str,
+) -> Option<BTreeMap<String, f64>> {
+    let rows = evidence.rows::<T>(tool).ok()?;
+    let scores = rows.into_iter().filter_map(T::module_score);
+    Some(
+        scores
+            .flat_map(|(id, key, score)| [(id, score), (key, score)])
+            .collect(),
+    )
+}
+
 /// Status of a tool published as typed rows, as a map input.
 fn stored_read(
-    evidence: &crate::store::Transaction<'_>,
+    evidence: &Transaction<'_>,
     tool: &'static str,
     required: bool,
     digest: &str,
 ) -> ArtifactRead {
-    use crate::evidence::InputStatus;
-    let state = crate::evidence::state_in(evidence, tool, digest);
+    let state = state_in(evidence, tool, digest);
     ArtifactRead {
         name: tool,
         required,

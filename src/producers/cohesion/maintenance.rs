@@ -318,6 +318,30 @@ impl Window {
             }
         }
     }
+
+    /// How often modules `a` and `b` changed together in this window, given
+    /// each module's own commit count in `totals`.
+    fn co_change(
+        &self,
+        name: &str,
+        (a, b): &(String, String),
+        count: usize,
+        totals: &BTreeMap<&String, usize>,
+        graph: &ModuleGraph,
+    ) -> CoChange {
+        let (a_count, b_count) = (totals[a], totals[b]);
+        CoChange {
+            window: name.into(),
+            module_a: a.clone(),
+            module_b: b.clone(),
+            cochange_commits: count,
+            support_percent: percent(count, self.commits),
+            b_given_a_percent: percent(count, a_count),
+            a_given_b_percent: percent(count, b_count),
+            lift: round2(count as f64 * self.commits as f64 / (a_count * b_count) as f64),
+            observed_static_dependency: linked(graph, a, b),
+        }
+    }
 }
 
 fn primary_author(authors: &BTreeMap<String, usize>) -> Option<(&String, &usize)> {
@@ -335,22 +359,9 @@ fn window_report(name: &str, window: &Window, graph: &ModuleGraph, output: &mut 
         .collect();
     for (module, authors) in &window.module_authors {
         let total = totals[module];
-        let shares = authors
-            .values()
-            .map(|count| *count as f64 / total as f64)
-            .collect::<Vec<_>>();
-        let primary = primary_author(authors);
-        output.ownership.push(ModuleOwnership {
-            window: name.into(),
-            module_id: module.clone(),
-            commit_count: total,
-            contributor_count: authors.len(),
-            primary_author: primary.map(|(author, _)| author.clone()),
-            largest_contributor_share_percent: primary
-                .map(|(_, count)| round2(100.0 * *count as f64 / total as f64)),
-            concentration_hhi: round2(shares.iter().map(|p| p * p).sum()),
-            contribution_entropy_bits: round2(shares.iter().map(|p| -p * p.log2()).sum()),
-        });
+        output
+            .ownership
+            .push(ownership(name, module, authors, total));
         output
             .authors
             .extend(authors.iter().map(|(author, commits)| ModuleAuthor {
@@ -360,26 +371,50 @@ fn window_report(name: &str, window: &Window, graph: &ModuleGraph, output: &mut 
                 commits: *commits,
             }));
     }
-    for ((a, b), count) in &window.pairs {
-        let (a_count, b_count) = (totals[a], totals[b]);
-        let depends = |from: &String, to: &String| {
-            graph
-                .dependencies
-                .get(from)
-                .is_some_and(|targets| targets.contains(to))
-        };
-        output.pairs.push(CoChange {
-            window: name.into(),
-            module_a: a.clone(),
-            module_b: b.clone(),
-            cochange_commits: *count,
-            support_percent: round2(100.0 * *count as f64 / window.commits as f64),
-            b_given_a_percent: round2(100.0 * *count as f64 / a_count as f64),
-            a_given_b_percent: round2(100.0 * *count as f64 / b_count as f64),
-            lift: round2(*count as f64 * window.commits as f64 / (a_count * b_count) as f64),
-            observed_static_dependency: depends(a, b) || depends(b, a),
-        });
+    for (pair, count) in &window.pairs {
+        let pair = window.co_change(name, pair, *count, &totals, graph);
+        output.pairs.push(pair);
     }
+}
+
+/// How concentrated one module's commits in a window are among its authors.
+fn ownership(
+    window: &str,
+    module: &str,
+    authors: &BTreeMap<String, usize>,
+    total: usize,
+) -> ModuleOwnership {
+    let shares = authors
+        .values()
+        .map(|count| *count as f64 / total as f64)
+        .collect::<Vec<_>>();
+    let primary = primary_author(authors);
+    ModuleOwnership {
+        window: window.into(),
+        module_id: module.into(),
+        commit_count: total,
+        contributor_count: authors.len(),
+        primary_author: primary.map(|(author, _)| author.clone()),
+        largest_contributor_share_percent: primary.map(|(_, count)| percent(*count, total)),
+        concentration_hhi: round2(shares.iter().map(|p| p * p).sum()),
+        contribution_entropy_bits: round2(shares.iter().map(|p| -p * p.log2()).sum()),
+    }
+}
+
+/// `part` as a percentage of `whole`, to two decimals.
+fn percent(part: usize, whole: usize) -> f64 {
+    round2(100.0 * part as f64 / whole as f64)
+}
+
+/// Whether either module statically depends on the other.
+fn linked(graph: &ModuleGraph, a: &String, b: &String) -> bool {
+    let depends = |from: &String, to: &String| {
+        graph
+            .dependencies
+            .get(from)
+            .is_some_and(|targets| targets.contains(to))
+    };
+    depends(a, b) || depends(b, a)
 }
 
 fn median(values: &[usize]) -> Option<f64> {

@@ -1,26 +1,8 @@
 use std::collections::BTreeMap;
 
 use crate::risk_model::CorrectnessFacts;
-
-pub(super) fn hotspot_index(rows: &[crate::schema::ModuleHotspot]) -> BTreeMap<String, f64> {
-    rows.iter()
-        .filter_map(|row| Some((row, row.score?)))
-        .flat_map(|(row, score)| {
-            [
-                (row.module_id.clone(), score),
-                (row.module_key.clone(), score),
-            ]
-        })
-        .collect()
-}
-
-/// Module score lookup by module id and by module key.
-pub(super) fn module_index(
-    rows: impl Iterator<Item = (String, String, f64)>,
-) -> BTreeMap<String, f64> {
-    rows.flat_map(|(id, key, score)| [(id, score), (key, score)])
-        .collect()
-}
+use crate::schema::{TestCase, TestRun};
+use crate::store::Transaction;
 
 pub(super) fn coverage_index(files: &[crate::schema::CoverageMetric]) -> BTreeMap<String, f64> {
     files
@@ -42,12 +24,12 @@ pub(crate) struct CorrectnessIndex {
 }
 
 impl CorrectnessIndex {
-    pub(super) fn from_rows(
-        tests: &[crate::schema::TestCase],
-        run: Option<&crate::schema::TestRun>,
-    ) -> Self {
+    /// Test outcomes per module from `tool`'s test cases and test run.
+    pub(super) fn load(evidence: &Transaction<'_>, tool: &str) -> Self {
+        let run = evidence.rows::<TestRun>(tool).unwrap_or_default();
+        let run = run.first();
         let mut by_module = BTreeMap::<String, CorrectnessFacts>::new();
-        for test in tests {
+        for test in evidence.rows::<TestCase>(tool).unwrap_or_default() {
             let ids = test.module_list("tested_module_ids");
             let modules = if !ids.is_empty() {
                 ids

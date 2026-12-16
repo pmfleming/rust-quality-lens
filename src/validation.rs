@@ -103,32 +103,45 @@ fn ranking_metrics(
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     let cutoff = ranked.len().min(10);
-    let top_hits = matches.iter().filter(|index| **index < cutoff).count();
-    let quartile = ranked.len().div_ceil(4).max(1);
-    let quartile_hits = matches.iter().filter(|index| **index < quartile).count();
-    let overall_rate = matches.len() as f64 / ranked.len() as f64;
-    let top_rate = quartile_hits as f64 / quartile as f64;
-    let percentiles = matches
-        .iter()
-        .map(|index| {
-            if ranked.len() == 1 {
-                100.0
-            } else {
-                (1.0 - *index as f64 / (ranked.len() - 1) as f64) * 100.0
-            }
-        })
-        .collect::<Vec<_>>();
+    let top_hits = ranked_before(&matches, cutoff);
     row.precision_at_10 = Some(round2(top_hits as f64 / cutoff as f64));
     row.recall_at_10 = Some(if matches.is_empty() {
         0.0
     } else {
         round2(top_hits as f64 / matches.len() as f64)
     });
-    row.mean_percentile_rank = (!percentiles.is_empty())
-        .then(|| round2(percentiles.iter().sum::<f64>() / percentiles.len() as f64));
-    row.top_quartile_lift = (overall_rate != 0.0).then(|| round2(top_rate / overall_rate));
+    row.mean_percentile_rank = mean_percentile_rank(&matches, ranked.len());
+    row.top_quartile_lift = top_quartile_lift(&matches, ranked.len());
     row.scorable_outcome_modules = matches.len() as u64;
     row.top_10_hits = top_hits as u64;
+}
+
+/// How many of the labelled modules' ranks fall before `cutoff`.
+fn ranked_before(matches: &[usize], cutoff: usize) -> usize {
+    matches.iter().filter(|index| **index < cutoff).count()
+}
+
+/// The mean percentile of the labelled modules' ranks among `count` ranked
+/// modules, 100 for the top.
+fn mean_percentile_rank(matches: &[usize], count: usize) -> Option<f64> {
+    let percentile = |index: usize| {
+        if count == 1 {
+            100.0
+        } else {
+            (1.0 - index as f64 / (count - 1) as f64) * 100.0
+        }
+    };
+    let sum = matches.iter().map(|index| percentile(*index)).sum::<f64>();
+    (!matches.is_empty()).then(|| round2(sum / matches.len() as f64))
+}
+
+/// How much more often labelled modules rank in the top quartile of `count`
+/// than overall.
+fn top_quartile_lift(matches: &[usize], count: usize) -> Option<f64> {
+    let quartile = count.div_ceil(4).max(1);
+    let overall_rate = matches.len() as f64 / count as f64;
+    let top_rate = ranked_before(matches, quartile) as f64 / quartile as f64;
+    (overall_rate != 0.0).then(|| round2(top_rate / overall_rate))
 }
 
 fn label_matches(labels: &BTreeSet<String>, id: &str, module: &str) -> bool {
