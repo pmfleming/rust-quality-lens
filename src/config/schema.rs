@@ -109,8 +109,8 @@ pub(super) fn rust_schema() -> Value {
             "rust_analyzer": {"type": "string", "default": "rust-analyzer"},
             "identity_timeout_seconds": {"type": "integer", "minimum": 1, "default": 60},
             "identity_offline": {"type": "boolean", "default": true},
-            "identity_build_macros": {"type": "boolean", "default": false,
-                "description": "Trusted projects only: allow rust-analyzer to execute build scripts and procedural macros"},
+            "identity_build_macros": {"anyOf": [{"type": "boolean"}, {"const": "heavy"}], "default": false,
+                "description": "Trusted projects only: let rust-analyzer execute the project's build scripts and procedural macros to resolve identities: false never, true in every pass, \"heavy\" only in heavy passes (rqlens enforce and measure --heavy). Without them, an unresolved method call or field access is published but does not make evidence partial; with them it is a gap."},
             "type_inventory": {"type": "string", "enum": ["syntax", "rustdoc"], "default": "syntax", "description": "Type-health inventory: authored syntax, or rustdoc JSON after macro expansion (library targets; needs unstable rustdoc support from the caller)."}
         }
     })

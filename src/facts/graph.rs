@@ -60,7 +60,7 @@ pub(crate) fn module_graph(facts: &[FileFacts]) -> ModuleGraph {
         unresolved_references: facts
             .iter()
             .flat_map(|fact| &fact.graph.resolved_dependencies)
-            .filter(|dependency| !dependency.status.starts_with("resolved_"))
+            .filter(|dependency| crate::semantic::is_gap(&dependency.status))
             .count(),
         modules,
         dependencies,

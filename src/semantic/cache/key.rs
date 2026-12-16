@@ -11,7 +11,7 @@ use crate::fingerprint::InputFiles;
 use crate::util::{FNV_SEED, canonical_key, fnv1a, normalize_slashes, stable_hash};
 
 /// Version of the key and entry format; a change makes every entry a miss.
-pub(super) const FORMAT: u64 = 23;
+pub(super) const FORMAT: u64 = 24;
 
 /// What the key is made of besides the configuration and the facts: what
 /// the input snapshot read, and what resolution would send the analyzer.
@@ -317,7 +317,7 @@ fn absolute_roots(config: &LensConfig) -> Vec<PathBuf> {
 /// macros run. `None` when one could not be read.
 fn files(config: &LensConfig, read: &InputFiles, places: &Places) -> Option<Vec<(String, u64)>> {
     let roots = workspace_roots(config);
-    let generators = if config.identity_build_macros {
+    let generators = if config.builds_macros() {
         config
             .fingerprint_inputs
             .iter()

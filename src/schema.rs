@@ -95,7 +95,13 @@ impl Table for ArtifactGap {
 /// `inactive_reference_count` references in code the measured target does
 /// not compile, left out of the dependency graph, `inactive_conditions`
 /// (`condition: count; …`) and `cfg_scope`, the target, features and
-/// `cfg(test)` they were judged for.
+/// `cfg(test)` they were judged for; and the weaker class of unresolved
+/// reference, which does not make it partial either: `macros_built`,
+/// whether the analyzer ran with the project's build scripts and procedural
+/// macros built, and, when it did not, `unresolved_without_macros_count`
+/// method calls and field accesses it found no definition for, their sites
+/// in `unresolved_without_macros` (`path:line:column name, …`) and a note
+/// in `unresolved_without_macros_note`. They count in `unresolved_count`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ArtifactInput {
     pub(crate) name: String,

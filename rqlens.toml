@@ -26,6 +26,10 @@ evidence_inputs = ["docs/testing-policy.md", "docs/quality-model.md", "contracts
 [rust]
 identity_resolution = "auto"
 identity_offline = true
+# rust-analyzer builds the build scripts and procedural macros this
+# repository uses (proc-macro2, clap, serde) to resolve identities in
+# `rqlens enforce` and `measure --heavy`; other measurements leave them unbuilt.
+identity_build_macros = "heavy"
 
 # RQL uses every capability that applies to it; `rqlens adoption` lists them.
 [verification]

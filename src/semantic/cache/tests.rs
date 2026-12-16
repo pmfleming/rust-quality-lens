@@ -1,5 +1,5 @@
 use super::{ENTRIES_PER_PROJECT, Key, Store};
-use crate::config::LensConfig;
+use crate::config::{BuildMacros, LensConfig};
 use crate::facts::{DependencyReferenceFact, FileFacts, ResolvedDependencyFact};
 use crate::semantic::{IdentityResolutionSummary, current_key};
 use crate::util::{canonical_key, write_preserving_mtime};
@@ -94,8 +94,18 @@ fn key_follows_analyzer_inputs_not_lens_settings() -> anyhow::Result<()> {
     let mut config = load(root.path())?;
     let manifest_edited = digest(&config);
     assert_ne!(manifest_edited, edited, "a manifest edit");
-    config.identity_build_macros = true;
-    assert_ne!(digest(&config), manifest_edited, "build scripts and macros");
+    config.identity_build_macros = BuildMacros::Heavy;
+    assert_eq!(
+        digest(&config),
+        manifest_edited,
+        "a light pass builds nothing"
+    );
+    config.heavy_pass = true;
+    let heavy = digest(&config);
+    assert_ne!(heavy, manifest_edited, "build scripts and macros");
+    config.identity_build_macros = BuildMacros::Always;
+    config.heavy_pass = false;
+    assert_eq!(digest(&config), heavy, "as a heavy pass of `heavy`");
     Ok(())
 }
 
@@ -112,7 +122,11 @@ fn generator_inputs_count_with_macros_and_unread_inputs_prevent_a_key() -> anyho
         .fingerprint_inputs
         .push(protocol.to_string_lossy().into_owned());
     for macros in [false, true] {
-        config.identity_build_macros = macros;
+        config.identity_build_macros = if macros {
+            BuildMacros::Always
+        } else {
+            BuildMacros::Never
+        };
         fs::write(&protocol, "<protocol name='before' />")?;
         let before = digest(&config);
         write_preserving_mtime(&protocol, "<protocol name='after_' />")?;

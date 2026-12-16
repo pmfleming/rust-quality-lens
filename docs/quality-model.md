@@ -103,7 +103,13 @@ unchanged; intentional coverage loss requires review, not silent suppression.
   or in the arguments of a macro such as `vec!`, or calls a method or reads a
   field the other defines; a reference to a module depends on that module. rust-analyzer resolves each name to the file that
   defines it; one it cannot resolve is a gap, not an absent dependency
-  ([dependency edges](measurement-upgrades.md#dependency-edges-graph-model-2)).
+  ([dependency edges](measurement-upgrades.md#dependency-edges-graph-model-2)),
+  except a method call or field access it found no definition for while the
+  project's build scripts and procedural macros were not built: building them
+  (`rust.identity_build_macros`, in heavy passes such as `rqlens enforce`)
+  may resolve it, so it is published with its site but leaves the evidence
+  complete ([two classes of
+  gap](evidence-pipeline.md#generated-semantic-identities)).
   The graph is that of the target rust-analyzer loads (the host or Cargo's
   build target, every feature, `cfg(test)`): a reference in code whose `cfg`
   condition the lens can show false for it is outside the measurement, not

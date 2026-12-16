@@ -1,5 +1,6 @@
 use super::policy::PolicyRule;
-use super::{PolicyConfig, PolicyRuleLevel, PolicyWaiver, RawConfig};
+use super::{BuildMacros, PolicyConfig, PolicyRuleLevel, PolicyWaiver, RawConfig};
+use serde_json::json;
 use std::collections::BTreeMap;
 
 #[test]
@@ -65,5 +66,24 @@ all_targets = false,
     };
     assert!(verification.workspace);
     assert!(!verification.all_targets);
+    Ok(())
+}
+
+/// `false` and `true` keep their meaning and spelling; `"heavy"` builds
+/// only in heavy passes; anything else is rejected.
+#[test]
+fn build_macros_reads_false_true_and_heavy() -> anyhow::Result<()> {
+    for (written, value, light, heavy) in [
+        (json!(false), BuildMacros::Never, false, false),
+        (json!(true), BuildMacros::Always, true, true),
+        (json!("heavy"), BuildMacros::Heavy, false, true),
+    ] {
+        let read: BuildMacros = serde_json::from_value(written.clone())?;
+        assert_eq!(read, value);
+        assert_eq!(serde_json::to_value(read)?, written);
+        assert_eq!((read.in_pass(false), read.in_pass(true)), (light, heavy));
+    }
+    assert!(serde_json::from_value::<BuildMacros>(json!("enforce")).is_err());
+    assert!(serde_json::from_value::<BuildMacros>(json!(1)).is_err());
     Ok(())
 }

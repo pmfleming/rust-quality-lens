@@ -124,7 +124,8 @@ symbol identities. Each edge records semantic or syntax-fallback provenance.
 Resolution modes are:
 
 - `auto`: use semantic results with explicit fallback;
-- `required`: reject unresolved candidates;
+- `required`: reject unresolved candidates that leave the evidence partial (not
+  the weaker class of a light pass, see below);
 - `disabled`: use Cargo and syntax identity only.
 
 The semantic cache is keyed by analyzer version, settings, and source
@@ -180,7 +181,11 @@ changed which references are asked and how a module answer is read:
 
 A reference the analyzer cannot resolve is an unresolved reference, counted
 in `semantic_identity.unresolved_by_status` and making the evidence partial,
-as before. Without rust-analyzer the syntax fallback reads a path through the
+as before, with one exception: a method call or field access it found no
+definition for while the project's build scripts and procedural macros were
+not built is published but leaves the evidence complete, since building them
+may resolve it ([generated semantic
+identities](evidence-pipeline.md#generated-semantic-identities)). Without rust-analyzer the syntax fallback reads a path through the
 import of its first segment when the file imports that name from exactly one
 path (`flow::analyze` as `super::flow::analyze`) and maps it to the longest
 measured module prefix; its edges say `syntax_fallback`, and every candidate

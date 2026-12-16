@@ -85,7 +85,7 @@ fn trusted_build_scripts_and_macros_resolve_generated_imports_and_cache() -> any
     let (root, mut facts) = macro_fixture()?;
     let config_path = root.path().join("rqlens.toml");
     let mut config = LensConfig::load(Some(config_path.clone()))?;
-    assert!(!config.identity_build_macros);
+    assert!(!config.builds_macros());
     assert!(
         resolve_current(&config, &mut facts).is_err(),
         "macro execution must require opt-in"
@@ -95,7 +95,7 @@ fn trusted_build_scripts_and_macros_resolve_generated_imports_and_cache() -> any
         "source_roots=['src']\n[rust]\nidentity_resolution='required'\nidentity_build_macros=true\nidentity_timeout_seconds=90\n",
     )?;
     config = LensConfig::load(Some(config_path))?;
-    assert!(config.identity_build_macros);
+    assert!(config.builds_macros());
     let summary = resolve_current(&config, &mut facts)?;
     assert!(summary.complete);
     assert!(!summary.cache_hit);

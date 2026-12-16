@@ -432,6 +432,8 @@ pub(crate) struct ModuleInfo {
 
 #[derive(Default)]
 pub(crate) struct ModuleGraph {
+    /// Unresolved references that make the graph's evidence partial: not
+    /// those of the weaker class (`semantic::is_gap`).
     pub(crate) unresolved_references: usize,
     pub(crate) modules: BTreeMap<String, ModuleInfo>,
     pub(crate) dependencies: HashMap<String, HashSet<String>>,

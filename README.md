@@ -103,15 +103,31 @@ unless explicitly listed.
 ### Generated-symbol identity in trusted projects
 
 Rust-analyzer build scripts and procedural macros are disabled by default during
-identity resolution. To resolve generated protocol bindings, explicitly opt in:
+identity resolution. To resolve generated protocol bindings, derive-generated
+methods, or methods that exist only under a cfg a build script sets, explicitly
+opt in:
 
 ```toml
 fingerprint_inputs = ["protocols"] # XML and other non-Rust generator inputs
 
 [rust]
-identity_build_macros = true
+identity_build_macros = "heavy" # or true; false (the default) never builds them
 identity_timeout_seconds = 180
 ```
+
+`true` builds them in every measurement. `"heavy"` builds them only in heavy
+passes, `rqlens enforce` and `rqlens measure --heavy`, so the gate gets full
+resolution while everyday `measure` and `verify` stay fast: on this repository
+`measure static --no-reuse` with an empty semantic cache takes about 50 s with
+them and 9 s without, and 1.6 s either way once the cache holds the
+resolution. Without them, a method call or field access rust-analyzer finds
+no definition for is a weaker gap: published in
+`semantic_identity.unresolved_without_macros` with its site, but it does not
+make locality, leverage, map, module-cohesion or architecture-rule evidence
+partial, since building them may resolve it. With them it is a gap like an
+unresolved path, which is a gap in every pass. Each pass replaces the evidence
+of the other and never reuses it; `semantic_identity.macros_built` says which
+one produced it.
 
 **Only enable this for a trusted checkout and dependencies:** build scripts and
 procedural macros execute their code. The setting participates in the semantic

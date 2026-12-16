@@ -33,7 +33,8 @@ pub(crate) enum Commands {
     Adoption(ConfigArgs),
     /// Produce practice evidence only; failed child checks do not fail report publication.
     Verify(VerifyArgs),
-    /// Produce fresh evidence and enforce policy (unlike report-only verify).
+    /// Produce fresh evidence and enforce policy (unlike report-only verify). A heavy
+    /// pass: with `rust.identity_build_macros = "heavy"` it builds macros to resolve identities.
     Enforce(EnforceArgs),
     Sarif(SarifArgs),
     Review(ReviewArgs),
@@ -168,6 +169,12 @@ pub(crate) struct MeasureArgs {
     /// measurement.
     #[arg(long)]
     pub(crate) no_coverage_tests: bool,
+    /// Measure as `enforce` does, a heavy pass: with
+    /// `rust.identity_build_macros = "heavy"`, rust-analyzer builds the
+    /// project's build scripts and procedural macros (which runs their code)
+    /// to resolve identities. Without that setting it changes nothing.
+    #[arg(long)]
+    pub(crate) heavy: bool,
 }
 
 #[derive(Args)]

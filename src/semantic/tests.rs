@@ -10,8 +10,18 @@ fn macro_execution_requires_explicit_trust_and_does_not_repeat_feature_flags() -
 {
     let root = tempfile::tempdir()?;
     let mut config = required_config(root.path(), "trust-fixture")?;
-    for enabled in [false, true] {
-        config.identity_build_macros = enabled;
+    use crate::config::BuildMacros::{Always, Heavy, Never};
+    // Only the configuration turns macros on; "heavy" only in a heavy pass.
+    for (setting, heavy, enabled) in [
+        (Never, false, false),
+        (Never, true, false),
+        (Always, false, true),
+        (Always, true, true),
+        (Heavy, false, false),
+        (Heavy, true, true),
+    ] {
+        config.identity_build_macros = setting;
+        config.heavy_pass = heavy;
         for offline in [false, true] {
             config.identity_offline = offline;
             let settings = super::analyzer_configuration(&config, None);

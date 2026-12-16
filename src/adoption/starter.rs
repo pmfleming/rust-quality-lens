@@ -55,7 +55,9 @@ identity_resolution = "auto"
 rust_analyzer = "rust-analyzer"
 identity_timeout_seconds = 60
 identity_offline = true
-# Trusted projects only: execute build scripts and procedural macros for identity.
+# Trusted projects only: execute build scripts and procedural macros for
+# identity: false never, true always, "heavy" in `rqlens enforce` and
+# `measure --heavy` only.
 identity_build_macros = false
 
 # Every capability that applies to this project is on. To decline one, keep

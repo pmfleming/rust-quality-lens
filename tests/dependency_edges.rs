@@ -284,3 +284,82 @@ fn syntax_fallback_leaves_out_inactive_code() -> anyhow::Result<()> {
     assert_eq!(inputs["inactive_reference_count"], 7, "{inputs:?}");
     Ok(())
 }
+
+/// A library whose `user` reaches `span` only through `.line()`, a method
+/// of an impl block compiled under a cfg its build script sets: without
+/// build scripts the analyzer cannot see it, as with proc-macro2's span
+/// positions.
+fn build_script_fixture() -> anyhow::Result<Project> {
+    let lib = "pub mod span;\npub mod user;\n\npub fn make() -> span::Span {\n    span::Span\n}\n";
+    let project = Project::library("generated", lib)?;
+    project
+        .write(
+            "rqlens.toml",
+            "source_roots = ['src']\n[rust]\nidentity_resolution = 'auto'\nidentity_build_macros = 'heavy'\nidentity_timeout_seconds = 120\n",
+        )?
+        .write(
+            "build.rs",
+            "fn main() {\n    println!(\"cargo:rustc-check-cfg=cfg(build_ready)\");\n    println!(\"cargo:rustc-cfg=build_ready\");\n}\n",
+        )?
+        .write(
+            "src/span.rs",
+            "pub struct Span;\n\n#[cfg(build_ready)]\nimpl Span {\n    pub fn line(&self) -> usize {\n        1\n    }\n}\n",
+        )?
+        .write("src/user.rs", "pub fn line() -> usize {\n    crate::make().line()\n}\n")?;
+    project.commit_all("initial")?;
+    Ok(project)
+}
+
+/// Whether the locality evidence, which reads only the sources and their
+/// dependency graph, is complete.
+fn locality_complete(project: &Project) -> anyhow::Result<bool> {
+    let row = project.row("SELECT complete FROM artifact WHERE tool = 'locality'")?;
+    Ok(row["complete"] == 1 || row["complete"] == true)
+}
+
+/// A method call the analyzer cannot resolve while the project's build
+/// scripts and procedural macros are not built is published, but leaves the
+/// evidence complete; a heavy pass builds them and resolves it. Neither
+/// pass reuses the other's evidence.
+#[test]
+fn members_unresolved_without_macros_are_weaker_gaps() -> anyhow::Result<()> {
+    let mut version = Command::new("rust-analyzer");
+    if version.arg("--version").output().is_err() {
+        return Ok(());
+    }
+    let project = build_script_fixture()?;
+    project.run(&["measure", "locality", "map"])?;
+    let light = semantic_inputs(&project)?;
+    assert!(locality_complete(&project)?, "{light:?}");
+    assert_eq!(light["unresolved_count"], 1, "{light:?}");
+    assert_eq!(light["unresolved_without_macros_count"], 1, "{light:?}");
+    assert_eq!(light["macros_built"], 0, "{light:?}");
+    let sites = light["unresolved_without_macros"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(sites.contains("src/user.rs:2:"), "{sites}");
+    assert!(!edges(&project)?.iter().any(|edge| {
+        edge[1]
+            .as_str()
+            .is_some_and(|target| target.ends_with("::span"))
+    }));
+
+    project.run(&["measure", "locality", "map", "--heavy"])?;
+    let heavy = semantic_inputs(&project)?;
+    assert!(locality_complete(&project)?, "{heavy:?}");
+    assert_eq!(heavy["unresolved_count"], 0, "{heavy:?}");
+    assert_eq!(heavy["macros_built"], 1, "{heavy:?}");
+    // A build script makes the modules the library's and the script's.
+    let symbols = project.row(
+        "SELECT symbol_identities FROM map_edge WHERE source LIKE '%::user' AND target LIKE '%::span'",
+    )?;
+    let symbols = symbols["symbol_identities"].as_str().unwrap_or_default();
+    assert!(symbols.ends_with("::span::line"), "{symbols}");
+
+    // Evidence of the other pass is never reused: each pass replaces it.
+    project.run(&["measure", "locality", "map"])?;
+    let again = semantic_inputs(&project)?;
+    assert_eq!(again["macros_built"], 0, "{again:?}");
+    assert_eq!(again["unresolved_without_macros_count"], 1, "{again:?}");
+    Ok(())
+}

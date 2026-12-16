@@ -16,11 +16,13 @@ mod candidates;
 mod cfg;
 mod definitions;
 pub(crate) mod expansion;
+mod gaps;
 mod lsp;
 mod project;
 #[cfg(test)]
 use candidates::semantic_candidates;
 use definitions::{DefinitionIndex, resolved_definitions};
+pub(crate) use gaps::is_gap;
 use lsp::{
     Answer, DefinitionLocation, LspClient, Position, analyzer_configuration, file_uri, uri_path,
 };
@@ -51,6 +53,17 @@ pub(crate) struct IdentityResolutionSummary {
     /// The target, features and `cfg(test)` the references were judged for.
     #[serde(default)]
     pub(crate) cfg_scope: String,
+    /// Whether the analyzer ran with the project's build scripts and
+    /// procedural macros built.
+    #[serde(default)]
+    pub(crate) macros_built: bool,
+    /// Unresolved references of the weaker class ([`gaps`]): counted in
+    /// `unresolved_count`, but not making the evidence partial.
+    #[serde(default)]
+    pub(crate) unresolved_without_macros_count: usize,
+    /// Their sites, `path:line:column name`.
+    #[serde(default)]
+    pub(crate) unresolved_without_macros: Vec<String>,
     pub(crate) duration_ms: u128,
     pub(crate) analyzer_version: Option<String>,
     pub(crate) reason: Option<String>,
@@ -77,6 +90,9 @@ impl IdentityResolutionSummary {
             inactive_reference_count: 0,
             inactive_conditions: BTreeMap::new(),
             cfg_scope: String::new(),
+            macros_built: false,
+            unresolved_without_macros_count: 0,
+            unresolved_without_macros: Vec::new(),
             duration_ms: 0,
             analyzer_version: None,
             reason: (reference_count > 0).then(|| {
@@ -127,6 +143,12 @@ impl IdentityResolutionSummary {
             let conditions = conditions.map(|(condition, count)| format!("{condition}: {count}"));
             let conditions = conditions.collect::<Vec<_>>().join("; ");
             object.insert("inactive_conditions".to_string(), json!(conditions));
+            let sites = self.unresolved_without_macros.join(", ");
+            object.insert("unresolved_without_macros".to_string(), json!(sites));
+            if self.unresolved_without_macros_count > 0 {
+                let note = json!(gaps::NOTE);
+                object.insert("unresolved_without_macros_note".to_string(), note);
+            }
         }
         value
     }
@@ -161,6 +183,13 @@ fn resolve_with(
         "semantic identity execution: cache_hit={}, duration_ms={}",
         summary.cache_hit, summary.duration_ms
     );
+    if summary.unresolved_without_macros_count > 0 {
+        eprintln!(
+            "semantic identity: {} {}",
+            summary.unresolved_without_macros_count,
+            gaps::NOTE
+        );
+    }
     Ok(summary)
 }
 
@@ -181,6 +210,9 @@ fn resolve_inner(
     summary.inactive_reference_count = inactive.values().sum();
     summary.inactive_conditions = inactive;
     summary.cfg_scope = target.scope();
+    summary.macros_built = summary.available && config.builds_macros();
+    summary.unresolved_without_macros = gaps::sites_without_macros(&config.project_root, facts);
+    summary.unresolved_without_macros_count = summary.unresolved_without_macros.len();
     enforce_required(config, summary)
 }
 
@@ -321,6 +353,8 @@ struct ResolutionCounts {
     local: usize,
     external: usize,
     unresolved: usize,
+    /// Of `unresolved`, those of the weaker class.
+    without_macros: usize,
     unresolved_by_status: BTreeMap<String, usize>,
 }
 
@@ -337,6 +371,7 @@ impl ResolutionCounts {
             }
             status => {
                 self.unresolved += 1;
+                self.without_macros += usize::from(status == gaps::UNRESOLVED_WITHOUT_MACROS);
                 *self
                     .unresolved_by_status
                     .entry(status.to_string())
@@ -373,7 +408,7 @@ impl ResolutionCounts {
             mode,
             backend: "rust_analyzer".to_string(),
             available: true,
-            complete: self.unresolved == 0,
+            complete: self.unresolved == self.without_macros,
             cache_hit: false,
             reference_count,
             resolved_count: self.resolved,
@@ -384,13 +419,14 @@ impl ResolutionCounts {
             inactive_reference_count: 0,
             inactive_conditions: BTreeMap::new(),
             cfg_scope: String::new(),
+            macros_built: false,
+            unresolved_without_macros_count: 0,
+            unresolved_without_macros: Vec::new(),
             duration_ms: duration.as_millis(),
             analyzer_version,
-            reason: (self.unresolved > 0).then(|| {
-                format!(
-                    "{} dependency references were not resolved",
-                    self.unresolved
-                )
+            reason: (self.unresolved > self.without_macros).then(|| {
+                let gaps = self.unresolved - self.without_macros;
+                format!("{gaps} dependency references were not resolved")
             }),
         }
     }
@@ -441,6 +477,7 @@ fn resolve_candidates(
                 Answer::Failed(error) => unresolved(reference, &format!("error: {error}")),
                 Answer::Skipped => unresolved(reference, "timeout"),
             })
+            .map(|resolved| gaps::classify(resolved, config.builds_macros()))
             .inspect(|resolved| counts.record(resolved))
             .collect();
     }

@@ -10,7 +10,8 @@ pub(crate) mod measure;
 fn enforce(args: crate::cli::EnforceArgs) -> Result<()> {
     use crate::policy::FailPolicy;
     use crate::tool::MeasureTool;
-    let config = LensConfig::load(args.config)?;
+    // The gate is a heavy pass: it builds macros when the project says "heavy".
+    let config = LensConfig::load(args.config)?.heavy();
     let options = measure::Options {
         reuse: !args.no_reuse,
         coverage_tests: !args.no_coverage_tests,
@@ -83,7 +84,9 @@ pub(super) fn run(command: Commands) -> Result<()> {
                 reuse: !args.no_reuse,
                 coverage_tests: !args.no_coverage_tests,
             };
-            measure::run(&args.tools, LensConfig::load(args.config)?, options).map(drop)
+            let config = LensConfig::load(args.config)?;
+            let config = if args.heavy { config.heavy() } else { config };
+            measure::run(&args.tools, config, options).map(drop)
         }
         Commands::Verify(args) => {
             verify(&LensConfig::load(args.config)?, args.slow, !args.no_reuse)

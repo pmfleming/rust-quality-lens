@@ -156,12 +156,12 @@ pub(super) fn analyzer_configuration(config: &LensConfig, linked_project: Option
     };
     let mut configuration = json!({
         "cargo": {
-            "buildScripts": {"enable": config.identity_build_macros},
+            "buildScripts": {"enable": config.builds_macros()},
             "extraArgs": extra_args,
             "features": "all",
             "allTargets": true
         },
-        "procMacro": {"enable": config.identity_build_macros},
+        "procMacro": {"enable": config.builds_macros()},
         "checkOnSave": false
     });
     if let Some(project) = linked_project {

@@ -1,6 +1,6 @@
 use crate::util::{absolutize, bundled_helper_manifest, resolve_config_path, resolve_project_path};
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,7 +56,7 @@ struct RawRustConfig {
     rust_analyzer: Option<PathBuf>,
     identity_timeout_seconds: Option<u64>,
     identity_offline: Option<bool>,
-    identity_build_macros: bool,
+    identity_build_macros: BuildMacros,
     type_inventory: TypeInventory,
 }
 
@@ -80,6 +80,63 @@ pub(crate) enum TypeInventory {
     /// expansion and derives, for library targets. Needs unstable rustdoc
     /// support from the caller (a nightly toolchain or RUSTC_BOOTSTRAP=1).
     Rustdoc,
+}
+
+/// When identity resolution builds the project's build scripts and
+/// procedural macros, which runs their code.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum BuildMacros {
+    /// `false`: never.
+    #[default]
+    Never,
+    /// `true`: in every pass.
+    Always,
+    /// `"heavy"`: in heavy passes only, `rqlens enforce` and
+    /// `rqlens measure --heavy`.
+    Heavy,
+}
+
+/// The spelling of [`BuildMacros::Heavy`].
+const HEAVY: &str = "heavy";
+
+impl BuildMacros {
+    /// Whether a pass, heavy or light, builds them.
+    pub(crate) fn in_pass(self, heavy: bool) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Always => true,
+            Self::Heavy => heavy,
+        }
+    }
+}
+
+impl Serialize for BuildMacros {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Never => serializer.serialize_bool(false),
+            Self::Always => serializer.serialize_bool(true),
+            Self::Heavy => serializer.serialize_str(HEAVY),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for BuildMacros {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Written {
+            Flag(bool),
+            Name(String),
+        }
+        match Written::deserialize(deserializer)? {
+            Written::Flag(false) => Ok(Self::Never),
+            Written::Flag(true) => Ok(Self::Always),
+            Written::Name(name) if name == HEAVY => Ok(Self::Heavy),
+            Written::Name(name) => Err(serde::de::Error::custom(format!(
+                "identity_build_macros is false, true or \"{HEAVY}\", not \"{name}\""
+            ))),
+        }
+    }
 }
 
 /// `[runs]`: whether this project's runs are recorded.
@@ -114,7 +171,15 @@ pub(crate) struct LensConfig {
     pub(crate) rust_analyzer: PathBuf,
     pub(crate) identity_timeout_seconds: u64,
     pub(crate) identity_offline: bool,
-    pub(crate) identity_build_macros: bool,
+    /// When identity resolution builds build scripts and procedural macros.
+    pub(crate) identity_build_macros: BuildMacros,
+    /// Whether this command is a heavy pass ([`Self::heavy`]). Both passes
+    /// measure the same inputs, so it is not part of the input fingerprint;
+    /// evidence records whether macros were built
+    /// (`semantic_identity.macros_built`), and its reuse basis includes the
+    /// analyzer settings that follow from it.
+    #[serde(skip)]
+    pub(crate) heavy_pass: bool,
     pub(crate) type_inventory: TypeInventory,
     pub(crate) verification: VerificationConfig,
     pub(crate) architecture: ArchitectureConfig,
@@ -156,7 +221,8 @@ impl LensConfig {
             rust_analyzer: PathBuf::from("rust-analyzer"),
             identity_timeout_seconds: 1,
             identity_offline: true,
-            identity_build_macros: false,
+            identity_build_macros: BuildMacros::Never,
+            heavy_pass: false,
             type_inventory: TypeInventory::Syntax,
             verification: Default::default(),
             architecture: Default::default(),
@@ -171,6 +237,19 @@ impl LensConfig {
             limits: Default::default(),
             config_file: None,
         }
+    }
+
+    /// This configuration for a heavy pass, which builds build scripts and
+    /// procedural macros when `identity_build_macros` is `"heavy"`.
+    pub(crate) fn heavy(mut self) -> Self {
+        self.heavy_pass = true;
+        self
+    }
+
+    /// Whether identity resolution in this pass builds the project's build
+    /// scripts and procedural macros.
+    pub(crate) fn builds_macros(&self) -> bool {
+        self.identity_build_macros.in_pass(self.heavy_pass)
     }
 
     /// The current input fingerprint, computed again for `caller`; run
@@ -382,6 +461,7 @@ impl LensConfig {
             identity_timeout_seconds: rust.identity_timeout_seconds.unwrap_or(60).max(1),
             identity_offline,
             identity_build_macros: rust.identity_build_macros,
+            heavy_pass: false,
             type_inventory: rust.type_inventory,
             verification,
             architecture: raw.architecture,

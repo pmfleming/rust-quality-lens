@@ -369,9 +369,11 @@ current when all of these hold:
 - for tools that read semantic identity, the same analyzer surroundings as
   the semantic identity cache key: analyzer version and executable, sysroot,
   `CARGO*` and `RUST*` environment, Cargo home and Cargo configuration
-  outside the project, analyzer settings and target directory; for
-  module-cohesion and map, which read Git history, the same Git version,
-  effective Git configuration and `GIT_*` environment;
+  outside the project, analyzer settings (among them whether the pass builds
+  build scripts and procedural macros, so light and heavy evidence are never
+  reused for each other) and target directory; for module-cohesion and map,
+  which read Git history, the same Git version, effective Git configuration
+  and `GIT_*` environment;
 - every other tool's evidence it read still has the rows it read: the
   digest of those rows, recorded when it was published, equals the digest of
   the rows now, whether that tool was reused, published again in this run or
@@ -402,19 +404,58 @@ compare two productions, use it.
 
 ## Generated semantic identities
 
-`rust.identity_build_macros` defaults to `false`. A trusted-project opt-in enables
-both rust-analyzer build scripts and proc macros; it is not safe for arbitrary
-untrusted source. The semantic cache key includes this option and, while it is
-on, the content of declared `fingerprint_inputs` such as protocol XML.
-Feature selection is supplied once (`cargo.features = "all"`), not duplicated in
-Cargo extra arguments where it would prevent build-script loading.
+`rust.identity_build_macros` decides when rust-analyzer builds the measured
+project's build scripts and procedural macros, which runs their code: `false`
+(the default) never, `true` in every pass, `"heavy"` in heavy passes only. It
+is a trusted-project opt-in, not safe for arbitrary untrusted source; nothing
+turns it on unless the configuration says so. `rqlens enforce` is a heavy
+pass, and `rqlens measure --heavy` measures as one; `measure`, `verify` and
+the other commands are light. With `false`, `--heavy` and `enforce` build
+nothing. The semantic cache key includes whether this pass builds them and,
+while it does, the content of declared `fingerprint_inputs` such as protocol
+XML. Feature selection is supplied once (`cargo.features = "all"`), not
+duplicated in Cargo extra arguments where it would prevent build-script
+loading.
+
+Unresolved references come in two classes. An unresolved path, and any
+reference the analyzer did not answer (a timeout, an error, an unmapped
+generated or unindexed definition), is a gap: identity-reading evidence
+(locality, leverage, map, module cohesion, architecture rules) is partial.
+A method call or field access the analyzer found no definition for while
+build scripts and procedural macros were not built is a weaker class,
+status `unresolved_without_macros`: its receiver's type may come from code
+only they make visible (a cfg a build script sets, as for proc-macro2's span
+positions, or a derive, as for clap's `Cli::parse`), so building them may
+resolve it. It counts in `semantic_identity.unresolved_count` and
+`unresolved_by_status`, its sites are listed in
+`semantic_identity.unresolved_without_macros` (`path:line:column name`, with
+`unresolved_without_macros_count` and a note saying what building them may
+do), but it does not make the evidence partial, and architecture rules do not
+count it as an edge they cannot judge. When they were built, nothing more
+could have been done: such a reference keeps the status `unresolved` and is a
+gap. `semantic_identity.macros_built` says which pass produced the evidence.
+`identity_resolution = "required"` rejects what makes evidence partial, so
+it accepts a light pass whose only unresolved references are of the weaker
+class.
+
+The evidence store holds one result per tool. Light and heavy evidence of the
+same inputs have the same input fingerprint (the pass is not configuration
+the fingerprint covers), but the analyzer settings in their reuse basis
+differ, so a pass never reuses the other's evidence: a light `measure` after
+`enforce` measures the identity-reading tools again without macros and
+replaces the heavy evidence, and `enforce` after a light `measure` measures
+them again with macros. The other static tools do not read identity and are
+reused across passes. `rqlens check` judges whatever the last pass published:
+after a light pass, weaker unresolved references leave the evidence
+complete; after a heavy one, any unresolved reference makes it partial, and
+`enforce`'s `partial` gate fails on it.
 
 ## Semantic identity cache
 
 A resolution is stored under a key of what rust-analyzer's answers, and
 rqlens's reading of them, depend on, and nothing else:
 
-- the cache format (version 23) and rqlens version;
+- the cache format (version 24) and rqlens version;
 - the analyzer's version and canonical executable, the toolchain snapshot
   (`rustc` and `cargo` versions, host, LLVM), the sysroot, and every
   environment variable whose name starts with `CARGO` or `RUST`;
