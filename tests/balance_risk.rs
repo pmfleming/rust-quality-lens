@@ -22,11 +22,15 @@ fn run(root: &Project, args: &[&str], success: bool) -> Result<()> {
     project::expect(command.env("CARGO_NET_OFFLINE", "true"), success)?;
     Ok(())
 }
-/// `sarif`, which succeeds; its results.
-fn sarif(root: &Project) -> Result<Vec<Value>> {
+/// `sarif`, which succeeds; its run.
+fn sarif_run(root: &Project) -> Result<Value> {
     run(root, &["sarif"], true)?;
     let sarif: Value = serde_json::from_slice(&std::fs::read(root.join("analysis/rqlens.sarif"))?)?;
-    Ok(sarif["runs"][0]["results"]
+    Ok(sarif["runs"][0].clone())
+}
+/// `sarif`, which succeeds; its results.
+fn sarif(root: &Project) -> Result<Vec<Value>> {
+    Ok(sarif_run(root)?["results"]
         .as_array()
         .context("results")?
         .clone())
@@ -61,9 +65,8 @@ fn measure(root: &Project) -> Result<Value> {
 
 #[test]
 fn cli_reports_real_locations_growth_sarif_and_rejects_stale_evidence() -> Result<()> {
-    let root = fixture(
-        "struct Scopes; impl Scopes { fn enter(&mut self) {} fn leave(&mut self) {} }\nfn first(s: &mut Scopes, flag: bool) {\n s.enter();\n if flag { return; }\n s.leave();\n}\nfn second(s: &mut Scopes) { s.enter(); s.leave(); }\n",
-    )?;
+    let source = "struct Scopes; impl Scopes { fn enter(&mut self) {} fn leave(&mut self) {} }\nfn first(s: &mut Scopes, flag: bool) {\n s.enter();\n if flag { let _ = \"🦀\"; return; }\n s.leave();\n}\nfn second(s: &mut Scopes) { s.enter(); s.leave(); }\n";
+    let root = fixture(source)?;
     let report = measure(&root)?;
     assert_eq!(report["data"]["summary"]["manual_sites"], 2);
     assert_eq!(
@@ -84,6 +87,22 @@ fn cli_reports_real_locations_growth_sarif_and_rejects_stale_evidence() -> Resul
     assert!(results.iter().all(|row| row["level"] == "warning"));
     assert!(results.iter().any(|row| row["ruleId"] == leak["rule_id"]
         && row["locations"][0]["physicalLocation"]["region"]["startLine"] == 4));
+    // Columns count Unicode code points from 1, as the run declares: the
+    // crab before `return` is one column, not two UTF-16 units or 4 bytes.
+    let line = source.lines().nth(3).context("line 4")?;
+    let column = line[..line.find("return").context("return")?]
+        .chars()
+        .count()
+        + 1;
+    assert_eq!(leak["column"], column);
+    let run_document = sarif_run(&root)?;
+    assert_eq!(run_document["columnKind"], "unicodeCodePoints");
+    let region = |row: &Value| row["locations"][0]["physicalLocation"]["region"].clone();
+    assert!(
+        results
+            .iter()
+            .any(|row| region(row)["startColumn"] == column)
+    );
     // Report publication succeeds for warnings; no automatic blocking contract.
     run(&root, &["check"], true)?;
     root.write("rqlens.toml", &config("s", 2))?;

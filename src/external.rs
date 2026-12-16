@@ -109,7 +109,9 @@ fn validate(adapter: &str, document: &Value) -> Result<()> {
     validate_findings(&document["findings"])
 }
 
-/// Imported findings need a rule, a severity, a message and valid locations.
+/// Imported findings need a rule, a severity, a message and valid locations:
+/// a line and a column count from 1, the column in Unicode code points, the
+/// unit of every finding column and of SARIF output.
 fn validate_findings(values: &Value) -> Result<()> {
     let values = values
         .as_array()

@@ -100,7 +100,8 @@ impl Table for ArtifactGap {
 /// whether the analyzer ran with the project's build scripts and procedural
 /// macros built, and, when it did not, `unresolved_without_macros_count`
 /// method calls and field accesses it found no definition for, their sites
-/// in `unresolved_without_macros` (`path:line:column name, …`) and a note
+/// in `unresolved_without_macros` (`path:line:column name, …`, the column
+/// from 1 in the UTF-16 units the analyzer was asked in) and a note
 /// in `unresolved_without_macros_note`. They count in `unresolved_count`.
 /// Evidence whose graph the syntax fallback made, without rust-analyzer
 /// (`backend` `syntax_fallback`), also has `syntax_fallback_version`, the
@@ -165,6 +166,9 @@ pub(crate) struct Finding {
     pub(crate) scope: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) line: Option<i64>,
+    /// From 1, in Unicode code points (characters), the unit SARIF output
+    /// declares: as rustc and Clippy report it, a syntax span's character
+    /// column plus one, or as an imported report gives it.
     pub(crate) column: Option<i64>,
     pub(crate) package_name: Option<String>,
     pub(crate) target_name: Option<String>,

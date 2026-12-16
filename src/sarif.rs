@@ -49,6 +49,10 @@ pub(crate) fn write(config: &LensConfig, output: Option<PathBuf>) -> Result<Path
                 }
             },
             "results": results,
+            // SARIF 2.1.0 §3.14.27 requires the unit of `startColumn`. Every
+            // finding column counts Unicode code points from 1: rustc's and
+            // Clippy's `column_start`, and syntax spans' characters plus one.
+            "columnKind": "unicodeCodePoints",
             "properties": {"design_review": design_review.evidence, "api_rule_coverage": evidence.api_rule_coverage(), "external_evidence_reasons": external.reasons, "external_evidence": external.documents, "practice_checks": evidence.checks()?, "artifact_status": artifact_status},
         }]
     });

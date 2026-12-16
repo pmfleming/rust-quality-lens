@@ -110,6 +110,7 @@ impl Table for LintSelected {
 pub(crate) struct LintOverride {
     pub(crate) path: String,
     pub(crate) line: u64,
+    /// Of the attribute, from 1, in Unicode code points.
     pub(crate) column: u64,
     pub(crate) level: String,
     /// Comma-separated lint names.

@@ -378,6 +378,9 @@ rqlens sarif
 ```
 
 This writes `target/analysis/rqlens.sarif` by default for code-scanning tools.
+Columns count Unicode code points from 1, as the run declares
+(`columnKind: "unicodeCodePoints"`) and as rustc and Clippy report them;
+imported findings must count theirs the same way.
 Practice diagnostics share policy's projection, with contributing observations
 and invocation evidence preserved. Projected diagnostic fingerprints use the new
 `rqlens/exact-diagnostic-v1` namespace; original IDs remain in observations.

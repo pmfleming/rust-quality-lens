@@ -428,7 +428,8 @@ only they make visible (a cfg a build script sets, as for proc-macro2's span
 positions, or a derive, as for clap's `Cli::parse`), so building them may
 resolve it. It counts in `semantic_identity.unresolved_count` and
 `unresolved_by_status`, its sites are listed in
-`semantic_identity.unresolved_without_macros` (`path:line:column name`, with
+`semantic_identity.unresolved_without_macros` (`path:line:column name`, the
+column from 1 in the UTF-16 units the analyzer was asked in, with
 `unresolved_without_macros_count` and a note saying what building them may
 do), but it does not make the evidence partial, and architecture rules do not
 count it as an edge they cannot judge. When they were built, nothing more
