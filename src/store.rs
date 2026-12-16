@@ -67,6 +67,11 @@ impl Drop for Writing {
 /// A row struct stored as one STRICT table.
 pub(crate) trait Table: Serialize + DeserializeOwned + 'static {
     const NAME: &'static str;
+
+    /// This row as JSON keyed by column name.
+    fn json(&self) -> serde_json::Value {
+        columns::flat_json(self)
+    }
 }
 
 /// Name and traced columns of one registered table.

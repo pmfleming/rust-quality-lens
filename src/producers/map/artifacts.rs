@@ -189,7 +189,13 @@ impl MapArtifacts {
                     .rows::<crate::schema::Locality>("locality")
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|row| (row.module_id, row.module_key, row.locality_risk)),
+                    .map(|row| {
+                        (
+                            row.identity.module_id,
+                            row.identity.module_key,
+                            row.locality_risk,
+                        )
+                    }),
             )
         });
         let leverage = (leverage_read.status != "missing").then(|| {
@@ -198,7 +204,13 @@ impl MapArtifacts {
                     .rows::<crate::schema::Leverage>("leverage")
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|row| (row.module_id, row.module_key, row.pressure_score)),
+                    .map(|row| {
+                        (
+                            row.identity.module_id,
+                            row.identity.module_key,
+                            row.pressure_score,
+                        )
+                    }),
             )
         });
         let coverage = (coverage_read.status == "available").then(|| {

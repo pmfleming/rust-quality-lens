@@ -193,9 +193,10 @@ impl Table for TypeHealth {
 
 // Module dependency shape.
 
-/// Dependency locality of one module.
+/// Identity of one module in the dependency graph, stored as the leading
+/// columns of its locality and leverage rows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Locality {
+pub(crate) struct ModuleIdentity {
     pub(crate) module_key: String,
     pub(crate) module_id: String,
     pub(crate) package_name: String,
@@ -208,6 +209,12 @@ pub(crate) struct Locality {
     pub(crate) layer: String,
     /// Comma-separated identity backends of the module's dependency edges.
     pub(crate) dependency_identity_backends: String,
+}
+
+/// Dependency locality of one module.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Locality {
+    pub(crate) identity: ModuleIdentity,
     pub(crate) outbound_dependencies: usize,
     pub(crate) inbound_dependencies: usize,
     pub(crate) locality_risk: f64,
@@ -225,17 +232,7 @@ impl Table for Locality {
 /// complement.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Leverage {
-    pub(crate) module_key: String,
-    pub(crate) module_id: String,
-    pub(crate) package_name: String,
-    pub(crate) target_name: String,
-    pub(crate) identity_backend: String,
-    pub(crate) path: String,
-    pub(crate) target_kind: String,
-    pub(crate) entrypoint_kind: Option<String>,
-    pub(crate) is_entrypoint: bool,
-    pub(crate) layer: String,
-    pub(crate) dependency_identity_backends: String,
+    pub(crate) identity: ModuleIdentity,
     pub(crate) reach: usize,
     pub(crate) outbound_dependencies: usize,
     pub(crate) leverage_score: f64,

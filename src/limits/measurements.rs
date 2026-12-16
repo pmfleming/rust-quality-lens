@@ -89,7 +89,8 @@ impl Measurements {
                 (row.code_class == class).then(|| (relative(&row.path), row.sloc as f64))
             }),
             Metric::ModuleLocality => each(&self.locality, |row| {
-                (row.code_class == class).then(|| (relative(&row.path), row.locality_score))
+                (row.code_class == class)
+                    .then(|| (relative(&row.identity.path), row.locality_score))
             }),
             metric => self.whole(metric, class),
         }

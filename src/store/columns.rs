@@ -4,7 +4,8 @@
 //! Tracing asks serde which fields a struct has and what type each field
 //! requests. Rows therefore stay ordinary `#[derive(Serialize, Deserialize)]`
 //! structs: the field list is written once and no item macro hides them from
-//! source analysis.
+//! source analysis. A row may embed one level of struct, such as a shared
+//! identity: its fields become columns in place, so the table stays flat.
 use anyhow::{Context, Result, bail};
 use serde::de::{self, DeserializeOwned, DeserializeSeed, MapAccess, Visitor};
 use serde::{Deserializer, Serialize};
@@ -28,6 +29,15 @@ pub(crate) struct ColumnSpec {
     pub(crate) name: &'static str,
     pub(crate) kind: Kind,
     pub(crate) nullable: bool,
+    /// The row field of the embedded struct that holds this column, if any.
+    pub(crate) group: Option<&'static str>,
+}
+
+impl ColumnSpec {
+    /// This column's value in a row's serde form.
+    fn value<'a>(&self, row: &'a serde_json::Value) -> &'a serde_json::Value {
+        &self.group.map_or(row, |group| &row[group])[self.name]
+    }
 }
 
 /// Columns of `T`, traced once per type and cached for the process.
@@ -43,6 +53,14 @@ pub(crate) fn columns<T: DeserializeOwned + 'static>() -> Result<&'static [Colum
     }
     let mut tracer = Tracer::default();
     T::deserialize(&mut tracer).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let mut names = std::collections::HashSet::new();
+    if let Some(column) = tracer
+        .columns
+        .iter()
+        .find(|column| !names.insert(column.name))
+    {
+        bail!("column {} is declared twice", column.name);
+    }
     let columns: &'static [ColumnSpec] = Box::leak(tracer.columns.into_boxed_slice());
     if let Ok(mut cache) = cache.lock() {
         cache.insert(TypeId::of::<T>(), columns);
@@ -56,8 +74,7 @@ pub(crate) fn encode<T: Serialize>(row: &T, columns: &[ColumnSpec]) -> Result<Ve
     columns
         .iter()
         .map(|column| {
-            let field = &object[column.name];
-            Ok(match (column.kind, field) {
+            Ok(match (column.kind, column.value(&object)) {
                 (_, serde_json::Value::Null) => Value::Null,
                 (Kind::Text, serde_json::Value::String(text)) => Value::Text(text.clone()),
                 (Kind::Bool, serde_json::Value::Bool(flag)) => Value::Integer(i64::from(*flag)),
@@ -81,7 +98,7 @@ pub(crate) fn encode<T: Serialize>(row: &T, columns: &[ColumnSpec]) -> Result<Ve
 
 /// Rebuilds a row from SQL values in column order.
 pub(crate) fn decode<T: DeserializeOwned>(values: Vec<Value>, columns: &[ColumnSpec]) -> Result<T> {
-    let mut object = serde_json::Map::new();
+    let mut object = serde_json::Value::Object(serde_json::Map::new());
     for (column, value) in columns.iter().zip(values) {
         let field = match (column.kind, value) {
             (_, Value::Null) => serde_json::Value::Null,
@@ -92,9 +109,30 @@ pub(crate) fn decode<T: DeserializeOwned>(values: Vec<Value>, columns: &[ColumnS
             (_, Value::Text(text)) => text.into(),
             (_, Value::Blob(_)) => bail!("{} holds an unexpected BLOB", column.name),
         };
-        object.insert(column.name.to_string(), field);
+        let target = match column.group {
+            Some(group) => &mut object[group],
+            None => &mut object,
+        };
+        target[column.name] = field;
     }
-    Ok(serde_json::from_value(serde_json::Value::Object(object))?)
+    Ok(serde_json::from_value(object)?)
+}
+
+/// The serde form of `row` with every embedded struct's fields in its place,
+/// keyed as the table's columns are.
+pub(crate) fn flat_json<T: Serialize>(row: &T) -> serde_json::Value {
+    let Ok(serde_json::Value::Object(fields)) = serde_json::to_value(row) else {
+        return serde_json::Value::Null;
+    };
+    let mut flat = serde_json::Map::new();
+    for (name, value) in fields {
+        if let serde_json::Value::Object(embedded) = value {
+            flat.extend(embedded);
+        } else {
+            flat.insert(name, value);
+        }
+    }
+    serde_json::Value::Object(flat)
 }
 
 /// A deserializer that records the type each struct field asks for.
@@ -104,6 +142,7 @@ struct Tracer {
     field: Option<&'static str>,
     nullable: bool,
     in_struct: bool,
+    group: Option<&'static str>,
 }
 
 type TraceResult<T> = std::result::Result<T, TraceError>;
@@ -135,6 +174,7 @@ impl Tracer {
             name,
             kind,
             nullable: std::mem::take(&mut self.nullable),
+            group: self.group,
         });
         Ok(())
     }
@@ -270,13 +310,19 @@ impl<'de> Deserializer<'de> for &mut Tracer {
         visitor: V,
     ) -> TraceResult<V::Value> {
         if std::mem::replace(&mut self.in_struct, true) {
-            return Err(Tracer::unsupported("nested structs"));
+            // A struct field embeds its fields as columns, one level deep.
+            if self.group.is_some() || self.nullable {
+                return Err(Tracer::unsupported("optional or nested embedded structs"));
+            }
+            self.group = self.field.take();
         }
-        visitor.visit_map(Fields {
-            tracer: self,
+        let value = visitor.visit_map(Fields {
+            tracer: &mut *self,
             fields,
             index: 0,
-        })
+        });
+        self.group = None;
+        value
     }
 
     fn deserialize_unit_struct<V: Visitor<'de>>(
@@ -421,6 +467,53 @@ mod tests {
         }
         assert!(super::columns::<Nested>().is_err());
         assert!(super::columns::<Pair>().is_err());
+        Ok(())
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Identity {
+        key: String,
+        line: Option<i64>,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Embedding {
+        tool: String,
+        identity: Identity,
+    }
+
+    #[test]
+    fn an_embedded_struct_stores_its_fields_as_flat_columns_in_place() -> Result<()> {
+        let columns = columns::<Embedding>()?;
+        let layout = columns.iter().map(|column| (column.name, column.group));
+        let identity = Some("identity");
+        let expected = [("tool", None), ("key", identity), ("line", identity)];
+        assert!(layout.eq(expected) && columns[2].nullable);
+        let key = "k".to_string();
+        let row = Embedding {
+            tool: "t".into(),
+            identity: Identity { key, line: None },
+        };
+        let flat = serde_json::json!({"tool": "t", "key": "k", "line": null});
+        assert_eq!(super::flat_json(&row), flat);
+        let values = encode(&row, columns)?;
+        assert_eq!(values[1], Value::Text("k".into()));
+        assert_eq!(decode::<Embedding>(values, columns)?, row);
+        #[derive(Deserialize)]
+        struct Twice {
+            _outer: Embedding,
+        }
+        #[derive(Deserialize)]
+        struct Clash {
+            #[serde(rename = "key")]
+            _key: String,
+            _identity: Identity,
+        }
+        assert!(super::columns::<Twice>().is_err(), "one level only");
+        assert!(
+            super::columns::<Clash>().is_err(),
+            "column names stay unique"
+        );
         Ok(())
     }
 }

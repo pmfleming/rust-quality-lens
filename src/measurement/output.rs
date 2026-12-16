@@ -31,13 +31,11 @@ impl<T: Table> Batch for Vec<T> {
     }
 
     fn json(&self) -> Value {
-        serde_json::to_value(self).unwrap_or(Value::Null)
+        self.iter().map(T::json).collect()
     }
 
     fn retain(&mut self, keep: &dyn Fn(&Value) -> bool) {
-        Vec::retain(self, |row| {
-            serde_json::to_value(row).is_ok_and(|row| keep(&row))
-        });
+        Vec::retain(self, |row| keep(&row.json()));
     }
 }
 

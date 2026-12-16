@@ -1,7 +1,7 @@
 //! Module locality and observed-reuse leverage from the dependency graph.
 use crate::facts::{ModuleGraph, ModuleInfo, RunContext};
 use crate::measurement::{Produced, Rows};
-use crate::schema::{Leverage, Locality, ScoreComponent};
+use crate::schema::{Leverage, Locality, ModuleIdentity, ScoreComponent};
 use crate::store::Table;
 use crate::util::{normalize_slashes, round2};
 
@@ -33,17 +33,7 @@ pub(super) fn locality(context: &RunContext) -> Produced {
                 round2(inbound_excess as f64 * 0.75),
             ));
             Locality {
-                module_key: identity.module_key,
-                module_id: identity.module_id,
-                package_name: identity.package_name,
-                target_name: identity.target_name,
-                identity_backend: identity.identity_backend,
-                path: identity.path,
-                target_kind: identity.target_kind,
-                entrypoint_kind: identity.entrypoint_kind,
-                is_entrypoint: identity.is_entrypoint,
-                layer: identity.layer,
-                dependency_identity_backends: identity.dependency_identity_backends,
+                identity,
                 outbound_dependencies: outbound,
                 inbound_dependencies: inbound,
                 locality_risk: round2(risk),
@@ -84,17 +74,7 @@ pub(super) fn leverage(context: &RunContext) -> Produced {
                 round2(-outbound_pressure),
             ));
             Leverage {
-                module_key: identity.module_key,
-                module_id: identity.module_id,
-                package_name: identity.package_name,
-                target_name: identity.target_name,
-                identity_backend: identity.identity_backend,
-                path: identity.path,
-                target_kind: identity.target_kind,
-                entrypoint_kind: identity.entrypoint_kind,
-                is_entrypoint: identity.is_entrypoint,
-                layer: identity.layer,
-                dependency_identity_backends: identity.dependency_identity_backends,
+                identity,
                 reach: inbound,
                 outbound_dependencies: outbound,
                 leverage_score,
@@ -117,7 +97,7 @@ pub(super) fn leverage(context: &RunContext) -> Produced {
 /// (outbound, inbound), with the score components that explain it.
 fn per_module<T: Table>(
     context: &RunContext,
-    row: impl Fn(&ModuleInfo, Identity, (usize, usize), &mut Vec<ScoreComponent>) -> T,
+    row: impl Fn(&ModuleInfo, ModuleIdentity, (usize, usize), &mut Vec<ScoreComponent>) -> T,
 ) -> Produced {
     let graph = context.module_graph();
     let mut rows = Vec::new();
@@ -126,7 +106,7 @@ fn per_module<T: Table>(
         let counts = graph.dependency_counts(&module.key);
         rows.push(row(
             module,
-            Identity::of(graph, module),
+            ModuleIdentity::of(graph, module),
             counts,
             &mut components,
         ));
@@ -136,22 +116,7 @@ fn per_module<T: Table>(
     Produced::rows(output)
 }
 
-/// Module identity shared by locality and leverage rows.
-struct Identity {
-    module_key: String,
-    module_id: String,
-    package_name: String,
-    target_name: String,
-    identity_backend: String,
-    path: String,
-    target_kind: String,
-    entrypoint_kind: Option<String>,
-    is_entrypoint: bool,
-    layer: String,
-    dependency_identity_backends: String,
-}
-
-impl Identity {
+impl ModuleIdentity {
     fn of(graph: &ModuleGraph, module: &ModuleInfo) -> Self {
         Self {
             module_key: module.module_key.clone(),

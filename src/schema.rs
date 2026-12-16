@@ -37,7 +37,7 @@ pub(crate) use research::{
 pub(crate) use review::{ReviewChange, ReviewEntrypoint, ReviewFile, ReviewFindingId, ReviewRun};
 pub(crate) use scores::{
     FunctionHotspot, Halstead, Leverage, Locality, MapEdge, MapInput, MapNode, ModuleHotspot,
-    ScoreComponent, TypeHealth,
+    ModuleIdentity, ScoreComponent, TypeHealth,
 };
 pub(crate) use semantic::{
     ApiContext, ApiDependency, ApiExport, ApiInventory, ApiItem, ApiRelationship, ExpansionSummary,
