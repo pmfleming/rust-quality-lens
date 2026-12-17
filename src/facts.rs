@@ -569,7 +569,7 @@ impl RunContext {
             .map(|targets| helpers::Extraction::new(config, targets));
         let mut source_facts = match extraction.as_mut() {
             Some(extraction) if needs_source_facts => {
-                extract_source_facts(config, extraction, &source_files, &candidates)?
+                extraction.source_facts(&source_files, &candidates)?
             }
             _ => Vec::new(),
         };
@@ -596,23 +596,6 @@ impl RunContext {
             tests: Default::default(),
         })
     }
-}
-
-/// The source facts, from one helper pass that also parses the correctness
-/// candidates the sources do not already hold, named as the correctness set
-/// will name them. Each set is annotated on its own.
-fn extract_source_facts(
-    config: &LensConfig,
-    extraction: &mut helpers::Extraction,
-    source_files: &[PathBuf],
-    candidates: &[String],
-) -> Result<Vec<FileFacts>> {
-    let roots = config.source_roots.iter().chain(candidates).cloned();
-    let files = crate::util::iter_rust_files(&roots.collect::<Vec<_>>());
-    let mut extracting = crate::runs::phase("source-facts");
-    extracting.detail(format!("{} files", files.len()));
-    extraction.extract(&files)?;
-    extraction.annotated(source_files)
 }
 
 /// The correctness inputs: their paths, Rust files and facts.

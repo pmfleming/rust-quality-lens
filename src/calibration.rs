@@ -382,7 +382,7 @@ fn threshold(metric: &str, values: &[f64]) -> CalibrationThreshold {
 }
 
 fn percentile(sorted: &[f64], quantile: f64) -> f64 {
-    round2(crate::measurement::percentile(sorted, quantile))
+    round2(crate::util::percentile(sorted, quantile))
 }
 
 fn percent(part: usize, whole: usize) -> f64 {
@@ -412,8 +412,8 @@ mod tests {
     #[test]
     fn calibration_statistics_use_empirical_percentiles() {
         let values = [1.0, 2.0, 3.0, 10.0];
-        assert_eq!(crate::measurement::percentile(&[], 0.95), 0.0);
-        assert_eq!(crate::measurement::percentile(&[1.234], 0.5), 1.234);
+        assert_eq!(crate::util::percentile(&[], 0.95), 0.0);
+        assert_eq!(crate::util::percentile(&[1.234], 0.5), 1.234);
         assert_eq!(distribution("", "m", &[1.234]).p95, 1.23);
         let pooled = distribution("", "m", &values);
         assert_eq!(

@@ -155,7 +155,8 @@ fn measure_tools(
     };
     for tool in REVIEW_TOOLS {
         let produced = produce_measurement(tool, config, context, transaction)?;
-        let publication = Publication::from_produced(tool, config, context, produced)?;
+        let publication =
+            Publication::from_produced(tool, &config.project_root, context, produced)?;
         let confidence = publication.confidence.clone().unwrap_or_default();
         measured.complete &= confidence["complete"] != false;
         let projected = publication.projected_rows(config, &context.snapshot.fingerprint);

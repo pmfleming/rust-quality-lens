@@ -5,24 +5,24 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{Produced, Publication};
-use crate::config::LensConfig;
 use crate::facts::RunContext;
 use crate::measurement::MeasurementConfidence;
 use crate::tool::MeasureTool;
 
 impl Publication {
     /// What `measure` publishes for a producer's output: typed rows with the
-    /// tool's final confidence, or a document view to project rows from.
+    /// tool's final confidence, or a document view to project rows from,
+    /// with findings identified relative to the project `root`.
     pub(crate) fn from_produced(
         tool: &MeasureTool,
-        config: &LensConfig,
+        root: &Path,
         context: &RunContext,
         produced: Produced,
     ) -> anyhow::Result<Self> {
         Ok(match produced {
             Produced::Document(payload) => Self::new(
                 tool.name(),
-                artifact_document(tool, &config.project_root, context, payload)?,
+                artifact_document(tool, root, context, payload)?,
             ),
             Produced::Rows(output) => Self::rows(
                 tool.name(),
@@ -40,18 +40,18 @@ fn tool_confidence(
     context: &RunContext,
     explicit: Option<Value>,
 ) -> anyhow::Result<MeasurementConfidence> {
+    let inputs = explicit.unwrap_or_else(|| match tool {
+        MeasureTool::TypeHealth => context.type_confidence(),
+        MeasureTool::ApiHealth => context.documentation_confidence(),
+        MeasureTool::Reliability => context.safety_confidence(),
+        _ => context.source_confidence(),
+    });
     let mut confidence: MeasurementConfidence =
-        serde_json::from_value(explicit.unwrap_or_else(|| match tool {
-            MeasureTool::TypeHealth => context.type_confidence(),
-            MeasureTool::ApiHealth => context.documentation_confidence(),
-            MeasureTool::Reliability => context.safety_confidence(),
-            _ => context.source_confidence(),
-        }))?;
-    if tool.requires_semantic_identity() {
-        context
-            .identity_resolution
-            .apply_confidence(&mut confidence);
-    }
+        serde_json::from_value(if tool.requires_semantic_identity() {
+            context.semantic_confidence(inputs)?
+        } else {
+            inputs
+        })?;
     if context.snapshot.fingerprint["complete"] != true {
         confidence.mark_partial("quality input fingerprint is incomplete");
     }

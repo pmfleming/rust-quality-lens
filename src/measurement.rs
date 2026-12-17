@@ -21,10 +21,3 @@ pub(crate) use paths::{
 
 pub(crate) const MODEL_ID: &str = "rqlens.architecture_risk";
 pub(crate) const MODEL_VERSION: u64 = 4;
-
-/// Empirical ceiling-rank percentile; callers choose their output rounding.
-pub(crate) fn percentile(sorted: &[f64], quantile: f64) -> f64 {
-    let last = sorted.len().saturating_sub(1);
-    let index = ((last as f64 * quantile).ceil() as usize).min(last);
-    sorted.get(index).copied().unwrap_or_default()
-}

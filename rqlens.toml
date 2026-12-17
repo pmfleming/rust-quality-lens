@@ -67,7 +67,7 @@ operation = "test"
 # (docs/limits.md, "Shared modules").
 [[limits.shared_modules]]
 module = "rust-quality-lens::rqlens::util"
-reason = "Leaf helpers with no dependencies of their own: how a path is spelt (normalize_slashes, project_relative_path, absolutize), the stable digest (stable_hash, fnv1a) and round2, shared so that every producer names files, digests inputs and rounds scores the same way."
+reason = "Leaf helpers with no dependencies of their own: how a path is spelt (normalize_slashes, project_relative_path, absolutize), the stable digest (stable_hash, fnv1a), round2 and percentile, shared so that every producer names files, digests inputs and rounds scores the same way."
 
 [[limits.shared_modules]]
 module = "rust-quality-lens::rqlens::store"

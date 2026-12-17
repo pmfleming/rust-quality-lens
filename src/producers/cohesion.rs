@@ -146,10 +146,7 @@ fn cohesion_confidence(context: &RunContext, git_available: bool) -> Result<Valu
     if !git_available {
         confidence.mark_partial("git history unavailable or malformed");
     }
-    context
-        .identity_resolution
-        .apply_confidence(&mut confidence);
-    Ok(serde_json::to_value(confidence)?)
+    context.semantic_confidence(serde_json::to_value(confidence)?)
 }
 
 fn entropy_contribution(share: f64) -> f64 {

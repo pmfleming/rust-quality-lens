@@ -1,8 +1,8 @@
 //! File and function hotspot scores from syntax facts.
 use crate::facts::{FileFacts, FunctionFact, RunContext};
-use crate::measurement::{Produced, Rows, percentile};
+use crate::measurement::{Produced, Rows};
 use crate::schema::{FunctionHotspot, Halstead, ModuleHotspot, ScoreComponent};
-use crate::util::{normalize_slashes, round2};
+use crate::util::{normalize_slashes, percentile, round2};
 
 pub(super) fn produce(context: &RunContext) -> Produced {
     let mut sink = Sink::default();

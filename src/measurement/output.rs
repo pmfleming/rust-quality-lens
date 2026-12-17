@@ -185,7 +185,7 @@ pub(crate) fn publish_in(
     }
     publishing.detail(format!("{} rows", transaction.digest(tool).0));
     drop(publishing);
-    crate::runs::published(transaction, config, snapshot, tool);
+    crate::runs::published(transaction, config, &snapshot.fingerprint, tool);
     Ok(())
 }
 

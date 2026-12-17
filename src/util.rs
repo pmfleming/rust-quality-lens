@@ -279,6 +279,13 @@ pub(crate) fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
+/// Empirical ceiling-rank percentile; callers choose their output rounding.
+pub(crate) fn percentile(sorted: &[f64], quantile: f64) -> f64 {
+    let last = sorted.len().saturating_sub(1);
+    let index = ((last as f64 * quantile).ceil() as usize).min(last);
+    sorted.get(index).copied().unwrap_or_default()
+}
+
 /// Seed of every FNV-1a hash in rqlens.
 pub(crate) const FNV_SEED: u64 = 1469598103934665603;
 

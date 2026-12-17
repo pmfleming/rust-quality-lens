@@ -1,5 +1,5 @@
 use super::{
-    RULE, UNIT, binding,
+    Projection, RULE, UNIT, binding,
     model::{Binding, Config, Decision, Manifest, Record, Requirement, ReviewerKind},
     requirement_digest, rubric, rubric_digest,
 };
@@ -8,11 +8,6 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
-pub(crate) struct Projection {
-    pub evidence: Value,
-    pub findings: Vec<Value>,
-    pub unavailable: Option<String>,
-}
 struct State {
     name: &'static str,
     qualified: bool,

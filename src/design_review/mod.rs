@@ -6,7 +6,6 @@ mod schema;
 use crate::{config::LensConfig, util::stable_hash};
 use anyhow::{Context, Result};
 use clap::ValueEnum;
-pub(crate) use evaluate::Projection;
 pub(crate) use model::Config;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -32,6 +31,12 @@ pub(super) fn requirement_digest(requirement: &model::Requirement) -> String {
 }
 pub(crate) fn config_schema() -> Value {
     schema::config()
+}
+/// What [`evaluate()`] decides: evidence, findings, and why it could not, if so.
+pub(crate) struct Projection {
+    pub evidence: Value,
+    pub findings: Vec<Value>,
+    pub unavailable: Option<String>,
 }
 pub(crate) fn evaluate(config: &LensConfig) -> Projection {
     let mut projection = evaluate::evaluate(

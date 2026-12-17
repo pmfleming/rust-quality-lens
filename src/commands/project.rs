@@ -48,11 +48,10 @@ fn verify(config: &LensConfig, slow: bool, reuse: bool) -> Result<()> {
         reuse,
         coverage_tests: true,
     };
-    let mut measured = measure::run(&[MeasureTool::Practices], config.clone(), options)?;
+    let mut snapshot = measure::run(&[MeasureTool::Practices], config.clone(), options)?;
     if slow {
-        measured = measure::run(&[MeasureTool::SlowPractices], config.clone(), options)?;
+        snapshot = measure::run(&[MeasureTool::SlowPractices], config.clone(), options)?;
     }
-    let snapshot = measured.snapshot;
     // Evidence is judged against the last measurement's snapshot; publishing
     // adoption checks the inputs still match it, so nothing read in between
     // can be stale. Read evidence in its own scope: publishing adoption opens

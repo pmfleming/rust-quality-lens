@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 
 use crate::command_runner::CommandOutcome;
 use crate::config::LensConfig;
-use crate::measurement::InputSnapshot;
 use crate::store::Transaction;
 use capture::{ProjectRef, capture};
 use schema::{Run, RunCommand, RunInputChange, RunPhase, RunPolicy, Step};
@@ -189,21 +188,20 @@ fn recording() -> bool {
         .is_some_and(|recorder| recorder.sender.lock().is_ok_and(|sender| sender.is_some()))
 }
 
-/// Captures what `tool` just inserted into `transaction`; it is recorded as
-/// project state only if the transaction commits.
+/// Captures what `tool` just inserted into `transaction`, measured from the
+/// inputs `fingerprint` describes; it is recorded as project state only if
+/// the transaction commits.
 pub(crate) fn published(
     transaction: &Transaction<'_>,
     config: &LensConfig,
-    snapshot: &InputSnapshot,
+    fingerprint: &Value,
     tool: &str,
 ) {
     if !recording() {
         return;
     }
     let _capturing = phase("history-capture");
-    let source_digest = snapshot.fingerprint["source_digest"]
-        .as_str()
-        .map(str::to_string);
+    let source_digest = fingerprint["source_digest"].as_str().map(str::to_string);
     send(match capture(transaction, config, source_digest, tool) {
         Ok(staged) => Message::Staged(Box::new(staged)),
         Err(error) => Message::Problem(format!("capturing {tool} for run history: {error:#}")),

@@ -18,19 +18,19 @@ pub(super) struct Options {
 
 /// Measures the tools `requested` selects ([`MeasureTool::selection`]) from
 /// one input snapshot, publishing them group by group as each passes its
-/// check and reusing what `options` allows ([`measure`]). Returns the run's
-/// context, whose snapshot the last check found current.
+/// check and reusing what `options` allows ([`measure`]). Returns the input
+/// snapshot the last check found current.
 pub(super) fn run(
     requested: &[MeasureTool],
     config: LensConfig,
     options: Options,
-) -> Result<RunContext> {
+) -> Result<InputSnapshot> {
     let tools = MeasureTool::selection(requested);
     let store = Store::open(&config.output_dir)?;
     let snapshot = InputSnapshot::capture(&config);
     let context = measure(&store, &config, snapshot, &tools, options)?;
     println!("Evidence written to {}", store.path().display());
-    Ok(context)
+    Ok(context.snapshot)
 }
 
 /// Measures `tools` on the inputs of `snapshot` into `store`, one
@@ -171,7 +171,7 @@ fn measure_tool(
     transaction.take_reads();
     let produced = producers::produce_measurement(tool, config, context, transaction)?;
     let reads = transaction.take_reads();
-    let publication = Publication::from_produced(tool, config, context, produced)?;
+    let publication = Publication::from_produced(tool, &config.project_root, context, produced)?;
     publish_in(transaction, config, &context.snapshot, &publication)?;
     reuse.record(transaction, tool, reads)?;
     crate::runs::tool_timed(&publication.tool, started.elapsed());

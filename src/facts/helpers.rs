@@ -69,6 +69,22 @@ impl<'a> Extraction<'a> {
         Ok(())
     }
 
+    /// The source facts, from one helper pass that also parses the
+    /// correctness candidates the sources do not already hold, named as the
+    /// correctness set will name them. Each set is annotated on its own.
+    pub(super) fn source_facts(
+        &mut self,
+        source_files: &[PathBuf],
+        candidates: &[String],
+    ) -> Result<Vec<FileFacts>> {
+        let roots = self.config.source_roots.iter().chain(candidates).cloned();
+        let files = crate::util::iter_rust_files(&roots.collect::<Vec<_>>());
+        let mut extracting = crate::runs::phase("source-facts");
+        extracting.detail(format!("{} files", files.len()));
+        self.extract(&files)?;
+        self.annotated(source_files)
+    }
+
     /// The facts of `files`, in order, annotated as one set; extracts any
     /// file not extracted yet.
     pub(super) fn annotated(&mut self, files: &[PathBuf]) -> Result<Vec<FileFacts>> {
