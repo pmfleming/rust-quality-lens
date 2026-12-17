@@ -62,6 +62,37 @@ id = "msrv"
 toolchain = "msrv"
 operation = "test"
 
+# Modules shared on purpose that depend on little themselves: their users are
+# excused in the mean-locality limit, and each entry warns on every run
+# (docs/limits.md, "Shared modules").
+[[limits.shared_modules]]
+module = "rust-quality-lens::rqlens::util"
+reason = "Leaf helpers with no dependencies of their own: how a path is spelt (normalize_slashes, project_relative_path, absolutize), the stable digest (stable_hash, fnv1a) and round2, shared so that every producer names files, digests inputs and rounds scores the same way."
+
+[[limits.shared_modules]]
+module = "rust-quality-lens::rqlens::store"
+reason = "The embedded Turso store behind lens.db: each evidence table is a row struct with a one-line Table impl, so the schema modules and every module that writes or reads evidence use it; a leaf by the storage-is-a-leaf rule, depending only on schema, runs and util."
+
+[[limits.shared_modules]]
+module = "rust-quality-lens::rqlens::command_runner"
+reason = "Bounded execution of external commands (cargo, git, rustc, rustdoc, the fact helpers): timeouts, output limits, process-group cleanup and the recorded outcome are decided here once, so modules that run a tool describe the command instead of managing the process."
+
+[[limits.shared_modules]]
+module = "rust-quality-lens::rqlens::measurement::snapshot"
+reason = "InputSnapshot: the input fingerprint and toolchain a measurement was taken from, and the check that the inputs did not change while it ran; producers, publishing and run history read it so that evidence names exactly the inputs it describes."
+
+[[limits.shared_modules]]
+module = "rust-quality-lens::rqlens::config::verification"
+reason = "The [verification] section: the Cargo scope, features, lockfile and timeout from which verify, enforce and every tool that runs Cargo build their arguments, so that all of them measure the same workspace and features; it depends only on lint_profiles."
+
+[[limits.shared_modules]]
+module = "rust-quality-lens::rqlens::schema"
+reason = "Every evidence table declared once (TABLES), with the rows all tools share (Artifact, ArtifactGap, Finding, PracticeCheck, the policy and adoption rows) and the artifact header, so that writers and readers of lens.db agree on one declaration."
+
+[[limits.shared_modules]]
+module = "rust-quality-lens::rqlens::evidence"
+reason = "Current evidence read back from lens.db and judged per tool as missing, stale, partial or available, so that check, policy, limits, SARIF and the testing policy apply one availability rule before reading rows."
+
 # Layering: storage and schema are leaves; producers measure, they do not
 # decide; policy and reports read evidence, they do not measure.
 [[architecture.rules]]
