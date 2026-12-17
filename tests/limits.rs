@@ -189,3 +189,107 @@ fn inline_tests_warn_above_the_standard_and_block_at_their_own_value() -> Result
     assert!(stderr.contains(line), "{stderr}");
     Ok(())
 }
+
+/// A library whose `util` has 17 users and no dependencies of its own: its
+/// locality is 96.25 (0.75 per user beyond 12) and project code's mean over
+/// 19 modules 99.8.
+fn shared_util(config: &str) -> Result<Project> {
+    let users = (0..17).map(|index| format!("pub mod m{index};\n"));
+    let project = Project::library("shared-fixture", &users.collect::<String>())?;
+    project
+        .append("src/lib.rs", "pub mod util;\n")?
+        .write("src/util.rs", "pub fn one() -> u8 {\n    1\n}\n")?;
+    for index in 0..17 {
+        let body = format!("pub fn f() -> u8 {{\n    crate::util::one() + {index}\n}}\n");
+        project.write(&format!("src/m{index}.rs"), &body)?;
+    }
+    project.config(config)?;
+    Ok(project)
+}
+
+const UTIL: &str = "shared-fixture::shared_fixture::util";
+
+fn sharing(module: &str) -> String {
+    format!(
+        "[limits]\nmin_mean_module_locality_score = 99.9\n[[limits.shared_modules]]\nmodule = '{module}'\nreason = 'The one helper every module calls.'\n"
+    )
+}
+
+/// The limits that fail the gate. (Without identity resolution, locality
+/// evidence is partial, which fails `check --fail-on limits` on its own.)
+fn blocking(report: &Value) -> Vec<&str> {
+    let rows = report["metric_limits"]["blocking"].as_array().into_iter();
+    rows.flatten()
+        .filter_map(|row| row["limit"].as_str())
+        .collect()
+}
+
+#[test]
+fn a_named_shared_module_counts_as_100_in_the_mean_and_warns() -> Result<()> {
+    let project = shared_util("[limits]\nmin_mean_module_locality_score = 99.9\n")?;
+    measure(&project)?;
+    let (_, report, stderr) = check(&project)?;
+    assert_eq!(blocking(&report), ["min_mean_module_locality_score"]);
+    let mean = evaluation(&report, "min_mean_module_locality_score");
+    assert_eq!(mean["observed"], 99.8);
+    assert!(mean.get("relief").is_none(), "{mean:#}");
+    assert!(
+        stderr.contains("limits: soft_min_module_locality_score (project code, soft, at least 97): modules beyond it: 1; worst src/util.rs at 96.25"),
+        "{stderr}"
+    );
+
+    // Named as shared, `util` counts as 100: the mean passes, and both
+    // means and the acceptance are reported instead of the module's warning.
+    project.config(&sharing(UTIL))?;
+    measure(&project)?;
+    let (_, report, stderr) = check(&project)?;
+    assert!(blocking(&report).is_empty(), "{report:#}");
+    let mean = evaluation(&report, "min_mean_module_locality_score");
+    assert_eq!(mean["observed"], 100.0);
+    assert_eq!(
+        mean["relief"],
+        serde_json::json!({"measured": 99.8, "judged": 100.0, "accepted": 1, "excused": 3.75})
+    );
+    let entry = &report["metric_limits"]["shared_modules"][0];
+    assert_eq!(
+        (entry["state"].as_str(), entry["users"].as_u64()),
+        (Some("applied"), Some(17))
+    );
+    for line in [
+        "limits: min_mean_module_locality_score (project code) judged at 100 with 1 shared module accepted, 3.75 points excused; measured 99.8",
+        "limits: locality accepts shared-fixture::shared_fixture::util as a shared module (17 users, 3.75 points excused): The one helper every module calls.",
+    ] {
+        assert!(stderr.contains(line), "missing {line:?} in {stderr}");
+    }
+    assert!(
+        !stderr.contains("soft_min_module_locality_score"),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+/// The measured score is unchanged; a name no module has excuses nothing
+/// and says so; and the previous commit is compared whether it or the
+/// current config names shared modules.
+#[test]
+fn a_shared_module_changes_no_measurement_and_a_wrong_name_excuses_nothing() -> Result<()> {
+    let project = shared_util(&sharing(UTIL))?;
+    project.commit_all("shared")?;
+    measure(&project)?;
+    let util = project.row("SELECT locality_score FROM locality WHERE path LIKE '%src/util.rs'")?;
+    assert_eq!(util["locality_score"], 96.25);
+
+    project.config(&sharing("shared-fixture::shared_fixture::utils"))?;
+    measure(&project)?;
+    let (_, report, stderr) = check(&project)?;
+    assert_eq!(blocking(&report), ["min_mean_module_locality_score"]);
+    assert!(
+        stderr.contains("limits: locality cannot accept shared-fixture::shared_fixture::utils as a shared module: it names no measured module (renamed, removed or a typo)"),
+        "{stderr}"
+    );
+    let previous = &report["metric_limits"]["previous_commit"];
+    assert_eq!(previous["revision"], "HEAD");
+    assert!(previous.get("reason").is_none(), "{previous:#}");
+    assert!(!stderr.contains("softened"), "{stderr}");
+    Ok(())
+}

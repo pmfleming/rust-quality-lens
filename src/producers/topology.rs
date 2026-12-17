@@ -9,7 +9,7 @@ pub(super) fn locality(context: &RunContext) -> Produced {
     per_module(
         context,
         |module, identity, (outbound, inbound), components| {
-            let outbound_free = if module.is_entrypoint { 8 } else { 5 };
+            let outbound_free = Locality::outbound_allowance(module.is_entrypoint);
             let outbound_excess = outbound.saturating_sub(outbound_free);
             let inbound_excess = inbound.saturating_sub(12);
             let risk = ((outbound_excess * 3) as f64 + inbound_excess as f64 * 0.75).min(100.0);

@@ -1,14 +1,17 @@
 //! The lines `verify`, `check` and `enforce` print about limits: one per
 //! limit and class beyond it, what blocks first; one per reason some limits
-//! could not be judged; one per softened limit.
+//! could not be judged; one per softened limit; one per class whose mean
+//! locality accepted shared modules raised, and one per shared module named.
 use std::collections::BTreeMap;
 
+use super::shared::Acceptance;
 use super::{Evaluation, Report, Softening, Status, Strength};
 
 impl Report {
     /// One line per exceeded limit and class (those that fail a gate
-    /// first), per reason some limits could not be judged, and per softened
-    /// limit.
+    /// first), per reason some limits could not be judged, per softened
+    /// limit, per mean raised by accepted shared modules, and per shared
+    /// module named.
     pub(crate) fn warnings(&self) -> Vec<String> {
         let exceeded = self
             .evaluations
@@ -42,6 +45,8 @@ impl Report {
                 .iter()
                 .map(|softening| self.softened_line(softening)),
         );
+        lines.extend(self.evaluations.iter().filter_map(relief_line));
+        lines.extend(self.shared_modules.iter().map(Acceptance::line));
         lines
     }
 
@@ -120,4 +125,23 @@ fn exceeded_line(evaluation: &Evaluation) -> String {
         ),
         [] => format!("{head}: exceeded"),
     }
+}
+
+/// The line about a mean that accepted shared modules raised, if any.
+fn relief_line(evaluation: &Evaluation) -> Option<String> {
+    let relief = evaluation.relief.as_ref()?;
+    let modules = if relief.accepted == 1 {
+        "module"
+    } else {
+        "modules"
+    };
+    Some(format!(
+        "limits: {} ({}) judged at {} with {} shared {modules} accepted, {} points excused; measured {}",
+        evaluation.limit,
+        evaluation.class.label(),
+        relief.judged,
+        relief.accepted,
+        relief.excused,
+        relief.measured
+    ))
 }

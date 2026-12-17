@@ -103,8 +103,10 @@ The project-wide limits are computed per class:
   ([dependency edges](measurement-upgrades.md#dependency-edges-graph-model-2))
   sees them, so modules have more dependencies and locality is lower on
   every project for the same code; on this repository project code's mean
-  fell from 97.06 to 95.81, below the standard. The limit is unchanged;
-  whether to recalibrate it is open.
+  fell from 97.06 to 95.81, below the standard. The standard stays 97. A
+  module shared on purpose that depends on little itself is not the spread
+  the limit exists to catch: a project may name it, visibly, in
+  [shared modules](#shared-modules) instead.
 
 ## Strong and soft limits
 
@@ -173,6 +175,61 @@ Softening never fails a command by itself. The comparison is skipped, with
 the reason in the report, when the config is not in Git or the previous
 commit is unavailable (for example a shallow clone).
 
+## Shared modules
+
+A module's locality score is 100 minus 3 points for each dependency of its
+own beyond its allowance (5, or 8 for an entry point) and 0.75 for each user
+beyond 12. A module that many others use on purpose, such as a module of
+helpers or of configuration types, loses points for its users alone. A
+project may name such modules:
+
+```toml
+[[limits.shared_modules]]
+module = "rust-quality-lens::rqlens::util"
+reason = "Path and rounding helpers with no dependencies of their own."
+```
+
+**Rule.** A named module that has no dependencies of its own beyond its
+allowance (its `outbound_dependencies` in the `locality` table are at most
+5, or 8 for an entry point), and whose score is below the per-module limit
+of its class, counts as 100 in its class's `min_mean_module_locality_score`
+and is not reported under `soft_min_module_locality_score`. Any other named
+module counts in full. Nothing is excused for a module's own dependencies.
+
+- `module` is the module's id exactly as the `locality` table's `module_id`
+  gives it (the identifiers `[[architecture.rules]]` patterns match), one
+  module per entry, no wildcards. `reason` says why it is shared on purpose.
+  Both are required and not blank; unknown keys and a module named twice
+  are rejected when the config loads.
+- The measurement does not change: `locality`, `score_component` and every
+  other table keep the measured scores. Only the limits judge differently.
+- An entry applies to a module of any class, in that class's mean. There is
+  no cap on the number of entries or on the points excused.
+- Missing, stale or partial locality evidence is handled as without
+  entries: missing or stale evidence fails the gate and no entry is judged,
+  and partial evidence fails `check --fail-on limits` as an input. Entries
+  add no new way to pass.
+- Entries are not compared with the previous commit; each one warns on
+  every run instead.
+
+`verify`, `check` and `enforce` print one line per entry, in the order
+written, in one of four states, and one line per class whose mean an
+accepted module raised, with the mean the limit was judged on and the
+measured one. Like softening, none of these fails a command by itself:
+
+```text
+limits: min_mean_module_locality_score (project code) judged at 96.12 with 1 shared module accepted, 53.25 points excused; measured 95.85
+limits: locality accepts rust-quality-lens::rqlens::util as a shared module (83 users, 53.25 points excused): Path and rounding helpers with no dependencies of their own.
+limits: locality refuses rust-quality-lens::rqlens::config as a shared module: it has 8 dependencies of its own where 5 are allowed, so it counts in full
+limits: locality does not need rust-quality-lens::rqlens::tool as a shared module: its score 97.75 already meets the per-module standard 97, so nothing is excused and the entry can be removed
+limits: locality cannot accept rust-quality-lens::rqlens::utils as a shared module: it names no measured module (renamed, removed or a typo)
+```
+
+A module whose score already meets its class's per-module limit
+(`soft_min_module_locality_score`, as the project set it) is *not needed*
+even when it qualifies: nothing is excused for it. The points excused for an
+accepted module are 100 minus its measured score.
+
 ## Warnings on every run
 
 `verify`, `check` and `enforce` print one line per limit and class beyond it,
@@ -205,10 +262,19 @@ limits: soft_max_function_halstead_effort (external tests, soft, at most 50000):
 - `metric_limits.softened` (each with its `class`) and
   `metric_limits.previous_commit`: softened limits and the commit compared
   with;
+- `metric_limits.shared_modules`, present when the config names any: per
+  entry the `module`, `reason` and `state` (`applied`, `refused`,
+  `not_needed` or `unmeasured`), the points `excused`, and for a measured
+  module its `class`, measured `score`, `users`, `dependencies` of its own,
+  their `allowance` and the per-module `standard` of its class. An
+  evaluation of `min_mean_module_locality_score` whose mean an accepted
+  module raised has `relief`: the `measured` mean, the `judged` one (also its
+  `observed`), how many modules were `accepted` and the points `excused`;
 - `limit_warnings`: the lines printed on stderr.
 
 Compared with earlier versions, `evaluations` has three entries per limit
 instead of one; the project-code entry keeps the earlier fields and meaning,
 and `standard` and `value` are `null` only on test-class entries that never
 block. Run history keeps each evaluation in `run_limit`
-([run history](run-history.md)).
+([run history](run-history.md)), with the measured mean, the modules
+accepted and the points excused where shared modules raised a mean.

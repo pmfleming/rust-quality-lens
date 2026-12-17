@@ -143,7 +143,11 @@ inline tests, external tests) on a sliding scale. Project code blocks at the
 standard; inline tests warn above it and block at 1.5 times the per-function
 standards; external tests warn and block only on file size. Test-class
 breaches are printed as warnings on every run, so test debt stays visible
-without pushing projects to stop measuring their tests.
+without pushing projects to stop measuring their tests. A module a project
+names as [shared on purpose](limits.md#shared-modules) counts as 100 in its
+class's mean module locality if it has no dependencies of its own beyond its
+allowance; its measured locality is unchanged, and the entry warns on every
+run.
 
 ## Confidence and freshness
 

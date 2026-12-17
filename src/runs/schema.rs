@@ -218,6 +218,12 @@ pub(crate) struct RunLimit {
     pub(crate) blocking: i64,
     /// The worst subject beyond the warning value.
     pub(crate) worst: Option<String>,
+    /// The measured mean module locality, when accepted shared modules
+    /// raised the mean judged (`observed`); empty otherwise.
+    pub(crate) measured: Option<f64>,
+    /// How many shared modules were accepted, and the points excused.
+    pub(crate) shared_modules: Option<i64>,
+    pub(crate) excused: Option<f64>,
 }
 
 impl Record for RunLimit {

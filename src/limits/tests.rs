@@ -359,6 +359,18 @@ fn previous_limits_are_read_from_the_config_text() -> Result<()> {
         Config::default()
     );
     assert!(limits_from_toml("[limits\n").is_err());
+    // Shared modules are not compared, whether either config names them or
+    // the previous one's list is malformed.
+    let shared = limits_from_toml(
+        "[limits]\nmax_file_source_lines = 500\n[[limits.shared_modules]]\nmodule = 'a'\nreason = 'r'\nextra = 1\n",
+    )
+    .map_err(anyhow::Error::msg)?;
+    let current = config(&[("max_file_source_lines", 500.0)]);
+    assert_eq!(shared, current);
+    let malformed = limits_from_toml("[limits]\nshared_modules = 3\n");
+    assert_eq!(malformed.map_err(anyhow::Error::msg)?, Config::default());
+    let current = current.sharing(&[("a", "r")]);
+    assert!(softenings(&current, Some(&shared)).is_empty());
     Ok(())
 }
 

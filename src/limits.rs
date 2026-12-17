@@ -8,7 +8,8 @@
 //! Project code fails `enforce` and `check --fail-on limits` beyond a strong
 //! limit. Inline tests warn beyond the standard and fail only beyond their
 //! own, looser value; external tests warn, and fail only on file size. Soft
-//! limits only warn.
+//! limits only warn. Modules a project names as shared on purpose may count
+//! as 100 in their class's mean locality; each one warns.
 use crate::config::LensConfig;
 use crate::evidence::Evidence;
 use crate::facts::CodeClass;
@@ -20,11 +21,13 @@ mod history;
 mod lines;
 mod measurements;
 mod previous;
+mod shared;
 #[cfg(test)]
 mod tests;
 pub(crate) use config::{Config, config_schema};
 use config::{Softening, softenings};
 use measurements::{Measurements, Observation, Observed};
+use shared::Acceptance;
 
 /// Whether exceeding a limit can fail a gate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -322,6 +325,10 @@ pub(crate) struct Evaluation {
     pub(crate) blocking: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reason: Option<String>,
+    /// The measured and the judged mean, when accepted shared modules
+    /// raised the mean locality judged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) relief: Option<Relief>,
     #[serde(skip)]
     subjects: &'static str,
 }
@@ -332,6 +339,19 @@ impl Evaluation {
     pub(crate) fn blocks(&self) -> bool {
         self.blocking_value.is_some() && (self.blocking > 0 || self.status == Status::Incomplete)
     }
+}
+
+/// A class's mean locality with its accepted shared modules counted as 100.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Relief {
+    /// The mean of the measured scores.
+    pub(crate) measured: f64,
+    /// The mean the limit was judged on.
+    pub(crate) judged: f64,
+    /// Modules whose acceptance applied.
+    pub(crate) accepted: usize,
+    /// The points their scores fell short of 100, together.
+    pub(crate) excused: f64,
 }
 
 /// Subjects of one limit and class beyond it, for the report's summary.
@@ -346,7 +366,7 @@ pub(crate) struct Summary {
 }
 
 /// Every limit's evaluation per class, what blocks and what only warns, and
-/// every softened limit.
+/// every softened limit and judged shared module.
 #[derive(Debug, Serialize)]
 pub(crate) struct Report {
     pub(crate) evaluations: Vec<Evaluation>,
@@ -358,6 +378,9 @@ pub(crate) struct Report {
     pub(crate) warning: Vec<Summary>,
     pub(crate) softened: Vec<Softening>,
     pub(crate) previous_commit: previous::Comparison,
+    /// `[[limits.shared_modules]]`, each judged.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) shared_modules: Vec<Acceptance>,
 }
 
 impl Report {
@@ -388,6 +411,7 @@ impl Report {
             evaluations,
             softened,
             previous_commit,
+            shared_modules: Vec::new(),
         }
     }
 
@@ -397,22 +421,32 @@ impl Report {
     }
 }
 
-/// Judges every limit per class against current evidence, compares the
-/// project's limits with the standard and with the config's previous
-/// commit, and records the results in run history.
+/// Judges the project's shared modules and every limit per class against
+/// current evidence, compares the project's limits with the standard and
+/// with the config's previous commit, and records the results in run
+/// history.
 pub(crate) fn evaluate(config: &LensConfig, evidence: &Evidence) -> Report {
-    let measurements = Measurements::load(evidence);
+    let mut measurements = Measurements::load(evidence);
+    let shared_modules = shared::judge(&config.limits, &measurements.modules());
+    measurements.accept(shared::applied(&shared_modules));
     let evaluations = STANDARD
         .iter()
         .flat_map(|limit| CodeClass::ALL.map(|class| (limit, class)))
         .map(|(limit, class)| {
             let observation = measurements.observe(limit.metric, class, &config.project_root);
-            judge(limit, class, &config.limits, observation)
+            let mut evaluation = judge(limit, class, &config.limits, observation);
+            if limit.metric == Metric::MeanModuleLocality {
+                evaluation.relief = measurements.relief(class);
+            }
+            evaluation
         })
         .collect();
     let previous_commit = previous::compare(config.config_file.as_deref());
     let softened = softenings(&config.limits, previous_commit.limits.as_ref());
-    let report = Report::new(evaluations, softened, previous_commit);
+    let report = Report {
+        shared_modules,
+        ..Report::new(evaluations, softened, previous_commit)
+    };
     history::record(config, &report);
     report
 }
@@ -436,6 +470,7 @@ fn unjudged(limit: &'static Limit, class: CodeClass, config: &Config) -> Evaluat
         violations: Vec::new(),
         blocking: 0,
         reason: None,
+        relief: None,
         subjects: limit.metric.subjects(),
     }
 }

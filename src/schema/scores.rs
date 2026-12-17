@@ -219,6 +219,14 @@ impl Table for Locality {
     const NAME: &'static str = "locality";
 }
 
+impl Locality {
+    /// How many dependencies of its own a module has before each one costs
+    /// locality: 5, or 8 for an entry point.
+    pub(crate) const fn outbound_allowance(is_entrypoint: bool) -> usize {
+        if is_entrypoint { 8 } else { 5 }
+    }
+}
+
 /// Observed reuse of one module (leverage model v3) and the legacy pressure
 /// complement.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

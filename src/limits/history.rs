@@ -19,6 +19,12 @@ pub(super) fn record(config: &LensConfig, report: &Report) {
         exceeded: i64::try_from(evaluation.violations.len()).unwrap_or(i64::MAX),
         blocking: i64::try_from(evaluation.blocking).unwrap_or(i64::MAX),
         worst: evaluation.violations.first().map(|row| row.subject.clone()),
+        measured: evaluation.relief.as_ref().map(|relief| relief.measured),
+        shared_modules: evaluation
+            .relief
+            .as_ref()
+            .map(|relief| i64::try_from(relief.accepted).unwrap_or(i64::MAX)),
+        excused: evaluation.relief.as_ref().map(|relief| relief.excused),
         ..RunLimit::default()
     });
     crate::runs::limit_results(config, rows.collect());

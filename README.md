@@ -279,7 +279,10 @@ code blocks at the standard, inline tests (`#[test]` functions and
 `#[cfg(test)]` code) warn above it and block at 1.5 times the per-function
 standards, and external tests (`tests/`, `benches/`, `examples/`) warn and
 block only on file size. `[limits.inline_tests]` and `[limits.external_tests]`
-set those classes' values. See [Metric limits](docs/limits.md).
+set those classes' values. `[[limits.shared_modules]]` names modules shared on
+purpose: one with no dependencies of its own beyond its allowance counts as
+100 in its class's mean module locality, and every entry warns on every run.
+See [Metric limits](docs/limits.md).
 
 Stable per-rule limits prevent finding-count regressions:
 

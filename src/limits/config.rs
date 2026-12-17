@@ -1,22 +1,33 @@
 //! `[limits]`: the project's values for the limits it overrides. Its keys
 //! are project-code limits; `[limits.inline_tests]` and
-//! `[limits.external_tests]` take the same keys for those classes.
+//! `[limits.external_tests]` take the same keys for those classes, and
+//! `[[limits.shared_modules]]` names modules shared on purpose.
 use anyhow::{Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+use super::shared::{self, SharedModule};
 use super::{Limit, STANDARD, Strength, find};
 use crate::facts::CodeClass;
 
-/// The values a project set, per class of code.
+/// The values a project set, per class of code, and its shared modules.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Config([BTreeMap<String, f64>; 3]);
+pub(crate) struct Config {
+    values: [BTreeMap<String, f64>; 3],
+    shared: Vec<SharedModule>,
+}
 
 impl<'de> Deserialize<'de> for Config {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let table = BTreeMap::<String, toml::Value>::deserialize(deserializer)?;
-        Self::from_entries(table.iter(), true).map_err(serde::de::Error::custom)
+        let mut table = BTreeMap::<String, toml::Value>::deserialize(deserializer)?;
+        let shared = table.remove(shared::KEY).map(shared::parse).transpose();
+        let shared = shared.map_err(serde::de::Error::custom)?;
+        let config = Self::from_entries(table.iter(), true).map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            shared: shared.unwrap_or_default(),
+            ..config
+        })
     }
 }
 
@@ -32,7 +43,9 @@ impl Config {
     /// The values of a `[limits]` table. `strict` rejects tables that name no
     /// test class and values that are not numbers; otherwise they, and
     /// limits this binary does not know, are skipped: an earlier rqlens may
-    /// have had other limits.
+    /// have had other limits. Shared modules are not read here: they are not
+    /// compared with the previous commit, and an earlier rqlens skips them
+    /// as a value that is not a number.
     pub(super) fn from_entries<'a>(
         entries: impl Iterator<Item = (&'a String, &'a toml::Value)>,
         strict: bool,
@@ -72,7 +85,7 @@ impl Config {
             .or_else(|| value.as_integer().map(|value| value as f64));
         match number {
             Some(number) if strict || find(id).is_some() => {
-                self.0[class as usize].insert(id.to_string(), number);
+                self.values[class as usize].insert(id.to_string(), number);
                 Ok(())
             }
             None if strict => Err(format!("{} must be a number", key(class, id))),
@@ -82,7 +95,7 @@ impl Config {
 
     pub(crate) fn validate(&self) -> Result<()> {
         for class in CodeClass::ALL {
-            for (id, value) in &self.0[class as usize] {
+            for (id, value) in &self.values[class as usize] {
                 let Some(limit) = find(id) else {
                     let known = STANDARD.iter().map(|limit| limit.id).collect::<Vec<_>>();
                     bail!(
@@ -103,12 +116,17 @@ impl Config {
                 }
             }
         }
-        Ok(())
+        shared::validate(&self.shared)
+    }
+
+    /// `[[limits.shared_modules]]`, in the order written.
+    pub(crate) fn shared_modules(&self) -> &[SharedModule] {
+        &self.shared
     }
 
     /// The project's value of limit `id` for `class`, if it set one.
     pub(crate) fn configured(&self, class: CodeClass, id: &str) -> Option<f64> {
-        self.0[class as usize].get(id).copied()
+        self.values[class as usize].get(id).copied()
     }
 
     /// The value that applies to `limit` for `class`: the project's, or the
@@ -122,9 +140,21 @@ impl Config {
     pub(super) fn of(entries: &[(CodeClass, &str, f64)]) -> Self {
         let mut config = Self::default();
         for (class, id, value) in entries {
-            config.0[*class as usize].insert((*id).to_string(), *value);
+            config.values[*class as usize].insert((*id).to_string(), *value);
         }
         config
+    }
+
+    #[cfg(test)]
+    pub(super) fn sharing(self, modules: &[(&str, &str)]) -> Self {
+        let shared = modules.iter().map(|(module, reason)| SharedModule {
+            module: (*module).into(),
+            reason: (*reason).into(),
+        });
+        Self {
+            shared: shared.collect(),
+            ..self
+        }
     }
 }
 
@@ -183,9 +213,10 @@ pub(crate) fn config_schema() -> Value {
         });
         properties.insert(class.as_str().to_string(), schema);
     }
+    properties.insert(shared::KEY.into(), shared::schema());
     json!({
         "type": "object", "additionalProperties": false, "properties": properties,
-        "description": "Overrides of the rqlens standard metric limits; the top-level keys are project code's. Projects should tighten them over time; a limit looser than its class's standard or than in the config's previous commit is reported as softened."
+        "description": "Overrides of the rqlens standard metric limits; the top-level keys are project code's. Projects should tighten them over time; a limit looser than its class's standard or than in the config's previous commit is reported as softened, and every shared module named warns."
     })
 }
 
