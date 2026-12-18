@@ -186,12 +186,28 @@ impl FileChanges {
             names.push(format!("and {} more", total - listed.len()));
         }
         format!(
-            "; changed files ({} added, {} removed, {} modified): {}",
+            "; changed files ({} added, {} removed, {} modified): {}{}",
             self.added.len(),
             self.removed.len(),
             self.modified.len(),
-            names.join(", ")
+            names.join(", "),
+            self.lockfile_note()
         )
+    }
+
+    /// For added `Cargo.lock` files, that the run's own Cargo probably wrote
+    /// them and that the next run starts with them: rqlens writes those of
+    /// local path packages before its snapshot, but a package resolved only
+    /// later (another project, dependencies missing offline) may get one
+    /// from Cargo or rust-analyzer mid-run.
+    fn lockfile_note(&self) -> &'static str {
+        let lockfile = |path: &String| path == "Cargo.lock" || path.ends_with("/Cargo.lock");
+        if self.added.iter().any(lockfile) {
+            "; an added Cargo.lock is most likely a lockfile Cargo wrote during this run for a \
+             package that had none, and running again will find it in place"
+        } else {
+            ""
+        }
     }
 }
 
@@ -283,5 +299,24 @@ mod tests {
         );
         assert!(described.ends_with(", and 7 more"), "{described}");
         assert_eq!(FileChanges::default().describe(), "");
+    }
+
+    #[test]
+    fn an_added_lockfile_is_named_as_one_the_run_wrote() {
+        let lockfile = FileChanges {
+            added: vec!["crates/dep/Cargo.lock".into()],
+            ..FileChanges::default()
+        };
+        let described = lockfile.describe();
+        assert!(
+            described.ends_with("running again will find it in place"),
+            "{described}"
+        );
+        let source = FileChanges {
+            added: vec!["src/Cargo.lock.rs".into()],
+            modified: vec!["Cargo.lock".into()],
+            ..FileChanges::default()
+        };
+        assert!(!source.describe().contains("running again"));
     }
 }

@@ -12,6 +12,19 @@ when it was read with the flags they would pass (default features offline for
 the MSRV check, `--all-features` for semantic identity); otherwise they run
 their own `cargo metadata`.
 
+Local path packages get their lockfile here too. A package inside the
+project that the project depends on by path but that is no member of any
+workspace the metadata describes (Scratchpad's `crates/egui_phosphor` and
+three others, whose `Cargo.lock` is ignored by Git) is linked to
+rust-analyzer as a Cargo project of its own, and the `cargo metadata` and
+`cargo rustc --print cfg` rust-analyzer runs there write its `Cargo.lock`
+during the run: a new input, so a fresh checkout's first run stopped with
+`added crates/egui_phosphor/Cargo.lock`. Configuration loading now runs that
+same `cargo metadata` (resolving, `--offline` in semantic offline mode,
+never `--locked`) in each such package that has no `Cargo.lock` beside its
+manifest, before any snapshot. It creates a missing lockfile and leaves an
+existing one as it is; a package Cargo cannot resolve keeps none.
+
 A command that only labels or enables evidence (a probe such as
 `rust-analyzer --version`, `rustc --print cfg`, `git rev-parse`,
 `cargo --version`, `cargo llvm-cov --version`, `time --version`, or the
@@ -83,7 +96,11 @@ checkpoints cannot be detected by these checkpoints.
 The snapshot also keeps each source and helper input file's own content
 digest, so a failed check names what changed: the checkpoint that found it,
 the changed fingerprint components, and the added, removed and modified paths
-(the first twenty, then a count of the rest). Run history keeps the same
+(the first twenty, then a count of the rest). When an added file is a
+`Cargo.lock`, the error adds that it is most likely a lockfile Cargo wrote
+during this run for a package that had none (one resolved only later, such
+as another project or a path package offline without its dependencies) and
+that running again will find it in place. Run history keeps the same
 paths in `run_input_change`. A change to Git state, the toolchain or the
 configuration alone names no files. The fingerprint digests and what they
 cover are unchanged.

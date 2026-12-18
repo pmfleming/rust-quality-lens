@@ -14,7 +14,8 @@ mod verification;
 pub(crate) use cargo::{cargo_metadata, helper_metadata, nearest_manifest};
 use cargo::{
     discover_rust_source_roots, local_package_roots, local_workspace_inputs,
-    resolve_fingerprint_input, source_project_metadata, unresolved_paths,
+    prepare_path_package_lockfiles, resolve_fingerprint_input, source_project_metadata,
+    unresolved_paths,
 };
 pub(crate) use history::HistoryConfig;
 pub(crate) use policy::{
@@ -426,6 +427,11 @@ impl LensConfig {
             cargo_metadata.as_ref(),
             identity_offline,
             verification.locked,
+        );
+        prepare_path_package_lockfiles(
+            &project_root,
+            cargo_metadata.iter().chain(&source_metadata),
+            identity_offline,
         );
         let fingerprint_inputs = raw
             .fingerprint_inputs

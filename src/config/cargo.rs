@@ -59,6 +59,55 @@ pub(super) fn source_project_metadata(
         .collect()
 }
 
+/// Writes the `Cargo.lock` that the run would otherwise have Cargo write
+/// mid-measurement, before the input snapshot: one for each local path
+/// package inside `project_root` that is no member of a workspace
+/// `metadata` describes and has no lockfile beside its manifest. Such a
+/// package is linked to rust-analyzer as a Cargo project of its own (see
+/// `semantic::lsp::cargo_projects`), and the `cargo metadata` it runs there
+/// writes the lockfile, an input, so the run failed as changed. This runs
+/// the same command (resolving, offline when `offline`, never `--locked`),
+/// which creates a missing lockfile and leaves an existing one as it is. A
+/// package Cargo cannot resolve keeps no lockfile.
+pub(super) fn prepare_path_package_lockfiles<'a>(
+    project_root: &Path,
+    metadata: impl Iterator<Item = &'a Value> + Clone,
+    offline: bool,
+) {
+    let members = metadata
+        .clone()
+        .flat_map(|metadata| each(&metadata["workspace_members"]))
+        .filter_map(Value::as_str)
+        .collect::<BTreeSet<_>>();
+    let unlocked = metadata
+        .flat_map(|metadata| each(&metadata["packages"]))
+        .filter(|package| package["source"].is_null())
+        .filter(|package| {
+            package["id"]
+                .as_str()
+                .is_some_and(|id| !members.contains(id))
+        })
+        .filter_map(|package| package["manifest_path"].as_str().map(PathBuf::from))
+        .filter(|manifest| manifest.starts_with(project_root))
+        .filter(|manifest| !manifest.with_file_name("Cargo.lock").exists())
+        .collect::<BTreeSet<_>>();
+    for manifest in unlocked {
+        let mut command = Command::new("cargo");
+        command
+            .args(["metadata", "--format-version", "1", "--manifest-path"])
+            .arg(&manifest)
+            .current_dir(manifest.parent().unwrap_or(project_root));
+        if offline {
+            command.arg("--offline");
+        }
+        // Best effort: what Cargo cannot resolve now it cannot write later.
+        let _ = crate::command_runner::checked_output(
+            &mut command,
+            crate::command_runner::DEFAULT_TIMEOUT,
+        );
+    }
+}
+
 pub(super) fn local_package_roots<'a>(
     metadata: impl Iterator<Item = &'a Value>,
 ) -> BTreeSet<String> {

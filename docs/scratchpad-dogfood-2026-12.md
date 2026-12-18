@@ -24,7 +24,7 @@ measurement is no longer where the time goes.
 
 ## Findings
 
-### 1. A fresh checkout always fails its first run (open)
+### 1. A fresh checkout always fails its first run (fixed)
 
 Scratchpad has four path-dependency crates under `crates/` that are not
 workspace members and whose `Cargo.lock` is git-ignored. A child command of
@@ -39,6 +39,10 @@ that Cargo created during the run, for a package whose manifest is unchanged,
 as part of the run rather than a changed input; at least say in the error
 that the added files are lockfiles the run itself produced and that running
 again will work.
+
+Fixed: rust-analyzer's `cargo metadata` in each linked non-member path package
+wrote the lockfile; configuration loading now writes missing ones first, and
+the error names any added `Cargo.lock` as one the run probably wrote.
 
 ### 2. A passed test run is never reused under `nix develop --command` (fixed)
 

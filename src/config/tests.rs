@@ -87,3 +87,54 @@ fn build_macros_reads_false_true_and_heavy() -> anyhow::Result<()> {
     assert!(serde_json::from_value::<BuildMacros>(json!(1)).is_err());
     Ok(())
 }
+
+/// A package depending by path on a package of its own that no workspace
+/// lists and that has no lockfile: loading the configuration writes the
+/// lockfile Cargo would write there during the run, before any snapshot,
+/// so the `cargo metadata` rust-analyzer later runs in that package changes
+/// no input. An existing lockfile is left as it is.
+#[test]
+fn a_path_package_without_a_lockfile_gets_one_before_the_snapshot() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let write = |path: &str, text: &str| -> std::io::Result<()> {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap_or(root.path()))?;
+        std::fs::write(path, text)
+    };
+    let package = |name: &str| format!("[package]\nname = '{name}'\nversion = '0.1.0'\n");
+    write(
+        "Cargo.toml",
+        &format!(
+            "{}[dependencies]\ndep = {{ path = 'crates/dep' }}\nkept = {{ path = 'crates/kept' }}\n",
+            package("root")
+        ),
+    )?;
+    write("src/lib.rs", "pub fn value() -> u8 { dep::one() }\n")?;
+    write("crates/dep/Cargo.toml", &package("dep"))?;
+    write("crates/dep/src/lib.rs", "pub fn one() -> u8 { 1 }\n")?;
+    write("crates/kept/Cargo.toml", &package("kept"))?;
+    write("crates/kept/src/lib.rs", "")?;
+    write("crates/kept/Cargo.lock", "# kept\n")?;
+    write("rqlens.toml", "project_name = 'nested'\n")?;
+    let config = super::LensConfig::load(Some(root.path().join("rqlens.toml")))?;
+    let lockfile = root.path().join("crates/dep/Cargo.lock");
+    assert!(lockfile.is_file(), "written while loading");
+    let kept = std::fs::read_to_string(root.path().join("crates/kept/Cargo.lock"))?;
+    assert_eq!(kept, "# kept\n", "an existing lockfile");
+    let snapshot = crate::measurement::InputSnapshot::capture(&config);
+    let analyzed = std::process::Command::new("cargo")
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--offline",
+            "--manifest-path",
+        ])
+        .arg(root.path().join("crates/dep/Cargo.toml"))
+        .output()?;
+    anyhow::ensure!(
+        analyzed.status.success(),
+        "cargo metadata in the path package"
+    );
+    snapshot.ensure_unchanged(&config, "after rust-analyzer's cargo metadata")
+}
