@@ -37,6 +37,16 @@ explanation must not cause a false positive. String literals containing comment
 text are not comments. Intervening unrelated code must not donate its rationale
 to a later unsafe operation.
 
+Comments are read with `tree-sitter-rust` (0.24.2). A file it cannot parse
+without an error has no comment evidence, and reliability is partial with
+the gap `Rust comment tokenizer unavailable or syntax unsupported; safety
+rationale association is unknown` wherever the file has an unsafe
+operation. Grammar 0.23.2 did not know the Rust 2024 `unsafe extern "…" {
+… }` block, which Windows FFI declarations need, and so rejected
+Scratchpad's `crates/windows_file_watch/src/lib.rs`; 0.24.2 parses it.
+One construct 0.24.2 still rejects is the `safe fn` declaration of an extern
+block (Rust 2024): a file with one stays partial as before.
+
 ## Regression evidence
 
 `tests/native_documentation.rs` checks the published API and reliability artifacts

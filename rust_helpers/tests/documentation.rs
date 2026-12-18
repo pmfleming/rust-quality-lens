@@ -134,3 +134,22 @@ fn containing_expressions_do_not_donate_unrelated_or_detached_comments() -> Resu
     }
     Ok(())
 }
+
+/// An `unsafe extern` block (required in Rust 2024, as in Windows FFI
+/// declarations) leaves the file's comments readable: the comment parser
+/// once rejected the whole file, so no rationale could be associated.
+#[test]
+fn unsafe_extern_blocks_leave_rationales_readable() -> Result {
+    let block = "#[link(name = \"kernel32\")]\nunsafe extern \"system\" {\n    fn GetLastError() -> u32;\n}\n";
+    let call = "unsafe { GetLastError() }";
+    rationale(
+        &format!(
+            "{block}\nfn last() -> u32 {{\n    // SAFETY: GetLastError has no preconditions.\n    {call}\n}}\n"
+        ),
+        true,
+    )?;
+    rationale(
+        &format!("{block}\nfn last() -> u32 {{\n    {call}\n}}\n"),
+        false,
+    )
+}

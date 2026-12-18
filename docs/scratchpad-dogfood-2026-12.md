@@ -157,6 +157,20 @@ external definitions go from 12,362 to 12,371, and a heavy `measure static`
 of the base commit publishes locality, leverage and architecture rules
 complete (43 s with a semantic-cache miss).
 
+### 10. The safety-comment check cannot read the Windows watcher (fixed)
+
+`reliability` is partial with one gap:
+`crates/windows_file_watch/src/lib.rs: Rust comment tokenizer unavailable or
+syntax unsupported; safety rationale association is unknown`. The file is
+ordinary Windows FFI with `SAFETY:` comments on its `unsafe` blocks. The
+comment parser, `tree-sitter-rust` 0.23.2, rejects the whole file because
+of one construct, the Rust 2024 `unsafe extern "system" { ... }` block.
+
+Fixed: the helpers use `tree-sitter-rust` 0.24.2, which parses it.
+Reliability on the base commit is complete, with the same 2,414 findings
+(no rationale was missing). `safe fn` inside an extern block is still
+unsupported by that grammar.
+
 ## After the fixes (2026-12-18, second session)
 
 `rqlens measure static` on two fresh checkouts of Scratchpad (the base commit
