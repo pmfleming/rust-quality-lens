@@ -220,6 +220,32 @@ hotspots, clones, escape hatches and test quality are complete; locality,
 leverage and the map remain partial for one reason: 24 dependency references
 rust-analyzer did not resolve.
 
+## Full gate after the fixes (2026-12-18, third session)
+
+`rqlens enforce` on Scratchpad after its test suite was made faster (157 s to
+30 s; one test lock serialised 223 tests) and with the fixes above:
+
+| Run | Wall time | What happened |
+| --- | ---: | --- |
+| `enforce`, coverage build rebuilt | 6 m 20 s | Tests executed once plain (30 s); the instrumented build was rebuilt in the old layout. Line coverage 85.88% (the 25.68% of the first runs was entry 3). |
+| `enforce` again, inputs unchanged | 64 s | The plain test run was reused, as were the complete static tools; the time left is the instrumented test execution. Before the fixes the same repeat took 5 m 32 s. |
+
+Two more observations from this session:
+
+- **The instrumented build is large and kept.** For Scratchpad it is 39 GB
+  (22 binaries that each link the whole library), beside a 56 GB debug
+  build. Keeping it between runs is what makes the repeat cheap, but on a
+  nearly full disk it had to be deleted after every milestone. The lens
+  could say how large the kept build is, and offer to drop it.
+- **Editing the lens checkout fails measurements of other projects.** An
+  `rqlens` built from a checkout builds its helpers from that checkout and
+  digests the checkout's sources; while one agent edited `src/` and
+  `tests/` here, another agent's `measure static` on Scratchpad was
+  refused twice with "quality inputs changed during measurement" naming
+  a lens test file. An installed binary (bundled helpers) does not have
+  this coupling; a development build could snapshot its helper sources
+  once per run instead.
+
 ## Proposals that change what is measured or judged (for the owner)
 
 From three independent reviews of Scratchpad's evidence (two of them replayed
