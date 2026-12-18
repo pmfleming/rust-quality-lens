@@ -128,3 +128,107 @@ the project.
 
 Fixed: an `else if` continues its chain at the first `if`'s depth (complexity
 model v4); `edit_change` now measures nesting 2 and score 79.74.
+
+## After the fixes (2026-12-18, second session)
+
+`rqlens measure static` on two fresh checkouts of Scratchpad (the base commit
+and the commit after the first rework stage), each with no Cargo target
+directory:
+
+| Checkout | Wall time | Notes |
+| --- | ---: | --- |
+| Base commit | 18 s | First run of a fresh checkout now publishes (entry 1). The semantic-identity cache was hit although this checkout had never been measured: the key is the content, not the path. |
+| After stage 1 | 20 s | Semantic-identity miss, 14 s of the 20. |
+
+With the `else if` fix alone, project functions over the hotspot limit on
+the base commit went from 111 to 101. With the standard-library macros
+known, and after Scratchpad replaced its own item macros with plain code,
+hotspots, clones, escape hatches and test quality are complete; locality,
+leverage and the map remain partial for one reason: 24 dependency references
+rust-analyzer did not resolve.
+
+## Proposals that change what is measured or judged (for the owner)
+
+From three independent reviews of Scratchpad's evidence (two of them replayed
+the module graph through `dependency_counts` and reproduced every row) and
+from the coordinator. None is implemented.
+
+### Locality and leverage
+
+1. **Mean locality 97 is out of reach for an application this size.** On
+   Scratchpad's real graph, a strict tree in which every subsystem is seen
+   through one file scores 90.6; `domain`, `services`, `ui` and `app_state`
+   as one file each would score 95.4; users alone cap the mean at 95.82.
+   Sensitivity of the baseline mean (83.9) to the dependency allowance: 8
+   gives 87.8, 10 gives 89.8, 12 gives 91.4.
+2. **The allowance ignores size.** Mean dependencies by file size on
+   Scratchpad: under 100 lines 3.3, under 200 6.8, under 400 10.7, 400 and
+   over 15.4. A flat allowance of 5 rewards many tiny files while the
+   file-size limits pull the other way. An allowance that grows with lines or
+   functions would measure spread rather than size.
+3. **Test files count as users of project modules.** 144 inline test files
+   add about 1,570 inbound edges; `domain/buffer/state.rs` loses 64.5 points
+   to 86 test files. With project users only the baseline is 85.5 instead of
+   83.9. Conversely, a `#[cfg(test)] mod tests` inside a project file charges
+   its test-only imports to the project file's own dependencies (14 such
+   edges). Suggestion: leave test modules out of a project module's users,
+   and test-only items out of its dependencies.
+4. **Mean leverage rewards splitting a type across files.** Each file of a
+   widely used type scores 100, so the mean falls when modules are deepened:
+   about 3 points for folding types into their owners, 8.6 for one face per
+   subsystem. Every test file and entry point scores 0 by construction (184
+   of 675 modules). Suggestions: leave tests and entry points out of the mean;
+   count a parent's use of a private child; or report "modules with no users"
+   and the public surface instead of a mean.
+5. **Ancestors depend on descendants for free at any depth**, which makes
+   "move it up the tree" a universal fix; and an inline `mod x { ... }` is
+   invisible while the same code in `x.rs` is a module.
+6. **Shared-module entries have no cap.** 46 Scratchpad modules qualify today,
+   worth 2.0 points on the judged mean by configuration alone.
+
+### Complexity
+
+7. **`?` counts as a branch in cyclomatic complexity and branch pressure.**
+   `DocumentRow::read` (one `?` per column) scores cyclomatic 31 with
+   cognitive 0 and nesting 0; 34 project functions with cognitive 8 or less
+   exceed a strong limit mainly through `?` chains. Suggestions: do not count
+   `?`, weight it lightly, or report it separately.
+8. **Exhaustive `match` tables** (`ShortcutAction::definition`: cyclomatic 45,
+   cognitive 1) trip the cyclomatic limit, and the alternative (an array
+   indexed by discriminant) gives up the compiler's exhaustiveness check.
+   Suggestion: treat guardless single-expression arms as one decision.
+9. **Show the hotspot score's components** next to cognitive and effort, so an
+   extraction can be judged before it is made.
+
+### Clones
+
+10. **Syntax-tree clones of small `match` functions are coincidences of
+    shape.** Five of the 12 groups left in Scratchpad's project code are
+    unrelated three-arm enum-to-label matches (`SearchScope::label`,
+    `EditorFontPreset::label`, `placement_label`, ...). With a limit of 0
+    they force changes with no value. Suggestion: a minimum size, or keep
+    enum, literal and callee identity as duplication model 3 does for tokens.
+    Also: all seven `test-ast` hashes recur as inline `ast` groups, and the
+    50-token windows report many overlapping instances of one fixture.
+
+### Evidence and reporting
+
+11. **Test accounting.** 1,216 test locations: 1,174 passed, 15 skipped, 27
+    unknown (file watcher and identity crates for another OS, the icon crate
+    and `xtask`, which are packages outside the workspace). Report OS,
+    package, target and skip reason with each.
+12. **`type_health` reports one impl file for `WorkspaceTab`** although it has
+    impl blocks in four; module cohesion has 455 missing rows.
+13. **`Deref` with a slice-like target** (`str`, `[T]`, `Path`) is counted as
+    an escape hatch alongside `unsafe`.
+14. **Vendored or generated sources** (Scratchpad's 3,066-line icon table)
+    are judged as project code. A way to mark a path as generated (measured,
+    reported, not gated) would avoid pushing projects to edit vendored files.
+15. **Policy findings selected versus evaluated.** 98 of 114 selected
+    `unwrap` rows are under paths `rqlens.toml` excludes for that rule, and
+    eight of the remaining 16 are inside `#[cfg(test)]` methods of mixed
+    files. The 34 public-docs findings are one per file, not per item.
+16. **Gaps repeated per tool.** The same item-macro gaps are stored and
+    printed once for each of 14 tools.
+17. **The coverage completeness check is all or nothing**: a report that read
+    only some of the test executables is not detected.
