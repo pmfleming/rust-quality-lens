@@ -25,8 +25,8 @@ pub(in crate::semantic) struct Inputs<'a> {
     pub(in crate::semantic) analyzer_version: Option<&'a str>,
     /// The settings sent to the analyzer, without linked projects.
     pub(in crate::semantic) settings: Value,
-    /// The Cargo projects linked when Cargo loads the project.
-    pub(in crate::semantic) projects: BTreeSet<String>,
+    /// The Cargo projects linked when Cargo loads the project, in order.
+    pub(in crate::semantic) projects: Vec<String>,
     /// The roots under which a definition belongs to the project.
     pub(in crate::semantic) local_roots: BTreeSet<PathBuf>,
 }

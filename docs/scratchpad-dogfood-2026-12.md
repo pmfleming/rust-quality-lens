@@ -145,6 +145,18 @@ the gap text says where they are. Scratchpad's nine are method calls in the
 332: `.path()` seven times and `.clone()` twice) on values from
 `tempfile::tempdir()`, a dev-dependency of that package.
 
+They were a lens defect. `crates/linux_file_watch` is a path dependency of
+the root package, whose manifest has no `[workspace]`, so it is no member,
+and the lens links it to rust-analyzer as a project of its own. The root
+workspace's crate graph contains it too, without dev-dependencies (Cargo
+resolves those only for members), and rust-analyzer answers for a file
+from the first loaded crate that contains it: the root's, since the
+projects were linked in path order. Fixed: such packages' projects are
+linked first. All nine now resolve (to `tempfile`, so no edge changes);
+external definitions go from 12,362 to 12,371, and a heavy `measure static`
+of the base commit publishes locality, leverage and architecture rules
+complete (43 s with a semantic-cache miss).
+
 ## After the fixes (2026-12-18, second session)
 
 `rqlens measure static` on two fresh checkouts of Scratchpad (the base commit

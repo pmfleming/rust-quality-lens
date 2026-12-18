@@ -513,6 +513,18 @@ results after resolution, so a resolution restored from the semantic cache
 lists the same sites as the run that stored it. Without rust-analyzer every
 reference is unresolved and none is listed.
 
+rust-analyzer is given the Cargo project of every measured file: the
+workspace of a package a loaded metadata lists as a member, else the
+package's own manifest. It answers for a file from the first loaded crate
+that contains it, so the order matters when two projects contain the same
+file. A local package that a loaded workspace has only as a path
+dependency, no member (Scratchpad's `crates/linux_file_watch`, whose root
+manifest has no `[workspace]`), is in that workspace's crate graph too, but
+without its dev-dependencies, which Cargo resolves only for members; its
+tests' references through them (`tempfile::tempdir().path()`) went
+unresolved there although its own project resolves them. Such packages'
+projects are therefore linked first, then the others in path order.
+
 The evidence store holds one result per tool. Light and heavy evidence of the
 same inputs have the same input fingerprint (the pass is not configuration
 the fingerprint covers), but the analyzer settings in their reuse basis
@@ -538,7 +550,7 @@ rqlens's reading of them, depend on, and nothing else:
   Cargo home;
 - the settings sent to the analyzer (build scripts and procedural macros,
   `features = "all"`, all targets, offline arguments) and the linked Cargo
-  projects;
+  projects in the order they are linked;
 - the Cargo target directory and the local package roots, which decide
   between `unindexed_project_definition`, `unmapped_generated_definition` and
   external;

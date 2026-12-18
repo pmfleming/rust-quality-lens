@@ -2,7 +2,7 @@
 //! where a reference is defined, and translate between paths and file URIs.
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -114,38 +114,56 @@ pub(super) fn lsp_transport(config: &LensConfig) -> Result<LspTransport> {
     Ok((child, stdin, receiver))
 }
 
-// Link actual Cargo projects for measured files, not just the enclosing workspace.
-// Cargo/rust-analyzer retain each manifest's workspace and toolchain configuration.
-pub(super) fn cargo_projects(
-    config: &LensConfig,
-    facts: &[FileFacts],
-) -> std::collections::BTreeSet<String> {
+/// The actual Cargo projects of the measured files, not just the enclosing
+/// workspace (Cargo and rust-analyzer retain each manifest's workspace and
+/// toolchain configuration), in the order to link them. rust-analyzer
+/// answers for a file from the first loaded crate that contains it. A local
+/// package that a loaded workspace has only as a dependency, no member, is
+/// linked as a project of its own and comes first: in the workspace that
+/// depends on it, its dev-dependencies are not resolved, so its tests'
+/// references through them went unresolved although its own project
+/// resolves them. Otherwise projects are in path order.
+pub(super) fn cargo_projects(config: &LensConfig, facts: &[FileFacts]) -> Vec<String> {
+    let (workspaces, dependencies) = memberships(config);
+    let mut projects = BTreeMap::<String, bool>::new();
+    let manifests = facts
+        .iter()
+        .filter_map(|fact| crate::config::nearest_manifest(&absolute_path(config, &fact.path)));
+    for manifest in manifests {
+        let key = canonical_key(&manifest);
+        let first = dependencies.contains(&key);
+        let project = workspaces.get(&key).cloned().unwrap_or(key);
+        *projects.entry(project).or_default() |= first;
+    }
+    let (mut first, rest): (Vec<_>, Vec<_>) = projects.into_iter().partition(|(_, first)| *first);
+    first.extend(rest);
+    first.into_iter().map(|(project, _)| project).collect()
+}
+
+/// From the loaded Cargo metadata: the workspace manifest of each member's
+/// manifest, and the manifests of local packages a workspace has only as
+/// dependencies, no members.
+fn memberships(config: &LensConfig) -> (BTreeMap<String, String>, BTreeSet<String>) {
     let mut workspaces = BTreeMap::new();
+    let mut dependencies = BTreeSet::new();
     for metadata in config.cargo_metadata.iter().chain(&config.source_metadata) {
         let Some(root) = metadata["workspace_root"].as_str() else {
             continue;
         };
         let workspace = canonical_key(Path::new(root).join("Cargo.toml"));
         let members = metadata["workspace_members"].as_array();
-        for package in metadata["packages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|package| members.is_some_and(|ids| ids.contains(&package["id"])))
-        {
-            if let Some(manifest) = package["manifest_path"].as_str() {
+        for package in metadata["packages"].as_array().into_iter().flatten() {
+            let Some(manifest) = package["manifest_path"].as_str() else {
+                continue;
+            };
+            if members.is_some_and(|ids| ids.contains(&package["id"])) {
                 workspaces.insert(canonical_key(manifest), workspace.clone());
+            } else if package["source"].is_null() {
+                dependencies.insert(canonical_key(manifest));
             }
         }
     }
-    facts
-        .iter()
-        .filter_map(|fact| crate::config::nearest_manifest(&absolute_path(config, &fact.path)))
-        .map(|manifest| {
-            let key = canonical_key(&manifest);
-            workspaces.get(&key).cloned().unwrap_or(key)
-        })
-        .collect()
+    (workspaces, dependencies)
 }
 
 pub(super) fn analyzer_configuration(config: &LensConfig, linked_project: Option<&Path>) -> Value {

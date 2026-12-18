@@ -476,3 +476,57 @@ fn unresolved_paths_are_published_with_their_sites() -> anyhow::Result<()> {
     assert_eq!(again["unresolved_gap_count"], 1, "{again:?}");
     Ok(())
 }
+
+/// A local package the project depends on by path, but which is no member
+/// of its workspace (the root has no `[workspace]`, so path dependencies are
+/// not members), is resolved in its own project: there its tests see its
+/// dev-dependencies, which the workspace depending on it does not resolve.
+#[test]
+fn tests_of_a_path_dependency_resolve_through_its_dev_dependencies() -> anyhow::Result<()> {
+    let mut version = Command::new("rust-analyzer");
+    if version.arg("--version").output().is_err() {
+        return Ok(());
+    }
+    let project = Project::library("app", "pub fn run() -> usize {\n    dep::one()\n}\n")?;
+    let package = |name: &str, extra: &str| {
+        format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2021'\n{extra}")
+    };
+    let probe = "pub struct Probe;\n\nimpl Probe {\n    pub fn size(&self) -> usize {\n        1\n    }\n}\n\npub fn make() -> Probe {\n    Probe\n}\n";
+    project
+        .write(
+            "Cargo.toml",
+            &package("app", "[dependencies]\ndep = { path = 'crates/dep' }\n"),
+        )?
+        .write(
+            "rqlens.toml",
+            "source_roots = ['src', 'crates']\n[rust]\nidentity_resolution = 'auto'\nidentity_timeout_seconds = 120\n",
+        )?
+        .write(
+            "crates/dep/Cargo.toml",
+            &package("dep", "[dev-dependencies]\nhelper = { path = '../helper' }\n"),
+        )?
+        .write(
+            "crates/dep/src/lib.rs",
+            "pub fn one() -> usize {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn sized() {\n        assert_eq!(helper::make().size(), 1);\n    }\n}\n",
+        )?
+        .write("crates/helper/Cargo.toml", &package("helper", ""))?
+        .write("crates/helper/src/lib.rs", probe)?;
+    project.commit_all("initial")?;
+    project.run(&["measure", "locality", "map"])?;
+    let inputs = semantic_inputs(&project)?;
+    assert_eq!(inputs["unresolved_count"], 0, "{inputs:?}");
+    assert!(locality_complete(&project)?, "{inputs:?}");
+    let edges = edges(&project)?;
+    assert!(
+        edges.iter().any(|edge| {
+            edge[0]
+                .as_str()
+                .is_some_and(|source| source.starts_with("dep::"))
+                && edge[1]
+                    .as_str()
+                    .is_some_and(|target| target.starts_with("helper::"))
+        }),
+        "{edges:?}"
+    );
+    Ok(())
+}
