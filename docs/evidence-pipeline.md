@@ -177,7 +177,13 @@ An observation is reused only under the same key, the digest of:
   variables, wrappers, `PATH`, `HOME`, `CARGO_HOME`, `RUSTUP_*`) and the Cargo
   and Clippy configuration files of the project's ancestors and Cargo home;
 - every environment variable of the process except `_`, `OLDPWD` and
-  `SHLVL`, which a shell changes between commands: a test may read any other;
+  `SHLVL`, which a shell changes between commands, and the temporary
+  directory variables `TMPDIR`, `TMP`, `TEMP`, `TEMPDIR` and
+  `NIX_BUILD_TOP`: a test may read any other. `nix develop --command`
+  exports a new `/tmp/nix-shell.XXXXXX` as all five on every invocation, so
+  with them no observation was ever reused there; where a test keeps its
+  scratch files does not decide its result, and what an earlier run left in
+  that directory is no input a reproducible test reads;
 - the evidence store told to child processes, the operating system and the
   architecture.
 

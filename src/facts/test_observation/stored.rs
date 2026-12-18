@@ -17,6 +17,14 @@ const STORED_OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
 /// Environment variables a shell changes between commands that no build or
 /// test reads for its result.
 const SHELL_BOOKKEEPING: [&str; 3] = ["_", "OLDPWD", "SHLVL"];
+/// Environment variables that name a directory for temporary files. A
+/// shell may give every command a new one: `nix develop --command` exports
+/// a fresh `/tmp/nix-shell.XXXXXX` per invocation as all five, which kept
+/// any key from matching. Where a test keeps its scratch files does not
+/// decide its result (the directory's contents are no input either: a
+/// test that reads what an earlier run left there is not reproducible
+/// anyway), so they are left out of the key.
+const TEMPORARY_DIRECTORIES: [&str; 5] = ["TMPDIR", "TMP", "TEMP", "TEMPDIR", "NIX_BUILD_TOP"];
 
 /// Where the project's files are: its root, and the evidence and Cargo
 /// target directories, which the tests do not read as inputs.
@@ -48,23 +56,16 @@ impl Key {
 /// digest without Git state, the toolchain, the configuration digest of the
 /// fingerprint (lens settings, the build environment Cargo reads and its
 /// configuration files), every environment variable except shell
-/// bookkeeping, the evidence store children are told about, OS and
-/// architecture.
+/// bookkeeping and temporary directories ([`keyed_environment`]), the
+/// evidence store children are told about, OS and architecture.
 pub(super) fn key_material(
     request: &CommandRequest,
     sources: &str,
     toolchain: &Value,
     configuration: &str,
 ) -> String {
-    let environment = std::env::vars_os()
-        .filter_map(|(name, value)| {
-            let name = name.into_string().ok()?;
-            (!SHELL_BOOKKEEPING.contains(&name.as_str()))
-                .then(|| (name, value.to_string_lossy().into_owned()))
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
     let material = json!({
-        "format": 1,
+        "format": 2,
         "program": request.program,
         "arguments": request.args,
         "working_directory": request.current_dir,
@@ -75,12 +76,28 @@ pub(super) fn key_material(
         "sources": sources,
         "toolchain": toolchain,
         "configuration": configuration,
-        "environment": environment,
+        "environment": keyed_environment(std::env::vars_os()),
         "store": crate::store::writing(),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
     });
     stable_hash(&material.to_string())
+}
+
+/// The environment `variables` as the key includes them: every variable
+/// whose name is Unicode, except shell bookkeeping and temporary
+/// directories.
+fn keyed_environment(
+    variables: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> std::collections::BTreeMap<String, String> {
+    variables
+        .filter_map(|(name, value)| {
+            let name = name.into_string().ok()?;
+            let ignored = SHELL_BOOKKEEPING.contains(&name.as_str())
+                || TEMPORARY_DIRECTORIES.contains(&name.as_str());
+            (!ignored).then(|| (name, value.to_string_lossy().into_owned()))
+        })
+        .collect()
 }
 
 /// Digest of every file Git lists in the project (tracked, and untracked
@@ -206,10 +223,34 @@ pub(super) fn replace(
 
 #[cfg(test)]
 mod tests {
-    use super::{flaky, key_material};
+    use super::{flaky, key_material, keyed_environment};
     use crate::command_runner::CommandRequest;
     use crate::schema::PracticeMetric;
     use std::path::Path;
+
+    #[test]
+    fn a_new_temporary_directory_per_shell_keeps_the_key() {
+        let keyed = |temporary: &str| {
+            let variables = [
+                ("RUST_TEST_THREADS", "4"),
+                ("TMPDIR", temporary),
+                ("TMP", temporary),
+                ("TEMP", temporary),
+                ("TEMPDIR", temporary),
+                ("NIX_BUILD_TOP", temporary),
+                ("SHLVL", temporary),
+            ];
+            keyed_environment(
+                variables
+                    .into_iter()
+                    .map(|(name, value)| (name.into(), value.into())),
+            )
+        };
+        let first = keyed("/tmp/nix-shell.FsQbj5");
+        assert_eq!(keyed("/tmp/nix-shell.tHTPde"), first);
+        let names = first.keys().map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(names, ["RUST_TEST_THREADS"], "other variables stay keyed");
+    }
 
     #[test]
     fn the_key_follows_the_request_and_a_flaky_count_blocks_reuse() -> anyhow::Result<()> {

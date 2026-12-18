@@ -167,9 +167,16 @@ fn a_passed_test_run_stands_for_the_next_command_on_the_same_inputs() -> Result<
 }
 
 /// A second `verify` and a `measure correctness-run` use the observation
-/// `executed` describes, with its time and run, and execute nothing.
+/// `executed` describes, with its time and run, and execute nothing. The
+/// second `verify` has another temporary directory, as every
+/// `nix develop --command` does.
 fn assert_reused(fixture: &Fixture, executed: &Value) -> Result<()> {
-    let second = verify(fixture, &[], &[])?;
+    let temporary = fixture.scratch.path().to_string_lossy().into_owned();
+    let temporary = [
+        ("TMPDIR", temporary.as_str()),
+        ("NIX_BUILD_TOP", temporary.as_str()),
+    ];
+    let second = verify(fixture, &[], &temporary)?;
     second.succeeded()?;
     assert_eq!(second.test_runs(), 0, "{:?}", second.calls);
     let reused = practice_observation(fixture)?;

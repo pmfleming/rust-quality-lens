@@ -40,7 +40,7 @@ as part of the run rather than a changed input; at least say in the error
 that the added files are lockfiles the run itself produced and that running
 again will work.
 
-### 2. A passed test run is never reused under `nix develop --command` (open)
+### 2. A passed test run is never reused under `nix develop --command` (fixed)
 
 The reuse key includes every environment variable except `_`, `OLDPWD` and
 `SHLVL`. `nix develop --command` gives every invocation a new temporary
@@ -52,6 +52,9 @@ Worked around by pinning those five variables to one directory. Idea: leave
 the temporary-directory variables out of the key (the lens already gives its
 children their own temporary files), or key on them only when their value is
 not a fresh per-shell directory.
+
+Fixed: the reuse key leaves out `TMPDIR`, `TMP`, `TEMP`, `TEMPDIR` and
+`NIX_BUILD_TOP`, the five variables that differ between two invocations.
 
 ### 3. Coverage silently loses every test executable under Cargo 1.100 (fixed)
 
