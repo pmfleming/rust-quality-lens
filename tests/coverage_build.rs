@@ -46,7 +46,7 @@ fn coverage_keeps_its_build_only_where_it_was_built_for_the_same_inputs() -> Res
     let project = Project::library("kept-build", "pub fn value() -> u8 { 1 }\n")?;
     let scratch = tempfile::tempdir()?;
     let export = scratch.path().join("export.json");
-    fake::coverage_export(&project, &export, 1)?;
+    fake::coverage_export(&project, &export, 1, true)?;
     let export = export.to_string_lossy().into_owned();
     let history = scratch.path().join("history/runs.db");
     std::fs::create_dir_all(scratch.path().join("history"))?;

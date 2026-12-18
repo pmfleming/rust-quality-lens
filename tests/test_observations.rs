@@ -29,7 +29,7 @@ impl Fixture {
         let project = Project::library(name, SOURCE)?;
         let scratch = tempfile::tempdir()?;
         std::fs::write(scratch.path().join("libtest.txt"), LIBTEST)?;
-        fake::coverage_export(&project, &scratch.path().join("export.json"), 2)?;
+        fake::coverage_export(&project, &scratch.path().join("export.json"), 2, true)?;
         let history = scratch.path().join("history/runs.db");
         std::fs::create_dir_all(history.parent().unwrap_or(scratch.path()))?;
         Ok(Self {
@@ -274,6 +274,40 @@ fn stale_coverage_makes_the_correctness_review_partial() -> Result<()> {
     assert_eq!(gap["detail"], "coverage.json input fingerprint is stale");
     let case = fixture.row("SELECT coverage_observed_modules FROM test_case")?;
     assert_eq!(case["coverage_observed_modules"], "");
+    Ok(())
+}
+
+/// A coverage report that lists none of the test code after tests ran did not
+/// read the test executables: coverage is partial and says why, and is
+/// complete from a report that read them.
+#[test]
+fn coverage_that_missed_the_test_executables_is_partial() -> Result<()> {
+    let fixture = Fixture::new("unread-tests")?;
+    let missed = fixture.file("missed.json");
+    fake::coverage_export(&fixture.project, std::path::Path::new(&missed), 2, false)?;
+    let complete = "SELECT complete FROM artifact WHERE tool = 'coverage'";
+    fixture
+        .run(
+            &["measure", "coverage"],
+            &[("FAKE_COVERAGE", missed.as_str())],
+        )?
+        .succeeded()?;
+    assert_eq!(fixture.row(complete)?["complete"], 0);
+    let gap = fixture
+        .row("SELECT detail FROM artifact_gap WHERE tool = 'coverage' AND kind = 'unsupported'")?;
+    let detail = gap["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("did not read the test executables"),
+        "{detail}"
+    );
+    let export = fixture.file("export.json");
+    fixture
+        .run(
+            &["measure", "coverage"],
+            &[("FAKE_COVERAGE", export.as_str())],
+        )?
+        .succeeded()?;
+    assert_eq!(fixture.row(complete)?["complete"], 1);
     Ok(())
 }
 

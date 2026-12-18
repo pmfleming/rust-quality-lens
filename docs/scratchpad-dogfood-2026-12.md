@@ -53,7 +53,7 @@ the temporary-directory variables out of the key (the lens already gives its
 children their own temporary files), or key on them only when their value is
 not a fresh per-shell directory.
 
-### 3. Coverage silently loses every test executable under Cargo 1.100 (open)
+### 3. Coverage silently loses every test executable under Cargo 1.100 (fixed)
 
 Cargo 1.100 always uses the new build-directory layout
 (`build/<package>/<hash>/out/`, no `deps/`). cargo-llvm-cov 0.8.5 looks for
@@ -69,6 +69,10 @@ installed cargo-llvm-cov cannot read the new layout; and, whatever the tool
 versions, check the report against the test run: when tests ran in a target
 and no file of that target's test code appears in the report, publish the
 coverage as partial with that reason instead of complete.
+
+Fixed: coverage runs `cargo llvm-cov` with the opt-out set to `1`, and
+publishes a report that lists no test function after tests ran as partial
+(`docs/evidence-pipeline.md`, "Coverage that missed the tests").
 
 ### 4. Static tools are never reused on a project with item macros (open)
 

@@ -224,7 +224,8 @@ directory) records:
   cargo-llvm-cov version, the scope, feature and harness arguments, the
   fingerprint's configuration digest (lens settings, Cargo's build
   environment and configuration files), the `LLVM*` and `CARGO_LLVM_COV*`
-  environment, and every workspace package's targets and features;
+  environment, the build-directory layout opt-out (below) as the commands
+  see it, and every workspace package's targets and features;
 - that the run which wrote it completed: the stamp is marked incomplete
   before every run and complete only after a passed one;
 - the files that run left in the build's `debug` and `release` profile
@@ -235,6 +236,42 @@ Anything else, a stamp that cannot be read or written, an unknown part of
 the key, a failed profile clean, and `--no-reuse` clean the build as before.
 The coverage evidence says which happened in
 `observed_inputs.instrumented_build` (`kept` or `rebuilt`).
+
+### Coverage that missed the tests
+
+cargo-llvm-cov builds its report from the executables it finds in its build
+directory, not from those Cargo ran. Cargo 1.100 always builds with its new
+build-directory layout (test executables in
+`build/<package>/<hash>/out/`, no `deps/`), and cargo-llvm-cov 0.8.5, which
+searches `deps/`, then reports from the binaries Cargo copies to the profile
+directory alone: every unit and integration test is left out, code they
+exercise reads as never run, and no `#[cfg(test)]` code is in the report.
+(On Scratchpad: 25.68% line coverage, published as complete.)
+
+Coverage therefore runs its `cargo llvm-cov` commands (the profile clean and
+the run that builds, tests and reports) with
+`__CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT=1`, Cargo's switch back to
+the layout with `deps/`; Cargo reads only the value `1`. It is set whatever
+the versions: Cargo without the new layout ignores it, and a cargo-llvm-cov
+that reads the new layout still reads the old one, which older Cargo builds.
+A value the environment already sets is left as it is. The evidence records
+the value in `observed_inputs.build_layout_opt_out` and the layout the build
+directory has after the run in `observed_inputs.build_layout` (`deps`, or
+`build-dir` when it has no `deps/`).
+
+Whatever the versions, coverage is published as complete only when its report
+can have covered the tests that ran. The export lists every function of
+every executable it read, also those of files it leaves out of its file
+table (such as `tests/`), and a test executable contains its tests. So when
+the run's libtest output shows a test that ran, the project has test code
+(inline tests: `#[test]` functions, `#[cfg(test)]` items, files only test
+builds compile; or an integration test target), and the export lists no
+function starting in that code, coverage is partial with the unsupported
+gap `cargo llvm-cov's report lists no function of the project's test code
+although tests ran: it did not read the test executables ... (build
+directory layout: <layout>)`. Its rows are still published; the tests' own
+statuses from the same run are unaffected. A report that read only some
+test executables is not detected.
 
 Before this was built, both methods were compared on copies of this
 repository, dutch-flashcards and tursobench (`docs/performance-ideas.md`,

@@ -12,8 +12,18 @@ use crate::schema::{CoverageLine, CoverageMetric};
 use crate::util::{project_relative_path, round2};
 
 mod build;
+mod test_code;
 
 const METRICS: [&str; 4] = ["lines", "regions", "functions", "branches"];
+
+/// A passed `cargo llvm-cov` run: its outcome, whether it kept the previous
+/// run's instrumented build, and the layout of its build directory
+/// ([`build::Build::layout`]).
+struct Run {
+    outcome: CommandOutcome,
+    kept: bool,
+    layout: &'static str,
+}
 
 pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produced> {
     // cargo-llvm-cov holds Cargo's build lock while tests execute. Starting it
@@ -36,10 +46,10 @@ pub(super) fn produce(config: &LensConfig, context: &RunContext) -> Result<Produ
             .around(config, ["before coverage", "after coverage"], || {
                 execute_coverage(config, context, &path, &version)
             })?;
-    let produced = executed.and_then(|(outcome, kept)| {
-        let produced = project_coverage(config, &context.source_facts, &path, kept)?;
+    let produced = executed.and_then(|run| {
+        let produced = project_coverage(config, &context.source_facts, &path, &run)?;
         // The same run observed the tests: correctness-run may use it.
-        context.tests.offer_instrumented(outcome);
+        context.tests.offer_instrumented(run.outcome);
         Ok(produced)
     });
     Ok(produced.unwrap_or_else(|reason| unavailable(&reason, "unsupported_pattern")))
@@ -59,13 +69,13 @@ fn require_coverage_tool(config: &LensConfig) -> std::result::Result<String, Str
     }
 }
 
-/// Rows from the export at `output_path`; `kept` says whether the run kept
-/// the previous run's instrumented build (`build`).
+/// Rows from the export at `output_path` of `run`; partial when the report
+/// cannot have read the test executables that ran ([`test_code`]).
 fn project_coverage(
     config: &LensConfig,
     facts: &[FileFacts],
     output_path: &std::path::Path,
-    kept: bool,
+    run: &Run,
 ) -> std::result::Result<Produced, String> {
     let data = read_coverage_data(output_path)?;
     let mut metrics = Vec::new();
@@ -88,33 +98,41 @@ fn project_coverage(
     for name in METRICS {
         metrics.push(metric(&totals[name], name, None)?);
     }
+    let unread = test_code::unread_tests(config, facts, &data, &run.outcome, run.layout);
     let mut rows = Rows::default();
     rows.add(metrics).add(lines);
     Ok(Produced::rows_with_confidence(
         rows,
-        json!({
-            "complete": true,
-            "partial": false,
-            "confidence_scope": "dynamic_coverage",
-            "required_inputs": ["cargo_llvm_cov", "successful_test_run"],
-            "observed_inputs": {"cargo_llvm_cov": true, "covered_rust_files": file_count, "line_model": LINE_MODEL,
-                "instrumented_build": if kept { "kept" } else { "rebuilt" }},
-            "missing_input": [],
-            "stale_input": [],
-            "unsupported_pattern": [],
-        }),
+        confidence(file_count, run, unread),
     ))
+}
+
+/// The confidence of a report of `file_count` project files from `run`:
+/// complete unless `unread` says why it missed the tests.
+fn confidence(file_count: usize, run: &Run, unread: Option<String>) -> Value {
+    json!({
+        "complete": unread.is_none(),
+        "partial": unread.is_some(),
+        "confidence_scope": "dynamic_coverage",
+        "required_inputs": ["cargo_llvm_cov", "successful_test_run"],
+        "observed_inputs": {"cargo_llvm_cov": true, "covered_rust_files": file_count, "line_model": LINE_MODEL,
+            "instrumented_build": if run.kept { "kept" } else { "rebuilt" },
+            "build_layout": run.layout, "build_layout_opt_out": build::opt_out_value()},
+        "missing_input": [],
+        "stale_input": [],
+        "unsupported_pattern": unread.into_iter().collect::<Vec<_>>(),
+    })
 }
 
 /// Runs `cargo llvm-cov` into `output_path`, keeping the previous run's
 /// instrumented build when [`build::Build::keep`] allows it and reuse is
-/// allowed; returns the outcome and whether the build was kept.
+/// allowed.
 fn execute_coverage(
     config: &LensConfig,
     context: &RunContext,
     output_path: &std::path::Path,
     version: &str,
-) -> std::result::Result<(CommandOutcome, bool), String> {
+) -> std::result::Result<Run, String> {
     let mut selection = config.verification.cargo_scope_arguments(true);
     config
         .verification
@@ -129,11 +147,15 @@ fn execute_coverage(
     arguments.extend(["--json", "--output-path"].map(str::to_string));
     arguments.push(output_path.to_string_lossy().to_string());
     arguments.extend(selection);
-    let request = CommandRequest::in_project(config, "cargo", &arguments);
-    let outcome = run_command(request);
+    let outcome = run_command(llvm_cov(config, &arguments));
     if outcome.status == CommandStatus::Passed {
         build.complete();
-        Ok((outcome, kept))
+        let layout = build.layout();
+        Ok(Run {
+            outcome,
+            kept,
+            layout,
+        })
     } else {
         Err(format!(
             "cargo llvm-cov failed: {} {}",
@@ -142,12 +164,19 @@ fn execute_coverage(
     }
 }
 
+/// `cargo <arguments>` in the project with the environment that makes Cargo
+/// build the layout cargo-llvm-cov reads ([`build::environment`]).
+fn llvm_cov(config: &LensConfig, arguments: &[String]) -> CommandRequest {
+    let mut request = CommandRequest::in_project(config, "cargo", arguments);
+    request.environment.extend(build::environment());
+    request
+}
+
 /// Removes the profiles earlier runs left (`cargo llvm-cov clean
 /// --profraw-only`), keeping the build; false when that failed.
 fn clean_profiles(config: &LensConfig) -> bool {
     let arguments = ["llvm-cov", "clean", "--profraw-only"].map(str::to_string);
-    let request = CommandRequest::in_project(config, "cargo", &arguments);
-    let outcome = run_command(request);
+    let outcome = run_command(llvm_cov(config, &arguments));
     outcome.status == CommandStatus::Passed && outcome.completed()
 }
 
@@ -328,7 +357,7 @@ fn unavailable(reason: &str, field: &str) -> Produced {
 
 #[cfg(test)]
 mod tests {
-    use super::{LINE_MODEL, Produced, line_hits, project_coverage};
+    use super::{LINE_MODEL, Produced, Run, line_hits, project_coverage};
     use crate::config::LensConfig;
     use crate::facts::FileFacts;
     use serde_json::json;
@@ -369,7 +398,12 @@ mod tests {
         if let Some(contents) = contents {
             std::fs::write(&path, contents)?;
         }
-        project_coverage(&config, std::slice::from_ref(&fact), &path, false)
+        let run = Run {
+            outcome: Default::default(),
+            kept: false,
+            layout: "deps",
+        };
+        project_coverage(&config, std::slice::from_ref(&fact), &path, &run)
             .map_err(anyhow::Error::msg)
     }
 

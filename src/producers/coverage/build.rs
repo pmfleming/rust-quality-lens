@@ -22,6 +22,34 @@ use crate::util::{stable_hash, write_json};
 /// The stamp's name inside cargo-llvm-cov's target directory.
 const STAMP: &str = "rqlens-coverage-build.json";
 
+/// Cargo's switch back from its new build-directory layout
+/// (`build/<package>/<hash>/out/`, no `deps/`), which Cargo 1.100 always
+/// uses, to the layout with `deps/`. It takes the value `1`.
+const LAYOUT_OPT_OUT: &str = "__CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT";
+
+/// The environment coverage adds to its `cargo llvm-cov` commands: the
+/// layout opt-out, unless the environment sets it already.
+///
+/// cargo-llvm-cov 0.8.5 looks for test executables in `deps/`; under the new
+/// layout it reports from the uplifted binaries alone. The opt-out is set
+/// whatever the versions: Cargo without the new layout ignores it, and a
+/// cargo-llvm-cov that reads the new layout reads the old one too, as it
+/// must for older Cargo. Where Cargo no longer honours it,
+/// [`super::test_code`] still finds a report that missed the tests.
+pub(super) fn environment() -> std::collections::BTreeMap<String, String> {
+    let mut environment = std::collections::BTreeMap::new();
+    if std::env::var_os(LAYOUT_OPT_OUT).is_none() {
+        environment.insert(LAYOUT_OPT_OUT.to_string(), "1".to_string());
+    }
+    environment
+}
+
+/// The layout opt-out's value the coverage commands see, recorded in the
+/// evidence: the inherited one, or the `1` [`environment`] adds.
+pub(super) fn opt_out_value() -> String {
+    std::env::var(LAYOUT_OPT_OUT).unwrap_or_else(|_| "1".to_string())
+}
+
 /// The instrumented build of one project, and the key of what it is built
 /// for.
 pub(super) struct Build {
@@ -83,6 +111,17 @@ impl Build {
         self.write(true);
     }
 
+    /// The layout the build directory has after a run: `deps` when its
+    /// `debug` profile has the `deps/` directory cargo-llvm-cov searches,
+    /// otherwise `build-dir` (Cargo's new layout).
+    pub(super) fn layout(&self) -> &'static str {
+        if self.directory.join("debug/deps").is_dir() {
+            "deps"
+        } else {
+            "build-dir"
+        }
+    }
+
     fn write(&self, complete: bool) {
         let stamp = json!({"key": self.key, "complete": complete,
             "executables": executables(&self.directory)});
@@ -98,8 +137,9 @@ impl Build {
 /// lockfile the input snapshot read, the toolchain, the coverage tool, the
 /// arguments, the fingerprint's configuration digest (lens settings, Cargo's
 /// build environment and configuration files), the `LLVM*` and
-/// `CARGO_LLVM_COV*` environment, and every workspace target. `None` when
-/// one of them is unknown.
+/// `CARGO_LLVM_COV*` environment, the build-directory layout opt-out
+/// (inherited or added, [`environment`]), and every workspace target.
+/// `None` when one of them is unknown.
 fn key(
     config: &LensConfig,
     context: &RunContext,
@@ -126,12 +166,15 @@ fn key(
             ])
         })
         .collect::<Vec<_>>();
-    let environment = std::env::vars()
-        .filter(|(name, _)| name.starts_with("LLVM") || name.starts_with("CARGO_LLVM_COV"))
+    let mut environment = std::env::vars()
+        .filter(|(name, _)| {
+            name.starts_with("LLVM") || name.starts_with("CARGO_LLVM_COV") || name == LAYOUT_OPT_OUT
+        })
         .collect::<std::collections::BTreeMap<_, _>>();
+    environment.extend(self::environment());
     snapshot.toolchain.rustc_version.as_ref()?;
     let material = json!({
-        "format": 1,
+        "format": 2,
         "manifests": manifests,
         "toolchain": snapshot.toolchain,
         "coverage_tool": version,
@@ -207,6 +250,28 @@ mod tests {
         std::fs::create_dir_all(&deps)?;
         std::fs::write(deps.join("stale-0123"), "")?;
         assert!(!current.keep(), "another executable appeared");
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_asks_cargo_for_the_layout_cargo_llvm_cov_reads() -> anyhow::Result<()> {
+        let inherited = std::env::var(super::LAYOUT_OPT_OUT).ok();
+        let added = super::environment().remove(super::LAYOUT_OPT_OUT);
+        assert_eq!(
+            added.is_some(),
+            inherited.is_none(),
+            "an inherited value is kept"
+        );
+        assert!(added.is_none_or(|value| value == "1"), "only `1` opts out");
+        let directory = tempfile::tempdir()?;
+        let build = Build {
+            directory: directory.path().to_path_buf(),
+            key: None,
+        };
+        std::fs::create_dir_all(directory.path().join("debug/build/demo/0123/out"))?;
+        assert_eq!(build.layout(), "build-dir");
+        std::fs::create_dir_all(directory.path().join("debug/deps"))?;
+        assert_eq!(build.layout(), "deps");
         Ok(())
     }
 

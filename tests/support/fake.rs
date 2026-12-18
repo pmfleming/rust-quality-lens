@@ -194,13 +194,26 @@ pub fn history(history: &Path, sql: &str) -> Result<Vec<serde_json::Value>> {
 }
 
 /// Writes to `path` a cargo-llvm-cov export in which all `lines` lines of
-/// the project's `src/lib.rs` are covered, for `$FAKE_COVERAGE`.
-pub fn coverage_export(project: &Project, path: &Path, lines: u64) -> Result<()> {
+/// the project's `src/lib.rs` are covered, for `$FAKE_COVERAGE`. With
+/// `read_tests` it lists a function starting on every line of the file as
+/// written now, as a report that read the test executables does; without,
+/// it lists none, as a report that missed them.
+pub fn coverage_export(project: &Project, path: &Path, lines: u64, read_tests: bool) -> Result<()> {
     let summary = serde_json::json!({"count": lines, "covered": lines, "percent": 100.0});
     let summary = serde_json::json!({"lines": summary, "regions": summary,
         "functions": summary, "branches": {"count": 0, "covered": 0}});
     let file = project.path().canonicalize()?.join("src/lib.rs");
-    let export = serde_json::json!({"data": [{"totals": summary, "files": [
+    let written = if read_tests {
+        project.read("src/lib.rs")?.lines().count()
+    } else {
+        0
+    };
+    let functions = (1..=written).map(|line| {
+        serde_json::json!({"name": "f", "count": 1, "filenames": [file],
+            "regions": [[line, 1, line, 2, 1, 0, 0, 0]]})
+    });
+    let export = serde_json::json!({"data": [{"totals": summary,
+        "functions": functions.collect::<Vec<_>>(), "files": [
         {"filename": file, "segments": [], "summary": summary}]}]});
     Ok(std::fs::write(path, export.to_string())?)
 }
