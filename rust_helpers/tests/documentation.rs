@@ -15,6 +15,25 @@ fn hidden_owner_names_do_not_hide_an_unrelated_inner_type() -> Result {
 }
 
 #[test]
+fn a_thread_local_without_pub_declares_no_public_item() -> Result {
+    let limits = |source: &str| -> std::result::Result<usize, syn::Error> {
+        Ok(Inventory::collect(&syn::parse_file(source)?)
+            .documentation_limitations
+            .len())
+    };
+    assert_eq!(limits("thread_local! { static D: u8 = 0; }")?, 0);
+    assert_eq!(limits("thread_local! { pub static D: u8 = 0; }")?, 1);
+    assert_eq!(
+        limits("criterion_group!(benches, run);")?,
+        1,
+        "a public function"
+    );
+    let shadowed = "macro_rules! thread_local { () => {} }\nthread_local! { static D: u8 = 0; }";
+    assert_eq!(limits(shadowed)?, 1);
+    Ok(())
+}
+
+#[test]
 fn safety_requires_a_real_heading_and_nonempty_section() -> Result {
     for source in [
         "/// # Safety\n/// Pointer must be valid.\npub unsafe fn f() {}",

@@ -223,10 +223,14 @@ impl FactVisitor {
         }
     }
 
+    /// Records that the macro at `path` may generate types or impls, unless
+    /// it is `macro_rules!` or trusted to generate neither: one generating
+    /// no items, or an item macro whose output is known.
     pub(super) fn note_type_macro(&mut self, path: &str, span: Span) {
-        if path != "macro_rules"
-            && !rust_quality_lens_helpers::expansion::trusted_macro(path, &self.local_macros)
-        {
+        use rust_quality_lens_helpers::expansion::{trusted_item_macro, trusted_macro};
+        let trusted =
+            trusted_macro(path, &self.local_macros) || trusted_item_macro(path, &self.local_macros);
+        if path != "macro_rules" && !trusted {
             self.type_identity_limitations.push(format!(
                 "{}:{}: unexpanded macro {path}! may generate types or non-local implementations",
                 self.path,

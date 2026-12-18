@@ -1,12 +1,13 @@
 //! Syntax-observed inherent-method relationships, not declaration-count cohesion.
 use crate::schema::{TypeCohesion, TypeCohesionMethod};
 use crate::{
-    facts::RunContext,
+    facts::{FileFacts, MacroContext, RunContext},
     util::{project_relative_path, round2},
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 
 /// One analysed struct with its receiver methods.
@@ -33,7 +34,8 @@ pub(super) fn produce(root: &Path, context: &RunContext) -> Structural {
             .and_then(|text| syn::parse_file(&text).ok())
         {
             Some(file) => {
-                let (groups, limitations) = analyze(&file);
+                let unexpanded = unexpanded_item_macros(fact);
+                let (groups, limitations) = analyze(&file, unexpanded.as_ref());
                 reasons.extend(
                     limitations
                         .into_iter()
@@ -89,16 +91,52 @@ struct Method {
     reasons: BTreeSet<String>,
 }
 
-fn analyze(file: &syn::File) -> (Vec<Group>, Vec<String>) {
+/// Limitations found while collecting a file's items, and the lines of the
+/// item macros the fact helper left unexpanded: an item macro whose output
+/// it knows (such as `thread_local!`) declares no struct or impl. `None`
+/// when the helper recorded no invocations; every item macro then counts.
+struct Reasons<'a> {
+    list: Vec<String>,
+    unexpanded: Option<&'a BTreeSet<usize>>,
+}
+
+impl Reasons<'_> {
+    /// Whether `item` may declare what cohesion groups: the helper left it
+    /// unexpanded, or recorded nothing.
+    fn unexpanded(&self, item: &syn::ItemMacro) -> bool {
+        let path = &item.mac.path;
+        let name = path
+            .segments
+            .last()
+            .map_or_else(|| path.span(), |segment| segment.ident.span());
+        self.unexpanded
+            .is_none_or(|lines| lines.contains(&name.start().line))
+    }
+}
+
+/// Lines of the item macros the fact helper left unexpanded in `fact`.
+fn unexpanded_item_macros(fact: &FileFacts) -> Option<BTreeSet<usize>> {
+    let invocations = fact.items.macro_invocations.as_ref()?;
+    let items = invocations
+        .iter()
+        .filter(|invocation| matches!(invocation.kind, MacroContext::Item));
+    Some(items.map(|invocation| invocation.line).collect())
+}
+
+fn analyze(file: &syn::File, unexpanded: Option<&BTreeSet<usize>>) -> (Vec<Group>, Vec<String>) {
     let mut groups = BTreeMap::new();
-    let mut reasons = Vec::new();
+    let mut collected = Reasons {
+        list: Vec::new(),
+        unexpanded,
+    };
     collect_items(
         &file.items,
         "",
         conditional(&file.attrs),
         &mut groups,
-        &mut reasons,
+        &mut collected,
     );
+    let mut reasons = collected.list;
     let mut rows = Vec::new();
     for (name, mut group) in groups {
         group.validate();
@@ -150,7 +188,7 @@ fn collect_items(
     module: &str,
     conditional_parent: bool,
     groups: &mut BTreeMap<String, Methods>,
-    reasons: &mut Vec<String>,
+    reasons: &mut Reasons<'_>,
 ) {
     for item in items {
         match item {
@@ -173,14 +211,16 @@ fn collect_items(
             }
             syn::Item::Impl(item) => {
                 let Some(name) = type_name(&item.self_ty) else {
-                    reasons.push("qualified or non-path impl ownership is outside same-module cohesion scope".into());
+                    reasons.list.push("qualified or non-path impl ownership is outside same-module cohesion scope".into());
                     continue;
                 };
                 let group = groups.entry(qualified(module, &name)).or_default();
                 group.add_impl(item, conditional_parent || conditional(&item.attrs));
             }
-            syn::Item::Macro(item) if item.ident.is_none() => {
-                reasons.push("unexpanded item macro may contain declarations or impls".into());
+            syn::Item::Macro(item) if item.ident.is_none() && reasons.unexpanded(item) => {
+                reasons
+                    .list
+                    .push("unexpanded item macro may contain declarations or impls".into());
             }
             _ => {}
         }
@@ -526,11 +566,12 @@ fn component(
 mod tests {
     use super::{Group, analyze};
     fn rows(source: &str) -> anyhow::Result<Vec<Group>> {
-        Ok(analyze(&syn::parse_file(source)?).0)
+        Ok(analyze(&syn::parse_file(source)?, None).0)
     }
     #[test]
     fn incomplete_and_stateless_cohorts_abstain_from_ratios() -> anyhow::Result<()> {
-        let (records, limitations) = analyze(&syn::parse_file("struct S; impl S { methods!(); }")?);
+        let (records, limitations) =
+            analyze(&syn::parse_file("struct S; impl S { methods!(); }")?, None);
         assert!(records.is_empty());
         assert!(
             !limitations.is_empty(),
@@ -583,6 +624,18 @@ mod tests {
         assert_eq!(records[0].0.field_sharing_percent, Some(100.0));
         assert!(!records[1].0.complete);
         assert!(records[1].0.field_sharing_percent.is_none());
+        Ok(())
+    }
+
+    /// An item macro the fact helper left unexpanded may declare a struct
+    /// or impl; one whose output it knows (no line recorded) does not.
+    #[test]
+    fn only_item_macros_the_helper_left_unexpanded_limit_cohesion() -> anyhow::Result<()> {
+        let file = syn::parse_file("thread_local! { static D: u8 = 0; }\nmake!();\n")?;
+        let unexpanded = std::collections::BTreeSet::from([2]);
+        let (_, limitations) = analyze(&file, Some(&unexpanded));
+        assert_eq!(limitations.len(), 1, "{limitations:?}");
+        assert_eq!(analyze(&file, None).1.len(), 2, "nothing recorded");
         Ok(())
     }
 }

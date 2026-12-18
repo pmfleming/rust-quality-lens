@@ -231,6 +231,10 @@ pub struct Inventory {
     members_public: bool,
     #[serde(skip)]
     inherent_impl: bool,
+    /// Names the file defines with `macro_rules!`, which shadow the item
+    /// macros whose output is known.
+    #[serde(skip)]
+    local_macros: std::collections::HashSet<String>,
 }
 
 impl Inventory {
@@ -238,6 +242,7 @@ impl Inventory {
     pub fn collect(file: &syn::File) -> Self {
         let docs = Docs::from_attrs(&file.attrs);
         let mut inventory = Self {
+            local_macros: crate::expansion::local_macro_names(file),
             has_crate_docs: docs.documented(),
             documentation_hidden: docs.hidden,
             crate_documentation_unknown: docs.unknown,
@@ -428,7 +433,12 @@ impl<'ast> Visit<'ast> for Inventory {
             .map(|segment| segment.ident.to_string())
             .collect::<Vec<_>>()
             .join("::");
-        if !mac.path.is_ident("macro_rules") && !crate::expansion::generates_no_items(&path) {
+        let private = crate::expansion::trusted_item_macro(&path, &self.local_macros)
+            && crate::expansion::declares_no_public_item(&path, &mac.tokens);
+        if !mac.path.is_ident("macro_rules")
+            && !crate::expansion::generates_no_items(&path)
+            && !private
+        {
             self.limit(format!(
                 "line {}: unexpanded macro may generate documentation or public items",
                 mac.path.span().start().line

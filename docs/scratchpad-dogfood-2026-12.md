@@ -81,7 +81,7 @@ Fixed: coverage runs `cargo llvm-cov` with the opt-out set to `1`, and
 publishes a report that lists no test function after tests ran as partial
 (`docs/evidence-pipeline.md`, "Coverage that missed the tests").
 
-### 4. Static tools are never reused on a project with item macros (open)
+### 4. Static tools are never reused on a project with item macros (partly fixed)
 
 Reuse needs complete evidence. Scratchpad's 63 "unexpanded item macro" gaps
 (`profile_bin_entry!`, `thread_local!` and others) make 14 of 17 tools
@@ -89,6 +89,11 @@ partial, so none is ever reused. The cost is small today (under 5 s with a
 semantic-cache hit), but the same 63 gaps are stored and printed once per
 tool. Ideas: reuse partial evidence when the gaps are a function of the same
 inputs; report a gap shared by many tools once.
+
+Partly fixed: `thread_local!`, `compile_error!`, `criterion_group!` and
+`criterion_main!` (about 20 of the 63) are no longer gaps; a project's own
+item macros such as `profile_bin_entry!` still are, so reusing or
+deduplicating partial evidence remains open.
 
 ### 5. `enforce` runs the suite twice by design (open)
 

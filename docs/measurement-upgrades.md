@@ -51,6 +51,23 @@ The extractor handles:
 - `#[path = "..."]` modules and structured Cargo target paths;
 - common macro-shaped tests and explicit unsupported-pattern reporting.
 
+An item macro the extractor cannot expand is an unsupported pattern
+("unexpanded item macro ...; generated items/methods are not inventoried")
+that makes every tool reading the inventory partial, unless its output is
+known. Four are: `compile_error!` declares nothing; `thread_local!` declares
+statics of type `LocalKey`, never a function, method, type, impl or
+`static mut`; Criterion's `criterion_group!` declares one function named by
+its first argument and `criterion_main!` a `main`, each only calling the
+benchmarks it names, generated functions that are not measured, like those
+of other macros. Bare or qualified by their own crate (`std::thread_local`,
+`criterion::criterion_main`), they leave no gap, no type-identity
+limitation, no structural-cohesion limitation and no invocation for source
+expansion; a `thread_local!` without `pub` also leaves documentation
+complete (Criterion's function is public, so its macros still limit the
+documentation inventory). A `macro_rules!` of the same name in the file
+shadows them, and every other item macro, such as a project's own, remains
+a gap.
+
 Attribute names do not become dependencies. Only values that wire modules, such
 as `#[path]`, affect the graph. Bare `crate`, `self`, and `super` prefixes also
 do not create pseudo-dependencies without a qualified segment.

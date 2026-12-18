@@ -272,7 +272,9 @@ impl FactVisitor {
 
     pub(super) fn record_item_macro(&mut self, item: &syn::ItemMacro) {
         let path = path_to_string(&item.mac.path);
-        if path != "macro_rules" {
+        let known =
+            rust_quality_lens_helpers::expansion::trusted_item_macro(&path, &self.local_macros);
+        if path != "macro_rules" && !known {
             self.note_unexpanded_macro(&item.mac, "item");
         }
         self.add_dependency_at(

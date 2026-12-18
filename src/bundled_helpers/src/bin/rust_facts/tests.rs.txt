@@ -51,6 +51,36 @@ fn macro_sites_keep_context_and_utf16_invocation_positions() {
     assert_eq!(parsed.macro_invocations[1].kind, "impl");
 }
 
+/// `thread_local!`, `compile_error!` and Criterion's group and main macros
+/// leave no gap; the same names defined by the file, and unknown item
+/// macros, still do.
+#[test]
+fn item_macros_with_a_known_output_leave_no_gap() {
+    let gaps = |source: &str| {
+        let facts = facts(source);
+        let mut gaps = facts.unsupported_patterns;
+        gaps.extend(facts.type_identity_limitations);
+        (gaps, facts.macro_invocations.len())
+    };
+    let known = "thread_local! { static DEPTH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }\n\
+                 compile_error!(\"unsupported\");\n\
+                 criterion::criterion_group!(benches, run);\ncriterion_main!(benches);\nfn run() {}\n";
+    assert_eq!(gaps(known), (Vec::new(), 0));
+    let shadowed = "macro_rules! thread_local { () => { pub fn made() {} } }\nthread_local!();\nlazy_static! {}\n";
+    let (shadowed, invocations) = gaps(shadowed);
+    assert_eq!(invocations, 2, "{shadowed:?}");
+    for expected in [
+        "unexpanded item macro thread_local!",
+        "unexpanded item macro lazy_static!",
+        "unexpanded macro thread_local! may generate types",
+    ] {
+        assert!(
+            shadowed.iter().any(|gap| gap.contains(expected)),
+            "{expected}: {shadowed:?}"
+        );
+    }
+}
+
 #[test]
 fn local_identifiers_do_not_become_module_dependencies() {
     let facts = facts(

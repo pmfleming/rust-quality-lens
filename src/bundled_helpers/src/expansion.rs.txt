@@ -173,9 +173,57 @@ pub fn trusted_macro(path: &str, local: &std::collections::HashSet<String>) -> b
     generates_no_items(path) && !local.contains(split(path).1)
 }
 
+/// Item macros whose output the inventory of functions, methods, types and
+/// impls knows, so an invocation leaves nothing uninventoried:
+/// `compile_error!` declares nothing; `thread_local!` declares statics of
+/// type `LocalKey`, never a function, method, type, impl or `static mut`;
+/// Criterion's `criterion_group!` declares one function, named by its first
+/// argument, and `criterion_main!` a `main`, each only calling the
+/// benchmarks it names, generated functions that are not measured, like
+/// those of other macros. Bare, or qualified by the crate that defines them.
+#[must_use]
+pub fn known_item_output(path: &str) -> bool {
+    let (crate_name, name) = split(path);
+    match name {
+        "compile_error" => crate_name.is_none_or(|krate| matches!(krate, "std" | "core")),
+        "thread_local" => crate_name.is_none_or(|krate| krate == "std"),
+        "criterion_group" | "criterion_main" => crate_name.is_none_or(|krate| krate == "criterion"),
+        _ => false,
+    }
+}
+
+/// Whether an invocation of the item macro at `path` with `tokens` declares
+/// no public item: `compile_error!`, and a `thread_local!` that declares no
+/// `pub` static. Criterion's macros declare a public function.
+#[must_use]
+pub fn declares_no_public_item(path: &str, tokens: &proc_macro2::TokenStream) -> bool {
+    let public = || {
+        tokens
+            .clone()
+            .into_iter()
+            .any(|token| matches!(token, proc_macro2::TokenTree::Ident(ident) if ident == "pub"))
+    };
+    known_item_output(path)
+        && match split(path).1 {
+            "compile_error" => true,
+            "thread_local" => !public(),
+            _ => false,
+        }
+}
+
+/// An item macro whose output is known ([`known_item_output`]) and that no
+/// local `macro_rules!` of the same name shadows.
+#[must_use]
+pub fn trusted_item_macro(path: &str, local: &std::collections::HashSet<String>) -> bool {
+    known_item_output(path) && !local.contains(split(path).1)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{generates_no_items, known_derive, test_cfg, trait_only_derive};
+    use super::{
+        declares_no_public_item, generates_no_items, known_derive, known_item_output, test_cfg,
+        trait_only_derive, trusted_item_macro,
+    };
 
     #[test]
     fn only_listed_macros_and_derives_are_trusted() {
@@ -206,5 +254,41 @@ mod tests {
         assert!(!known_derive(&custom));
         assert!(test_cfg(&syn::parse_quote!(#[cfg(test)])));
         assert!(!test_cfg(&syn::parse_quote!(#[cfg(unix)])));
+    }
+
+    #[test]
+    fn only_listed_item_macros_have_a_known_output() {
+        for known in [
+            "thread_local",
+            "std::thread_local",
+            "compile_error",
+            "core::compile_error",
+            "criterion_group",
+            "criterion::criterion_main",
+        ] {
+            assert!(known_item_output(known), "{known}");
+        }
+        for unknown in [
+            "lazy_static",
+            "core::thread_local",
+            "other::criterion_group",
+            "profile_bin_entry",
+            "make",
+        ] {
+            assert!(!known_item_output(unknown), "{unknown}");
+        }
+        let local = std::collections::HashSet::from(["thread_local".to_string()]);
+        assert!(!trusted_item_macro("thread_local", &local), "shadowed");
+        assert!(trusted_item_macro("criterion_main", &local));
+        let private: proc_macro2::TokenStream = syn::parse_quote!(
+            static D: u8 = 0;
+        );
+        let public: proc_macro2::TokenStream = syn::parse_quote!(
+            pub static D: u8 = 0;
+        );
+        assert!(declares_no_public_item("thread_local", &private));
+        assert!(!declares_no_public_item("thread_local", &public));
+        assert!(!declares_no_public_item("criterion_group", &private));
+        assert!(!declares_no_public_item("lazy_static", &private));
     }
 }
