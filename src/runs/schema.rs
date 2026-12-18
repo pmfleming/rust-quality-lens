@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use anyhow::Result;
 
 use super::store::{Derived, Parent, Record, RecordSpec, RunStore, Schema};
+use super::test_binaries::RunTestBinary;
 
 /// One measured project, keyed so it survives moving or re-cloning the
 /// checkout: the repository's root commit plus the project's directory inside
@@ -435,7 +436,8 @@ impl Record for RunCommand {
 /// A finished phase or child process, numbered and keyed when written.
 pub(super) enum Step {
     Phase(RunPhase),
-    Command(RunCommand),
+    /// A child process, and the test binaries it ran ([`RunTestBinary`]).
+    Command(RunCommand, Vec<RunTestBinary>),
 }
 
 impl Step {
@@ -443,7 +445,7 @@ impl Step {
     pub(super) fn span(&self) -> (Option<i64>, i64) {
         match self {
             Self::Phase(phase) => (phase.started_ms, phase.duration_ms),
-            Self::Command(command) => (command.started_ms, command.duration_ms),
+            Self::Command(command, _) => (command.started_ms, command.duration_ms),
         }
     }
 
@@ -464,15 +466,22 @@ impl Step {
                 }],
                 &[],
             ),
-            Self::Command(command) => store.upsert(
-                &[RunCommand {
+            Self::Command(command, binaries) => {
+                let binaries = binaries.into_iter().map(|binary| RunTestBinary {
+                    run_id: run_id.clone(),
+                    command_ordinal: ordinal,
+                    ..binary
+                });
+                let binaries = binaries.collect::<Vec<_>>();
+                let command = RunCommand {
                     run_id,
                     ordinal,
                     tool,
                     ..command
-                }],
-                &[],
-            ),
+                };
+                store.upsert(&[command], &[])?;
+                store.upsert(&binaries, &[])
+            }
         }
     }
 }
@@ -514,6 +523,7 @@ pub(crate) const SCHEMA: Schema = Schema {
         RecordSpec::of::<OutcomeFile>(),
         RecordSpec::of::<RunPhase>(),
         RecordSpec::of::<RunCommand>(),
+        RecordSpec::of::<RunTestBinary>(),
         RecordSpec::of::<RunInputChange>(),
     ],
     derived: &[INDEXES, super::review::VIEWS],

@@ -46,6 +46,7 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 | `run_capability` | adoption capability state per run |
 | `run_phase` | internal step, listed below, with the tool `measure` was producing and when it started (`started_ms` after the run did) |
 | `run_command` | child process: program, arguments, status, exit code, duration, when it started |
+| `run_test_binary` | test binary a `cargo test` (`build` `plain`) or `cargo llvm-cov` (`instrumented`) child process ran, keyed by that command's `ordinal`: its Cargo target (the executable's name without the hash), `kind` (`unittests` or `tests`), source file, libtest's result and counts, and its wall time as libtest measured it (below) |
 | `run_input_change` | quality input file found added, removed or modified while the run measured, with the check that found it (at most twenty per run; the error counts the rest) |
 | `finding` | finding per project, followed by its lens identity from first report to resolution, with its `scope` (`production` or `test`) and whether policy counts it (`policy_selected`; advisory findings such as `unwrap` in test code do not count) |
 | `finding_event` | `opened`, `resolved`, `reopened` or `severity-changed`, at most one per finding and run |
@@ -116,6 +117,7 @@ also shows. `--project <dir>` narrows every view to one project.
 | `review_nondeterminism` | Did a deterministic tool publish different rows for the same inputs, configuration and build? |
 | `review_gap_kinds`, `review_gaps` | Which gaps keep making publications partial, per tool and kind, and each one? |
 | `review_tool_time`, `review_phase_time`, `review_command_time` | Where does the time go, per rqlens version? |
+| `review_test_binary_time` | Which test binaries make the test suite slow, per project, build and target? |
 | `review_unaccounted` | How much of each command's time does no phase, tool or child command explain? Grouped by command and its first argument, such as `runs report`; for `measure`, by every tool as typed, such as `measure hotspots` or `measure locality map` |
 | `review_input_changes` | Which input files changed during measurements, and how often? A path that keeps changing, or appears during a test or coverage run, is likely written by the measured project itself |
 | `review_repeated_work` | Which deterministic tools were rerun on unchanged inputs? |
@@ -124,12 +126,29 @@ also shows. `--project <dir>` narrows every view to one project.
 | `review_trajectory` | How did each project's metrics move from their first recorded value? |
 | `review_outcomes` | Did defect, revert and security commits touch files the lens had flagged beforehand, compared with how many files are flagged now? |
 
+### Test binary times
+
+Stable libtest prints no time per test, but one `test result: … finished in
+<seconds>s` line per test binary on standard output, and Cargo prints
+`Running <source> (<executable>)` on standard error before it starts each
+binary (`Running unittests …` for a library's or binary's own tests), then
+`Doc-tests <crate>` before each crate's doc-tests, which come after every
+binary. The streams are captured apart, so the k-th `Running` header is
+paired with the k-th result line. Nothing is recorded for a command whose
+pairing is ambiguous: fewer result lines than headers (a binary crashed or
+has no libtest harness), more without doc-tests, fewer left over than
+doc-test runs, a doc-test status line among the binaries' results, or
+truncated output. Doc-tests themselves are not recorded (a merged doc-test
+run prints more than one result line). A reused test observation executed
+nothing and records nothing. `test_case.last_duration` stays empty: no time
+per test is invented.
+
 The report ends with the blocking rules that have never reported a finding.
 A silent rule may simply be satisfied; it is a prompt to check that it can
 fire.
 
-`rqlens runs prune --older-than-days <n>` deletes phases, commands, gaps,
-input changes and per-file state of older runs. Runs, publications, metrics, findings and
+`rqlens runs prune --older-than-days <n>` deletes phases, commands, test
+binaries, gaps, input changes and per-file state of older runs. Runs, publications, metrics, findings and
 outcomes stay, so trends and effectiveness survive pruning.
 
 ## First review (2026-11-26)

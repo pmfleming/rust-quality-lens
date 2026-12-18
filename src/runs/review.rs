@@ -82,6 +82,16 @@ pub(super) const VIEWS: &[Derived] = &[
          WHEN instr(c.arguments, ' ') > 0 THEN substr(c.arguments, 1, instr(c.arguments, ' ') - 1) \
          ELSE c.arguments END",
     ),
+    view(
+        "review_test_binary_time",
+        "CREATE VIEW review_test_binary_time AS \
+         SELECT r.project_id, p.name AS project, b.build, b.target, b.kind, b.source, COUNT(*) AS runs, \
+         CAST(AVG(b.duration_ms) AS INTEGER) AS average_ms, MAX(b.duration_ms) AS max_ms, \
+         SUM(b.duration_ms) AS total_ms, MAX(r.started_at) AS last_seen \
+         FROM run_test_binary b JOIN run r ON r.run_id = b.run_id \
+         LEFT JOIN project p ON p.project_id = r.project_id \
+         GROUP BY r.project_id, b.build, b.target, b.kind, b.source",
+    ),
     // Per command and its first argument when that is not an option, such
     // as `check` or `runs report`; for `measure` every tool it was given, as
     // typed, such as `measure hotspots` or `measure locality map`.
@@ -306,6 +316,16 @@ const PERFORMANCE: &[Section] = &[
         limit: 15,
     },
     Section {
+        title: "Slowest test binaries",
+        explanation: "Wall time of each test binary of `cargo test` (plain) and `cargo llvm-cov` \
+                      (instrumented) runs, as libtest measured it; review_test_binary_time.",
+        view: "review_test_binary_time",
+        columns: "project, build, target, kind, source, runs, average_ms, max_ms, last_seen",
+        condition: "",
+        order: "average_ms DESC",
+        limit: 15,
+    },
+    Section {
         title: "Repeated work",
         explanation: "Deterministic tools measured again with unchanged inputs and identical results.",
         view: "review_repeated_work",
@@ -514,8 +534,10 @@ fn cell(value: &Value) -> String {
 /// commands, gaps and per-file state. Runs, tool publications, metrics,
 /// findings and outcomes stay, so trends and effectiveness survive.
 pub(super) fn prune(store: &RunStore, days: u32) -> Result<Vec<(&'static str, i64)>> {
-    const DETAIL: [&str; 5] = [
+    // Children before their parents: run_test_binary references run_command.
+    const DETAIL: [&str; 6] = [
         "run_phase",
+        "run_test_binary",
         "run_command",
         "run_gap",
         "run_module",

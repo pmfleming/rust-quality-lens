@@ -111,12 +111,21 @@ buries the 19 status lines printed before it. Idea: write the report to the
 output directory and print the status lines, the failed policies and the
 path; keep `--json` (or `check`) for consumers that want it on standard output.
 
-### 7. Per-test durations are not recorded (open)
+### 7. Per-test durations are not recorded (fixed per test binary)
 
 `test_case.last_duration` is empty for every test (stable libtest does not
 report times), so the lens cannot say which tests make a 155 s suite slow.
 Idea: record the wall time of each test binary at least (Cargo prints one
 "Running" line per binary), or use `--report-time` where the toolchain allows.
+
+Fixed per test binary: run history's `run_test_binary` keeps each binary's
+wall time from libtest's `finished in` line, for the plain run and the
+instrumented run, paired with Cargo's `Running` header (target, source
+file), and `rqlens runs report` lists the slowest under "Slowest test
+binaries". On a fixture whose unit test sleeps 300 ms the library's binary
+reads 300 ms and its integration test 0 ms. Per-test times stay empty:
+`--report-time` is unstable, and none are invented. Not measured on
+Scratchpad here, which would mean running its suite.
 
 ### 8. `else if` chains are scored as nesting in the hotspot metrics (fixed)
 

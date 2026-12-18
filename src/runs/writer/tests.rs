@@ -120,7 +120,7 @@ fn time_no_step_covers_is_recorded_as_unaccounted() -> Result<()> {
         started_ms: Some(50),
         ..RunCommand::default()
     };
-    state.handle(Message::Step(Step::Command(command)))?;
+    state.handle(Message::Step(Step::Command(command, Vec::new())))?;
     let phase = RunPhase {
         name: "config".into(),
         duration_ms: 200,
@@ -184,6 +184,38 @@ fn input_changes_are_kept_with_their_run() -> Result<()> {
             serde_json::json!({"project": null, "path": "src/generated.rs", "change": "added",
             "runs": 1, "checkpoint": "after coverage"})
         ]
+    );
+    Ok(())
+}
+
+/// The test binaries a command ran are written with the command's ordinal.
+#[test]
+fn test_binaries_are_written_with_their_command() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut state = started(directory.path(), "measure")?;
+    let binary = crate::runs::test_binaries::RunTestBinary {
+        position: 1,
+        build: "plain".into(),
+        target: "tab_tests".into(),
+        kind: "tests".into(),
+        result: "ok".into(),
+        duration_ms: 156_810,
+        ..Default::default()
+    };
+    let command = RunCommand {
+        program: "cargo".into(),
+        duration_ms: 160_000,
+        ..RunCommand::default()
+    };
+    state.handle(Message::Step(Step::Command(command, vec![binary])))?;
+    finish(&mut state, 200_000)?;
+    let rows = state.store.query_json(
+        "SELECT c.program, b.target, b.duration_ms FROM run_test_binary b \
+         JOIN run_command c ON c.run_id = b.run_id AND c.ordinal = b.command_ordinal",
+    )?;
+    assert_eq!(
+        rows,
+        [serde_json::json!({"program": "cargo", "target": "tab_tests", "duration_ms": 156_810})]
     );
     Ok(())
 }

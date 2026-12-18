@@ -31,6 +31,7 @@ mod project;
 mod review;
 mod schema;
 mod store;
+mod test_binaries;
 mod writer;
 
 pub(crate) use cli::run as command;
@@ -304,22 +305,27 @@ pub(crate) fn record_command(outcome: &CommandOutcome) {
     }
     let arguments = outcome.command.get(1..).unwrap_or_default().join(" ");
     let duration_ms = i64::try_from(outcome.duration_ms).unwrap_or(i64::MAX);
-    send(Message::Step(Step::Command(RunCommand {
-        // Helper binaries live under long cache paths; their name is enough.
-        program: outcome
-            .command
-            .first()
-            .map(|program| file_name(program))
-            .unwrap_or_default(),
-        arguments: truncated(arguments, ARGUMENTS_LIMIT),
-        status: outcome.status.as_str().into(),
-        exit_code: outcome.exit_code.map(i64::from),
-        duration_ms,
-        reason: outcome.reason.clone(),
-        // The runner reports a command once it has ended.
-        started_ms: offset(Instant::now()).map(|ended| ended.saturating_sub(duration_ms).max(0)),
-        ..RunCommand::default()
-    })));
+    let binaries = test_binaries::of(outcome);
+    send(Message::Step(Step::Command(
+        RunCommand {
+            // Helper binaries live under long cache paths; their name is enough.
+            program: outcome
+                .command
+                .first()
+                .map(|program| file_name(program))
+                .unwrap_or_default(),
+            arguments: truncated(arguments, ARGUMENTS_LIMIT),
+            status: outcome.status.as_str().into(),
+            exit_code: outcome.exit_code.map(i64::from),
+            duration_ms,
+            reason: outcome.reason.clone(),
+            // The runner reports a command once it has ended.
+            started_ms: offset(Instant::now())
+                .map(|ended| ended.saturating_sub(duration_ms).max(0)),
+            ..RunCommand::default()
+        },
+        binaries,
+    )));
 }
 
 fn file_name(program: &str) -> String {
