@@ -200,6 +200,14 @@ first day, and no defect commit has landed since recording began.
   finding hidden by a gap in another file, for example an item made public
   through an unexpanded macro elsewhere, is recorded as resolved
   (`other-change`, or `fixed` if its own file changed too).
+- `runs.db-wal`, Turso's write-ahead log, is never emptied when a command
+  ends (the `turso` crate does not close connections, which is when Turso
+  would; see `docs/evidence-pipeline.md`, "The store's write-ahead log").
+  Every command commits several times, so Turso starts the log over within
+  the run and it stays at a few MB: between 24 KB and 3.9 MB whenever it
+  was checked on a machine with about 600 recorded runs. Opening run history
+  truncates a log longer than 64 MiB, which would mean something else kept
+  it growing, and warns or fails as `lens.db` does when it cannot.
 
 ## Spike results (Turso 0.8.3)
 

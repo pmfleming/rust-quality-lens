@@ -243,6 +243,13 @@ the fix and 1.68 to 1.92 s without (run history's duration; the truncation
 itself 5 to 7 ms), and `measure static` 20.6 to 21.3 s against 19.5 to
 22.1 s wall time in two series of three and five runs.
 
+Run history (`~/.local/state/rqlens/runs.db`) has the same cause but not the
+growth: every command commits several times, so Turso starts its log over
+within each run. On this machine, with 594 runs recorded, `runs.db-wal` was
+1.5 MB and later 3.6 MB beside a 55 MB database, and a copy that recorded 64
+more runs stayed between 24 KB and 3.9 MB. Opening it now truncates a log
+longer than 64 MiB, which would mean something else kept it growing.
+
 ## After the fixes (2026-12-18, second session)
 
 `rqlens measure static` on two fresh checkouts of Scratchpad (the base commit

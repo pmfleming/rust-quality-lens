@@ -14,7 +14,8 @@
 //! until the busy timeout, which for `lens.db` is an hour of retrying at full
 //! CPU.
 //!
-//! So `lens.db` truncates the log itself, after every commit and on open.
+//! So the stores truncate the log themselves: `lens.db` after every commit
+//! and on open, run history on open when its log is unexpectedly long.
 use super::Store;
 use anyhow::{Result, bail};
 use std::io::Read;

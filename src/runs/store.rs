@@ -30,6 +30,10 @@ type Compatible = std::result::Result<(), String>;
 const APPLICATION_ID: i64 = 0x5251_4c52;
 /// How long a writer waits for another process's transaction.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
+/// A log longer than this is truncated on open (`store::log`). Every
+/// command commits several times, so the log starts over within each run
+/// and stays at a few MB; past this bound something else kept it growing.
+const LOG_BOUND_BYTES: u64 = 64 << 20;
 
 /// A row struct stored as one STRICT table with a primary key.
 pub(crate) trait Record: Serialize + DeserializeOwned + 'static {
@@ -240,6 +244,11 @@ impl RunStore {
     fn connect(path: &Path) -> Result<Self> {
         let (database, connection) =
             crate::store::connect(path, Duration::from_secs(10), BUSY_TIMEOUT)?;
+        let reset = format!(
+            "move {0} with its {0}-wal and {0}-tshm files aside to start a new run history",
+            path.display()
+        );
+        crate::store::log::bound_on_open(path, &connection, LOG_BOUND_BYTES, &reset)?;
         block_on(connection.execute("PRAGMA foreign_keys = ON", ()))
             .context("enabling foreign keys")?;
         Ok(Self {
@@ -493,7 +502,8 @@ fn move_aside(path: &Path, temporary: &Path) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Derived, Opened, Parent, Record, RecordSpec, RunStore, Schema};
+    use super::{Derived, LOG_BOUND_BYTES, Opened, Parent, Record, RecordSpec, RunStore, Schema};
+    use crate::store::log::log_bytes;
     use anyhow::{Context, Result};
 
     #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -659,6 +669,33 @@ mod tests {
         );
         let kept = RunStore::open(&moved, &V1)?.store;
         assert_eq!(kept.select::<Parent1>("1 = 1", Vec::new())?, vec![parent()]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_log_past_its_bound_is_truncated_on_open() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("runs.db");
+        let mut sizes = Vec::new();
+        // Each round is a new process that commits once, appending.
+        for round in 0..2 {
+            let store = RunStore::open(&path, &V1)?.store;
+            let rows = (0..25)
+                .map(|index| Parent1 {
+                    id: format!("{round} {index}"),
+                    label: "x".repeat(1 << 20),
+                })
+                .collect::<Vec<_>>();
+            store.transaction(|store| store.upsert(&rows, &[]))?;
+            sizes.push(log_bytes(&path));
+        }
+        assert!(
+            sizes[0] < LOG_BOUND_BYTES && sizes[1] > LOG_BOUND_BYTES,
+            "{sizes:?}"
+        );
+        let store = RunStore::open(&path, &V1)?.store;
+        assert!(log_bytes(&path) <= 32, "only a header is left: {sizes:?}");
+        assert_eq!(store.select::<Parent1>("1 = 1", Vec::new())?.len(), 50);
         Ok(())
     }
 }
