@@ -77,7 +77,7 @@ unchanged; intentional coverage loss requires review, not silent suppression.
   item declared in its body, such as a helper function or an impl block, is
   measured on its own and adds nothing to the enclosing function; closures
   belong to the function that contains them
-  ([complexity model v3](measurement-upgrades.md#complexity-model-v3)).
+  ([complexity model v4](measurement-upgrades.md#complexity-model-v4)).
 - A test checks when its own body asserts, or when it calls a function of
   the project's test code that checks, found by name in the same file and
   then in the files of the same target; `rust.test.no-assertion` reports a

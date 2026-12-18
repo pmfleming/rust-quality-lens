@@ -124,6 +124,28 @@ impl<'ast> Visit<'ast> for FunctionComplexity {
         }
     }
 
+    /// Visited inside the branch [`Self::visit_expr`] entered for this `if`.
+    /// An `else if` continues the chain at the depth of its first `if`: it
+    /// adds a branch and a path as that `if` did, not a nesting level, so a
+    /// flat chain of `else if` arms nests no deeper than one `if`.
+    fn visit_expr_if(&mut self, expression: &'ast ExprIf) {
+        self.visit_expr(&expression.cond);
+        self.visit_block(&expression.then_branch);
+        match expression
+            .else_branch
+            .as_ref()
+            .map(|(_, other)| other.as_ref())
+        {
+            Some(syn::Expr::If(chained)) => {
+                self.leave_branch();
+                self.enter_branch(1);
+                self.visit_expr_if(chained);
+            }
+            Some(other) => self.visit_expr(other),
+            None => {}
+        }
+    }
+
     fn visit_expr_binary(&mut self, expression: &'ast ExprBinary) {
         if matches!(expression.op, BinOp::And(_) | BinOp::Or(_)) {
             self.branch_pressure += 1;

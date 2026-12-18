@@ -65,7 +65,7 @@ Recovery remains partial: calibrated hotspot scores are `null`, and map inputs
 that require complete syntax remain unknown. If Tree-sitter cannot produce a
 tree, RQLens retains text-only evidence.
 
-### Complexity model v3
+### Complexity model v4
 
 Function facts include versioned cyclomatic and cognitive complexity.
 Cyclomatic complexity starts at one and counts Rust decisions, match arms and
@@ -93,6 +93,20 @@ Syntax-tree clone hashing is unchanged: a function's hash covers its whole
 text, nested items included, and nested items are never hashed on their own,
 so nothing is counted twice there; excluding them would report functions that
 differ only in their nested helpers as clones over lines that differ.
+
+Branch pressure, path pressure and maximum nesting depth, the syntax inputs of
+the calibrated hotspot score, treat an `else if` as continuing the chain of its
+first `if`, as cognitive complexity already did: each `else if` adds a branch
+(one plus the chain's depth) and a path, not a nesting level, so a flat chain
+of eight arms nests one level instead of eight. An `if` inside an arm, or
+inside a plain `else` block, still nests below the chain. Version 3 nested
+every `else if` one level deeper than the one before, which compounded its
+branch pressure: Scratchpad's `edit_change`
+(`src/app/ui/dialogs/text_history/presentation.rs`, a flat chain of 46 lines)
+measured branch pressure 32, nesting 7 and hotspot score 183.57, now 11, 2
+and 79.74. Cyclomatic and cognitive complexity are unchanged. Evidence from
+the version 3 helper has another helper digest in its input fingerprint, so
+it is stale and never reused.
 
 Module hotspot rows aggregate these raw metrics. They do not change the
 calibrated hotspot score.

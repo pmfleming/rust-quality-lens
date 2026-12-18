@@ -4,10 +4,10 @@
   ],
   "hotspots": [
     {
-      "max_function_score": 34.94,
+      "max_function_score": 19.15,
       "module_key": "math",
-      "p95_function_score": 34.94,
-      "score": 30.75
+      "p95_function_score": 19.15,
+      "score": 17.33
     },
     {
       "max_function_score": 6.38,

@@ -112,3 +112,14 @@ path; keep `--json` (or `check`) for consumers that want it on standard output.
 report times), so the lens cannot say which tests make a 155 s suite slow.
 Idea: record the wall time of each test binary at least (Cargo prints one
 "Running" line per binary), or use `--report-time` where the toolchain allows.
+
+### 8. `else if` chains are scored as nesting in the hotspot metrics (fixed)
+
+Branch pressure and nesting depth nested every `else if` one level deeper
+than the one before, unlike cognitive complexity. `edit_change` in
+`src/app/ui/dialogs/text_history/presentation.rs`, a flat eight-arm chain of
+46 lines, measured nesting 7 and hotspot score 183.57, the second worst in
+the project.
+
+Fixed: an `else if` continues its chain at the first `if`'s depth (complexity
+model v4); `edit_change` now measures nesting 2 and score 79.74.

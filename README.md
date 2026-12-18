@@ -535,7 +535,10 @@ short-circuit operators. Cognitive complexity also reflects nesting, `else`
 branches, logical sequences, labeled jumps, and closures. These raw metrics do
 not alter the calibrated hotspot score. Every per-function measure covers the
 function's own code: a function, impl block or other item declared inside it
-is measured on its own and adds nothing to the enclosing function.
+is measured on its own and adds nothing to the enclosing function. Branch
+pressure and nesting depth, which do feed the hotspot score, treat an `else if`
+as continuing its `if` chain: a flat chain of eight arms nests one level, not
+eight.
 
 Hotspots also report versioned **Halstead** operator/operand counts, volume,
 difficulty, and effort for functions and whole files. `halstead_effort` is

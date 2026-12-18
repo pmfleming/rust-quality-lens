@@ -316,6 +316,33 @@ match input {
     }
 }
 
+/// An `else if` continues its chain: each arm adds a branch and a path (to
+/// the function's own one) at
+/// the depth of the first `if`, never a nesting level, and an `if` inside an
+/// arm nests one level below the chain.
+#[test]
+fn else_if_chains_branch_without_nesting() {
+    let pressures = |source: &str| {
+        let syn_facts = facts(source);
+        let Some(function) = syn_facts.functions.first() else {
+            panic!("the function should exist");
+        };
+        (
+            function.branch_pressure,
+            function.path_pressure,
+            function.max_nesting_depth,
+        )
+    };
+    let chain = "fn chain(n: u8) -> u8 {\n    if n == 0 { 0 } else if n == 1 { 1 } else if n == 2 { 2 } \
+                 else if n == 3 { 3 } else { 4 }\n}\n";
+    assert_eq!(pressures(chain), (4, 5, 1), "four arms at depth zero");
+    let nested = "fn nested(n: u8, m: bool) -> u8 {\n    if n == 0 { 0 } else if m { if n == 1 { 1 } else { 2 } } \
+                  else { 3 }\n}\n";
+    assert_eq!(pressures(nested), (4, 4, 2), "the inner if nests once");
+    let in_else = "fn in_else(n: u8, m: bool) -> u8 {\n    if n == 0 { 0 } else { if m { 1 } else { 2 } }\n}\n";
+    assert_eq!(pressures(in_else), (3, 3, 2), "an if in a plain else nests");
+}
+
 /// Items only test builds compile are test-only spans; anything a build
 /// without `test` can compile is not.
 #[test]
