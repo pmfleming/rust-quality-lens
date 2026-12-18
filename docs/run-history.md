@@ -103,6 +103,7 @@ phase, tool or child command covered.
 | `publish` | rows | writing one tool's rows, separate from producing them |
 | `history-capture` | | reading back what a publication wrote, for run history |
 | `evidence-lock-wait`, `evidence-commit` | | waiting for and committing an evidence transaction; `measure` has one per publication group, plus one to decide which tools to produce |
+| `evidence-checkpoint` | after a commit: `busy` when another process kept the log; on open: `on open: <size>` for the log an earlier process left, `on open: busy` when it was kept | copying `lens.db-wal` into `lens.db` and truncating it, after a commit or on open (`docs/evidence-pipeline.md`, "The store's write-ahead log") |
 | `evidence-read` | how many reads (`N steps`) | every read of current evidence (`check`, `enforce`, `verify`, `adoption`, `sarif`), summed into one phase per tool; it has no single start |
 | `history-write` | | the wait at exit for run history to be written; it follows the run's duration |
 

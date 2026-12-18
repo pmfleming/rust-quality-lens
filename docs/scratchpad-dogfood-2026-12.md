@@ -202,6 +202,47 @@ but partial evidence still keeps `--fail-on partial` and `--fail-on
 test-failure` from passing; Scratchpad passes once it adds the three
 packages to its workspace or leaves them out of its source roots.
 
+### 12. The evidence store's log grew to 1 GB and measurements hung (fixed)
+
+About 100 measurements in eight hours, most of them `measure hotspots` and
+`measure static` by agents checking their work, left `target/analysis/` with
+a 29 MB `lens.db`, a 1.08 GB `lens.db-wal` and a 5 MB `lens.db-tshm`. From
+then on every measurement of changed content ran at full CPU without
+finishing; run history shows ten `measure hotspots` killed between 06:55
+and 07:31 UTC, the database last written by the last run that finished
+(06:51) and the log by the last killed one.
+
+Cause: Turso 0.8.3 empties its log only when a connection is closed, which
+the `turso` crate's `Connection` never does, and a process's first commit
+appends to the log an earlier process left. A command that commits more than
+once starts the log over within its own run, so `measure static` kept it at
+about 32 MB; a command that commits once does not, and each `measure
+hotspots` made it 36 MB longer (reproduced on a copy of Scratchpad: 69, 106,
+142, 178, 215, 251 MB after six runs). The kept log holds 262,468 pages,
+more than the 262,144 (64 blocks of 4,096) Turso's shared index of the log
+can list. Once the index is full, a transaction that has to add pages to the
+log (spilling or committing) is told the database is locked; a copy of the
+store reported it at row 142,361 of a 200,000-row insert after a 5-second
+busy timeout, and `lens.db` waits an hour for its lock, so `measure hotspots`
+spun inside the insertion of its 48,000 rows (killed after 3 minutes at
+full CPU; every gdb sample was in that insertion). Opening the store and
+reading through the 1 GB log took 0.24 s; neither was the problem.
+
+Fixed: the store truncates the log with `PRAGMA wal_checkpoint(TRUNCATE)`
+after every commit and on open, without waiting on another process that
+still reads from it, warns when the log is still above 256 MiB, and fails
+with how to reset the store when Turso can no longer index it
+(`docs/evidence-pipeline.md`, "The store's write-ahead log"). The log is
+0 bytes after each of six `measure hotspots` and three `measure static`
+runs. With the new build a copy of the kept store opened, folded its
+1,031 MiB log in 3.0 s and measured hotspots in 18 s (the old build did not
+finish in 3 minutes); later runs on it took as long as the old build's on
+the same store. Run times are unchanged: interleaving six runs of each build
+on its own copy of that store, `measure hotspots` took 1.66 to 1.98 s with
+the fix and 1.68 to 1.92 s without (run history's duration; the truncation
+itself 5 to 7 ms), and `measure static` 20.6 to 21.3 s against 19.5 to
+22.1 s wall time in two series of three and five runs.
+
 ## After the fixes (2026-12-18, second session)
 
 `rqlens measure static` on two fresh checkouts of Scratchpad (the base commit

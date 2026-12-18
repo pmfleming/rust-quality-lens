@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use turso::{Builder, Connection, Database, IoBackend, Value};
 
 mod columns;
+pub(crate) mod log;
 mod occupancy;
 pub(crate) use columns::{ColumnSpec, column_ddl, columns as traced_columns, decode, encode};
 
@@ -151,6 +152,7 @@ impl Store {
             remove_database(&path)?;
         }
         let store = Self::connect(&path)?;
+        store.bound_log_on_open()?;
         if store.pragma("application_id")? != APPLICATION_ID {
             store.create()?;
         }
@@ -210,6 +212,7 @@ impl Store {
                 block_on(self.connection.execute("COMMIT", ())).context("committing evidence")?;
                 drop(committing);
                 crate::runs::committed(transaction.id);
+                self.truncate_log();
                 Ok(value)
             }
             Err(error) => {

@@ -446,6 +446,43 @@ one transaction for everything they publish and check the inputs once before
 committing. The transaction is not a filesystem lock: a change that occurs and
 is completely reverted between two checks cannot be detected.
 
+### The store's write-ahead log
+
+A commit writes the changed pages to `lens.db-wal`, Turso's write-ahead log,
+before they reach `lens.db`. Turso 0.8.3 copies them into the database on its
+own after a commit that leaves more than 1,000 pages in the log, but it
+empties the log only when a connection is closed, which the `turso` crate
+never does, and a process's first commit appends to whatever log an earlier
+process left. Before this was handled, every command that committed only
+once (`measure hotspots`, or a run stopped after its first group) left the
+log longer by about all it published: about 36 MB per `measure hotspots` on
+Scratchpad, 1.08 GB after a day of such runs beside a 29 MB database. Turso's
+shared index of the log (`lens.db-tshm`) holds 262,144 pages (64 blocks of
+4,096), 1.08 GB with 4 KiB pages; once it is full, a transaction that has to
+add pages to the log is told the database is locked, and the store waits up
+to an hour for a lock (another process's measurement can hold it that long),
+retrying at full CPU. Measurements hung.
+
+So the store empties the log itself (`src/store/log.rs`). After every commit
+it runs `PRAGMA wal_checkpoint(TRUNCATE)`, which copies the remaining pages
+into the database and truncates the log to zero bytes; between commits the
+log holds at most one transaction's pages, and after a run none. On open, a
+log an earlier process left is truncated the same way, so a store with a long
+log from an older build recovers on the next run without help: Scratchpad's
+1.08 GB log took 3.0 s to fold, and `measure hotspots` then took 18 s
+instead of hanging. A truncation never waits: while another process reads an
+older snapshot or writes, it does nothing, and the log is truncated after a
+later commit or on a later open. When the log is still larger than 256 MiB
+after such an attempt, rqlens prints a warning naming its size and how to
+reset the store; when it holds more pages than Turso can index, opening the
+store fails with that message instead of hanging. Resetting means deleting
+`lens.db` with its `-wal` and `-tshm` files: it holds only current evidence,
+which the next `measure` produces again. Run history records each truncation
+as an `evidence-checkpoint` phase (`docs/run-history.md`).
+
+On Scratchpad a truncation after a commit takes 5 to 7 ms, within the
+run-to-run variation of `measure hotspots` (1.7 to 2.0 s).
+
 ## Reusing current evidence
 
 `measure` (and the `measure all` of `enforce`) does not produce a tool again
