@@ -103,6 +103,9 @@ impl Table for ArtifactGap {
 /// in `unresolved_without_macros` (`path:line:column name, …`, the column
 /// from 1 in the UTF-16 units the analyzer was asked in) and a note
 /// in `unresolved_without_macros_note`. They count in `unresolved_count`.
+/// When rust-analyzer ran, the references that do make the evidence partial
+/// are `unresolved_gap_count`, exactly, with the first 200 of their sites in
+/// `unresolved_gap_sites` (`path:line:column name (status), …`).
 /// Evidence whose graph the syntax fallback made, without rust-analyzer
 /// (`backend` `syntax_fallback`), also has `syntax_fallback_version`, the
 /// version of the rule that read its paths into edges.

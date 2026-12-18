@@ -129,6 +129,22 @@ the project.
 Fixed: an `else if` continues its chain at the first `if`'s depth (complexity
 model v4); `edit_change` now measures nesting 2 and score 79.74.
 
+### 9. Unresolved dependency references are not named (fixed)
+
+A heavy pass on Scratchpad leaves 9 dependency references rust-analyzer
+did not resolve, so locality, leverage, architecture rules and the map are
+partial with "semantic identity is incomplete: 9 dependency references were
+not resolved", and nothing says which nine. The weaker class
+(`unresolved_without_macros`) already listed its sites.
+
+Fixed: `semantic_identity.unresolved_gap_count` and
+`semantic_identity.unresolved_gap_sites` (the first 200, `path:line:column
+name (status)`) in `artifact_input`, kept through the semantic cache, and
+the gap text says where they are. Scratchpad's nine are method calls in the
+`#[cfg(test)]` module of `crates/linux_file_watch/src/lib.rs` (lines 275 to
+332: `.path()` seven times and `.clone()` twice) on values from
+`tempfile::tempdir()`, a dev-dependency of that package.
+
 ## After the fixes (2026-12-18, second session)
 
 `rqlens measure static` on two fresh checkouts of Scratchpad (the base commit

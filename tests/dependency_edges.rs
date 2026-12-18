@@ -434,3 +434,45 @@ fn members_unresolved_without_macros_are_weaker_gaps() -> anyhow::Result<()> {
     assert_eq!(again["unresolved_without_macros_count"], 1, "{again:?}");
     Ok(())
 }
+
+/// A path rust-analyzer finds no definition for makes the evidence partial,
+/// and the evidence says where it is: its site and status are published
+/// with an exact count, the gap names where to find them, and a resolution
+/// restored from the semantic cache lists the same sites.
+#[test]
+fn unresolved_paths_are_published_with_their_sites() -> anyhow::Result<()> {
+    let mut version = Command::new("rust-analyzer");
+    if version.arg("--version").output().is_err() {
+        return Ok(());
+    }
+    let lib = "pub mod span;\n\npub fn run() {\n    crate::span::missing();\n    crate::span::present();\n}\n";
+    let project = Project::library("gapped", lib)?;
+    project
+        .write(
+            "rqlens.toml",
+            "source_roots = ['src']\n[rust]\nidentity_resolution = 'auto'\nidentity_timeout_seconds = 120\n",
+        )?
+        .write("src/span.rs", "pub fn present() {}\n")?;
+    project.commit_all("initial")?;
+    project.run(&["measure", "locality", "map"])?;
+    let first = semantic_inputs(&project)?;
+    assert!(!locality_complete(&project)?, "{first:?}");
+    assert_eq!(first["unresolved_gap_count"], 1, "{first:?}");
+    let sites = first["unresolved_gap_sites"].as_str().unwrap_or_default();
+    assert_eq!(sites, "src/lib.rs:4:18 crate::span::missing (unresolved)");
+    let gap = project.row(
+        "SELECT detail FROM artifact_gap WHERE tool = 'locality' AND detail LIKE 'semantic identity%'",
+    )?;
+    let detail = gap["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("1 dependency references were not resolved")
+            && detail.contains("semantic_identity.unresolved_gap_sites"),
+        "{detail}"
+    );
+
+    project.run(&["measure", "locality", "map", "--no-reuse"])?;
+    let again = semantic_inputs(&project)?;
+    assert_eq!(again["unresolved_gap_sites"], first["unresolved_gap_sites"]);
+    assert_eq!(again["unresolved_gap_count"], 1, "{again:?}");
+    Ok(())
+}

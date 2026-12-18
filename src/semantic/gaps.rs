@@ -38,30 +38,69 @@ pub(super) fn classify(
     resolved
 }
 
+/// Gap sites published at most; the count beside them stays exact.
+pub(super) const GAP_SITE_LIMIT: usize = 200;
+
+/// Why evidence with `count` gaps is partial, and where their sites are.
+pub(super) fn reason(count: usize) -> String {
+    let listed = if count > GAP_SITE_LIMIT {
+        format!("the first {GAP_SITE_LIMIT} sites are")
+    } else {
+        "their sites are".to_string()
+    };
+    format!(
+        "{count} dependency references were not resolved ({listed} in artifact_input semantic_identity.unresolved_gap_sites)"
+    )
+}
+
 /// Each reference of the weaker class in `facts`, as `path:line:column
 /// name` with the path relative to `root`, in fact order.
 pub(super) fn sites_without_macros(root: &Path, facts: &[FileFacts]) -> Vec<String> {
-    let resolved = facts.iter().flat_map(|fact| {
+    let weak = sites(root, facts, |status| status == UNRESOLVED_WITHOUT_MACROS);
+    weak.map(|(site, _)| site).collect()
+}
+
+/// The references in `facts` that make the evidence partial ([`is_gap`]),
+/// as `path:line:column name (status)`, in fact order: their exact count
+/// and the first [`GAP_SITE_LIMIT`] of them.
+pub(super) fn gap_sites(root: &Path, facts: &[FileFacts]) -> (usize, Vec<String>) {
+    let mut count = 0;
+    let mut listed = Vec::new();
+    for (site, status) in sites(root, facts, is_gap) {
+        count += 1;
+        if listed.len() < GAP_SITE_LIMIT {
+            listed.push(format!("{site} ({status})"));
+        }
+    }
+    (count, listed)
+}
+
+/// The site (`path:line:column name`, the path relative to `root`, the
+/// column from 1) and status of each resolved reference in `facts` whose
+/// status `selected` accepts, in fact order.
+fn sites<'a>(
+    root: &'a Path,
+    facts: &'a [FileFacts],
+    selected: impl Fn(&str) -> bool + Copy + 'a,
+) -> impl Iterator<Item = (String, &'a str)> + 'a {
+    facts.iter().flat_map(move |fact| {
         let path = Path::new(&fact.path);
-        let path = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .display()
-            .to_string();
-        let weak = fact.graph.resolved_dependencies.iter();
-        let weak = weak.filter(|resolved| resolved.status == UNRESOLVED_WITHOUT_MACROS);
-        weak.map(move |resolved| {
+        let path = path.strip_prefix(root).unwrap_or(path);
+        let path = path.display().to_string();
+        let chosen = fact.graph.resolved_dependencies.iter();
+        let chosen = chosen.filter(move |resolved| selected(&resolved.status));
+        chosen.map(move |resolved| {
             let (line, column) = (resolved.line, resolved.column + 1);
-            format!("{path}:{line}:{column} {}", resolved.raw_path)
+            let site = format!("{path}:{line}:{column} {}", resolved.raw_path);
+            (site, resolved.status.as_str())
         })
-    });
-    resolved.collect()
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{UNRESOLVED_WITHOUT_MACROS, classify, is_gap};
-    use crate::facts::ResolvedDependencyFact;
+    use super::{GAP_SITE_LIMIT, UNRESOLVED_WITHOUT_MACROS, classify, gap_sites, is_gap, reason};
+    use crate::facts::{FileFacts, ResolvedDependencyFact};
 
     fn resolved(raw_path: &str, status: &str) -> ResolvedDependencyFact {
         ResolvedDependencyFact {
@@ -101,5 +140,37 @@ mod tests {
             let gap = !classified.status.starts_with("resolved_") && !weak;
             assert_eq!(is_gap(&classified.status), gap, "{raw} {status}");
         }
+    }
+
+    /// Every reference that makes the evidence partial is listed with its
+    /// site and status, the weaker class and resolved ones are not, and past
+    /// the limit the list stops while the count stays exact.
+    #[test]
+    fn gap_sites_name_each_gap_up_to_the_limit() {
+        let root = std::path::Path::new("/project");
+        let mut fact = FileFacts::test_fact("/project/src/user.rs", "user");
+        fact.graph.resolved_dependencies = vec![
+            resolved("crate::span::make", "unresolved"),
+            resolved(".line()", UNRESOLVED_WITHOUT_MACROS),
+            resolved("crate::span::Span", "resolved_local"),
+            resolved("gen::Thing", "unmapped_generated_definition"),
+        ];
+        let (count, sites) = gap_sites(root, std::slice::from_ref(&fact));
+        assert_eq!(count, 2);
+        assert_eq!(
+            sites,
+            [
+                "src/user.rs:1:1 crate::span::make (unresolved)",
+                "src/user.rs:1:1 gen::Thing (unmapped_generated_definition)",
+            ]
+        );
+        assert!(reason(count).contains("semantic_identity.unresolved_gap_sites"));
+
+        let many = vec![resolved("a::b", "unresolved"); GAP_SITE_LIMIT + 5];
+        fact.graph.resolved_dependencies = many;
+        let (count, sites) = gap_sites(root, std::slice::from_ref(&fact));
+        assert_eq!((count, sites.len()), (GAP_SITE_LIMIT + 5, GAP_SITE_LIMIT));
+        let first = format!("the first {GAP_SITE_LIMIT} sites");
+        assert!(reason(count).contains(&first), "{}", reason(count));
     }
 }

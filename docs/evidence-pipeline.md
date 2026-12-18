@@ -499,6 +499,20 @@ gap. `semantic_identity.macros_built` says which pass produced the evidence.
 it accepts a light pass whose only unresolved references are of the weaker
 class.
 
+The references that make the evidence partial are published with their
+sites too. When rust-analyzer ran, `semantic_identity.unresolved_gap_count`
+counts them exactly and `semantic_identity.unresolved_gap_sites` lists the
+first 200, in file and reference order, as `path:line:column name
+(status)` (the column as for the weaker class; the status says why:
+`unresolved`, `timeout`, `error: …`, `unindexed_project_definition`,
+`unmapped_generated_definition`, …), and the gap reads `semantic identity
+is incomplete: N dependency references were not resolved (their sites are
+in artifact_input semantic_identity.unresolved_gap_sites)`, or `the first
+200 sites are` when there are more. Both are computed from the reference
+results after resolution, so a resolution restored from the semantic cache
+lists the same sites as the run that stored it. Without rust-analyzer every
+reference is unresolved and none is listed.
+
 The evidence store holds one result per tool. Light and heavy evidence of the
 same inputs have the same input fingerprint (the pass is not configuration
 the fingerprint covers), but the analyzer settings in their reuse basis

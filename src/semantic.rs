@@ -64,6 +64,14 @@ pub(crate) struct IdentityResolutionSummary {
     /// Their sites, `path:line:column name`.
     #[serde(default)]
     pub(crate) unresolved_without_macros: Vec<String>,
+    /// References rust-analyzer answered for that make the evidence
+    /// partial ([`gaps::is_gap`]), counted exactly.
+    #[serde(default)]
+    pub(crate) unresolved_gap_count: usize,
+    /// The first [`gaps::GAP_SITE_LIMIT`] of their sites, `path:line:column
+    /// name (status)`.
+    #[serde(default)]
+    pub(crate) unresolved_gap_sites: Vec<String>,
     pub(crate) duration_ms: u128,
     pub(crate) analyzer_version: Option<String>,
     pub(crate) reason: Option<String>,
@@ -103,6 +111,8 @@ impl IdentityResolutionSummary {
             macros_built: false,
             unresolved_without_macros_count: 0,
             unresolved_without_macros: Vec::new(),
+            unresolved_gap_count: 0,
+            unresolved_gap_sites: Vec::new(),
             duration_ms: 0,
             analyzer_version: None,
             reason: (reference_count > 0).then(|| {
@@ -163,6 +173,8 @@ impl IdentityResolutionSummary {
                 let note = json!(gaps::NOTE);
                 object.insert("unresolved_without_macros_note".to_string(), note);
             }
+            let sites = self.unresolved_gap_sites.join(", ");
+            object.insert("unresolved_gap_sites".to_string(), json!(sites));
         }
         value
     }
@@ -227,6 +239,13 @@ fn resolve_inner(
     summary.macros_built = summary.available && config.builds_macros();
     summary.unresolved_without_macros = gaps::sites_without_macros(&config.project_root, facts);
     summary.unresolved_without_macros_count = summary.unresolved_without_macros.len();
+    if summary.available {
+        // From the results in `facts`, so a cache hit lists them as a miss does.
+        let (count, sites) = gaps::gap_sites(&config.project_root, facts);
+        summary.reason = (count > 0).then(|| gaps::reason(count));
+        summary.unresolved_gap_count = count;
+        summary.unresolved_gap_sites = sites;
+    }
     enforce_required(config, summary)
 }
 
@@ -436,12 +455,12 @@ impl ResolutionCounts {
             macros_built: false,
             unresolved_without_macros_count: 0,
             unresolved_without_macros: Vec::new(),
+            unresolved_gap_count: 0,
+            unresolved_gap_sites: Vec::new(),
             duration_ms: duration.as_millis(),
             analyzer_version,
-            reason: (self.unresolved > self.without_macros).then(|| {
-                let gaps = self.unresolved - self.without_macros;
-                format!("{gaps} dependency references were not resolved")
-            }),
+            reason: (self.unresolved > self.without_macros)
+                .then(|| gaps::reason(self.unresolved - self.without_macros)),
         }
     }
 }
