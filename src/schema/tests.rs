@@ -22,12 +22,19 @@ pub(crate) struct TestCase {
     pub(crate) identity_backend: String,
     pub(crate) description: String,
     pub(crate) kind: String,
-    /// `passed`, `failed`, `skipped`, `ignored` or `unknown` (not run).
+    /// `passed`, `failed`, `skipped` or `ignored` as observed; without an
+    /// observed status `not_applicable` (in code the target Cargo builds for
+    /// on this host does not compile), `not_covered` (in a package the test
+    /// command does not select) or `unknown`.
     pub(crate) last_status: String,
     pub(crate) last_duration: Option<f64>,
     /// The build the status was observed in: `plain` (`cargo test`) or
     /// `instrumented` (the coverage run); null when it was not observed.
     pub(crate) test_build: Option<String>,
+    /// Why a `not_applicable` or `not_covered` test has no status: the
+    /// condition that excludes it, or the command that does not select its
+    /// package; null otherwise.
+    pub(crate) status_reason: Option<String>,
     pub(crate) command: String,
 }
 
@@ -58,6 +65,8 @@ pub(crate) struct TestLayer {
     pub(crate) failed: u64,
     pub(crate) skipped: u64,
     pub(crate) unknown: u64,
+    pub(crate) not_applicable: u64,
+    pub(crate) not_covered: u64,
     pub(crate) failed_ratio: f64,
 }
 
@@ -78,6 +87,12 @@ pub(crate) struct TestRun {
     pub(crate) layer_count: usize,
     pub(crate) failed: usize,
     pub(crate) unknown: usize,
+    /// Tests in code the target Cargo builds for on this host does not
+    /// compile: not run here, and not unknown.
+    pub(crate) not_applicable: usize,
+    /// Tests in packages the test command does not select: not executed,
+    /// which makes the evidence of a run partial.
+    pub(crate) not_covered: usize,
     pub(crate) run_failed: bool,
     pub(crate) compile_failed: bool,
     pub(crate) run_status: Option<String>,

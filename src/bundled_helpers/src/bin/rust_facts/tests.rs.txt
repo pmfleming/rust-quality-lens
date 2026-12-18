@@ -514,3 +514,28 @@ fn references_and_module_declarations_carry_their_cfg_conditions() {
     assert!(unparsed["unparsed"].is_string(), "{unparsed}");
     assert_eq!(json(&facts.module_files[0].cfg), windows);
 }
+
+/// A test carries the `cfg` conditions of the code it is in, its own
+/// attributes and its module's included, so the lens can tell a test the
+/// measured target does not compile.
+#[test]
+fn tests_carry_their_cfg_conditions() {
+    let source = "#[cfg(windows)]\n#[test]\nfn own() {}\n#[test]\nfn plain() {}\n#[cfg(all(test, windows))]\nmod tests {\n    #[test]\n    fn inner() {}\n}\n";
+    let facts = facts(source);
+    let conditions = facts.tests.iter().map(|test| {
+        let cfg = serde_json::to_value(&test.cfg).unwrap_or_default();
+        (test.name.as_str(), cfg)
+    });
+    let windows = serde_json::json!({"is": "windows"});
+    assert_eq!(
+        conditions.collect::<Vec<_>>(),
+        [
+            ("own", windows.clone()),
+            ("plain", serde_json::Value::Null),
+            (
+                "inner",
+                serde_json::json!({"all": [{"is": "test"}, windows]})
+            ),
+        ]
+    );
+}

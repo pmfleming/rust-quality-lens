@@ -257,12 +257,8 @@ pub(super) fn mark_inactive(root: &Path, facts: &mut [FileFacts], target: &Targe
     let files = inactive_files(root, facts, target);
     for fact in facts.iter_mut() {
         let package = fact.package_name.clone();
-        let file = files.get(&path_key(root, &fact.path)).cloned();
-        let excluded = |cfg: &Option<Cfg>| {
-            let cfg = cfg.as_ref();
-            let own = cfg.filter(|cfg| target.holds(cfg, &package) == Some(false));
-            own.map(ToString::to_string).or_else(|| file.clone())
-        };
+        let file = files.get(&path_key(root, &fact.path));
+        let excluded = |cfg: &Option<Cfg>| excluded(target, &package, file, cfg.as_ref());
         for reference in &mut fact.graph.dependency_references {
             reference.inactive = excluded(&reference.cfg);
         }
@@ -275,6 +271,40 @@ pub(super) fn mark_inactive(root: &Path, facts: &mut [FileFacts], target: &Targe
             site.inactive = excluded(&site.cfg);
         }
     }
+}
+
+/// The tests of `facts` in code `target` does not compile, by their path
+/// and line, each with the condition that excludes it.
+pub(super) fn inactive_tests(
+    root: &Path,
+    facts: &[FileFacts],
+    target: &Target,
+) -> BTreeMap<(String, usize), String> {
+    let files = inactive_files(root, facts, target);
+    let mut inactive = BTreeMap::new();
+    for fact in facts {
+        let file = files.get(&path_key(root, &fact.path));
+        for test in &fact.items.tests {
+            let package = &fact.package_name;
+            if let Some(condition) = excluded(target, package, file, test.cfg.as_ref()) {
+                inactive.insert((test.path.clone(), test.line), condition);
+            }
+        }
+    }
+    inactive
+}
+
+/// The condition that excludes code under `cfg` in `package` from what
+/// `target` compiles, else the condition of its `file` when the target does
+/// not compile that file; `None` when the code may be compiled.
+fn excluded(
+    target: &Target,
+    package: &str,
+    file: Option<&String>,
+    cfg: Option<&Cfg>,
+) -> Option<String> {
+    let own = cfg.filter(|cfg| target.holds(cfg, package) == Some(false));
+    own.map(ToString::to_string).or_else(|| file.cloned())
 }
 
 /// `path`, under `root` when relative, the way the file system names it.

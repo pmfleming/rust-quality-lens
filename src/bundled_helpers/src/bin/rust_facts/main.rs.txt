@@ -76,6 +76,10 @@ struct TestFact {
     /// included ([`checks`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     calls: Vec<String>,
+    /// The `cfg` conditions of the code the test is in, its own attributes
+    /// included ([`cfg`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cfg: Option<cfg::Cfg>,
 }
 
 #[derive(Serialize)]

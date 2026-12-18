@@ -249,6 +249,20 @@ fn resolve_inner(
     enforce_required(config, summary)
 }
 
+/// The tests of `facts` in code the target Cargo builds for here does not
+/// compile ([`mod@cfg`], with `cfg(test)` set), by path and line, each with
+/// the condition that excludes it: a test command on this host never runs
+/// them. `rustc` is asked within `timeout`.
+pub(crate) fn inactive_tests(
+    config: &LensConfig,
+    facts: &[FileFacts],
+    timeout: Duration,
+) -> BTreeMap<(String, usize), String> {
+    let metadata = config.cargo_metadata.iter().chain(&config.source_metadata);
+    let target = cfg::Target::of(&config.project_root, timeout, metadata);
+    cfg::inactive_tests(&config.project_root, facts, &target)
+}
+
 /// Resolves `candidates`, reusing the cached resolution of the same inputs.
 fn resolve_active(
     config: &LensConfig,

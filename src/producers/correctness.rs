@@ -17,6 +17,9 @@ use crate::schema::{TestCase, TestLayer, TestRun};
 use crate::store::Transaction;
 use crate::util::project_relative_path;
 
+mod unobserved;
+use unobserved::{NOT_APPLICABLE, NOT_COVERED, Unobserved};
+
 pub(super) fn produce(
     config: &LensConfig,
     context: &RunContext,
@@ -34,20 +37,16 @@ pub(super) fn produce(
         .unwrap_or_default();
     let build = observation.as_ref().map(|observation| observation.build);
     let covered = Covered::load(context, evidence, &mut confidence)?;
-    let tests = context
-        .correctness_facts
-        .iter()
-        .filter(|fact| fact.parse_status == "ok")
-        .flat_map(|fact| file_tests(config, context, fact, &statuses, &covered))
-        .map(|mut test| {
-            test.test_build = build
-                .filter(|_| test.last_status != "unknown")
-                .map(str::to_string);
-            test
-        })
-        .collect::<Vec<_>>();
+    let statuses = Statuses {
+        observed: &statuses,
+        unobserved: Unobserved::of(config, &context.correctness_facts),
+    };
+    let tests = all_tests(config, context, &statuses, &covered, build);
     let layers = layer_rows(&tests);
-    let mut summary = run_summary(&tests, layers.len(), &statuses, covered.files);
+    let mut summary = run_summary(&tests, layers.len(), statuses.observed, covered.files);
+    if observation.is_some() && summary.not_covered > 0 {
+        mark_not_covered(&mut confidence, &tests, &statuses.unobserved);
+    }
     if let Some(observation) = &observation {
         summary.test_build = Some(observation.build.to_string());
         summary.observation = Some(observation.origin.to_string());
@@ -58,6 +57,27 @@ pub(super) fn produce(
     let mut rows = Rows::default();
     rows.add(tests).add(layers).add(vec![summary]);
     Ok(Produced::rows_with_confidence(rows, confidence))
+}
+
+/// The tests of every parsed correctness fact, each with its status and,
+/// when that was observed, the `build` it was observed in.
+fn all_tests(
+    config: &LensConfig,
+    context: &RunContext,
+    statuses: &Statuses<'_>,
+    covered: &Covered,
+    build: Option<&str>,
+) -> Vec<TestCase> {
+    let facts = context.correctness_facts.iter();
+    let facts = facts.filter(|fact| fact.parse_status == "ok");
+    let tests = facts.flat_map(|fact| file_tests(config, context, fact, statuses, covered));
+    let tests = tests.map(|mut test| {
+        test.test_build = build
+            .filter(|_| observed(&test.last_status))
+            .map(str::to_string);
+        test
+    });
+    tests.collect()
 }
 
 /// Measured production modules, and those with executed lines in fresh
@@ -113,7 +133,7 @@ fn file_tests(
     config: &LensConfig,
     context: &RunContext,
     fact: &FileFacts,
-    statuses: &HashMap<String, TestStatus>,
+    statuses: &Statuses<'_>,
     covered: &Covered,
 ) -> Vec<TestCase> {
     let tested = tested_modules(config, fact, &covered.source_modules);
@@ -145,6 +165,61 @@ fn file_tests(
         .collect()
 }
 
+/// The statuses a run observed, by the keys libtest names tests with, and
+/// what decides the status of a test it did not observe.
+struct Statuses<'a> {
+    observed: &'a HashMap<String, TestStatus>,
+    unobserved: Unobserved,
+}
+
+impl Statuses<'_> {
+    /// The status of `test`, of `package`, that the run reported under one of
+    /// `keys`, with its duration, or else the status it has without one and
+    /// why.
+    fn of(
+        &self,
+        test: &TestFact,
+        package: &str,
+        keys: &[String],
+    ) -> (String, Option<f64>, Option<String>) {
+        match status_for_test(self.observed, keys, &test.qualified_name) {
+            Some(status) => (status.status.clone(), status.duration, None),
+            None => {
+                let (status, reason) = self.unobserved.status(test, package);
+                (status.to_string(), None, reason)
+            }
+        }
+    }
+}
+
+/// Whether `status` was observed in a run.
+fn observed(status: &str) -> bool {
+    !matches!(status, "unknown" | NOT_APPLICABLE | NOT_COVERED)
+}
+
+/// Marks a run's `confidence` partial for the tests in packages its command
+/// does not select: they were not executed, which no status says.
+fn mark_not_covered(confidence: &mut Value, tests: &[TestCase], unobserved: &Unobserved) {
+    let Some(object) = confidence.as_object_mut() else {
+        return;
+    };
+    let uncovered = tests.iter().filter(|test| test.last_status == NOT_COVERED);
+    let count = uncovered.clone().count();
+    let packages = unobserved::uncovered_packages(uncovered.map(|test| &*test.defining_package));
+    object.insert("complete".to_string(), Value::Bool(false));
+    object.insert("partial".to_string(), Value::Bool(true));
+    if let Some(missing) = object
+        .entry("missing_input")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+    {
+        missing.push(Value::String(format!(
+            "{count} tests were not executed: {} does not select their packages, {packages}; add the packages to the workspace or leave them out of the source roots",
+            unobserved.command()
+        )));
+    }
+}
+
 fn mark_stale_coverage(confidence: &mut Value) {
     let Some(object) = confidence.as_object_mut() else {
         return;
@@ -168,13 +243,14 @@ fn test_row(
     test: &TestFact,
     tested_modules: &[String],
     tested_module_ids: &[String],
-    statuses: &HashMap<String, TestStatus>,
+    statuses: &Statuses<'_>,
 ) -> TestCase {
     let path = project_relative_path(&config.project_root, &test.path);
     let qualified_name = test.qualified_name.clone();
     let id = format!("{path}::{qualified_name}");
     let status_keys = status_keys(&id, &path, test, &qualified_name, &test.name);
-    let status = status_for_test(statuses, &status_keys, &qualified_name);
+    let (last_status, last_duration, status_reason) =
+        statuses.of(test, &fact.package_name, &status_keys);
     TestCase {
         name: test.name.clone(),
         line: test.line,
@@ -195,9 +271,10 @@ fn test_row(
         identity_backend: fact.identity_backend.clone(),
         description: title_from_name(&test.name),
         kind: test_kind_for_path(&path).to_string(),
-        last_status: status.map_or_else(|| "unknown".to_string(), |status| status.status.clone()),
-        last_duration: status.and_then(|status| status.duration),
+        last_status,
+        last_duration,
         test_build: None,
+        status_reason,
         command: format!(
             "cargo test --package {} {} -- --exact",
             fact.package_name, test.qualified_name
@@ -299,6 +376,8 @@ fn layer_rows(tests: &[TestCase]) -> Vec<TestLayer> {
                 failed,
                 skipped: count("skipped"),
                 unknown: count("unknown"),
+                not_applicable: count(NOT_APPLICABLE),
+                not_covered: count(NOT_COVERED),
                 failed_ratio: if total == 0 {
                     0.0
                 } else {
@@ -318,6 +397,12 @@ fn run_summary(
     let run = statuses.get("__run__");
     let run_status = run.map(|status| status.status.as_str());
     let count = |kind: &str| tests.iter().filter(|test| test.kind == kind).count();
+    let count_status = |status: &str| {
+        tests
+            .iter()
+            .filter(|test| test.last_status == status)
+            .count()
+    };
     TestRun {
         test_count: tests.len(),
         integration_count: count("integration"),
@@ -334,6 +419,8 @@ fn run_summary(
             .iter()
             .filter(|test| test.last_status == "unknown")
             .count(),
+        not_applicable: count_status(NOT_APPLICABLE),
+        not_covered: count_status(NOT_COVERED),
         run_failed: run_status.is_some_and(|status| status != "passed"),
         compile_failed: run_status == Some("compile_failed"),
         run_status: run_status.map(str::to_string),

@@ -325,6 +325,7 @@ impl FactVisitor {
                         .iter()
                         .any(|attribute| path_to_string(attribute.path()) == "ignore"),
                     calls: checks.calls,
+                    cfg: self.conditions_at(func.sig.ident.span().start()),
                 });
                 return;
             }

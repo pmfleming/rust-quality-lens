@@ -171,6 +171,28 @@ Reliability on the base commit is complete, with the same 2,414 findings
 (no rationale was missing). `safe fn` inside an extern block is still
 unsupported by that grammar.
 
+### 11. Tests that cannot run here fail the test-failure policy (fixed)
+
+27 of Scratchpad's tests have status `unknown` (2 `Application` inline, 25
+`Unclassified` inline), and `enforce`'s `test-failure` policy fails on any
+unknown status although nothing failed: the tests of
+`crates/windows_file_watch` and `crates/windows_file_identity` and two
+`#[cfg(windows)]` tests of the main package, which Linux does not compile,
+and those of `crates/egui_phosphor`, `crates/linux_file_watch` (path
+dependencies outside the workspace) and `xtask` (a separate package), which
+`cargo test --workspace` does not run.
+
+Fixed, per cause. The first 9 are `not_applicable` with the condition
+(`cfg(all(test, windows))`, `cfg(all(windows, test))`, `cfg(all(test,
+target_os = "windows"))`) and count as neither failed nor unknown. The
+other 18 are `not_covered` with `package not covered by \`cargo test
+--workspace --all-features --locked\``: a real gap in what was executed, so
+an executed `correctness-run` is partial with a gap naming `egui-phosphor
+(2), linux_file_watch (2), xtask (14)`. They are not counted as failures,
+but partial evidence still keeps `--fail-on partial` and `--fail-on
+test-failure` from passing; Scratchpad passes once it adds the three
+packages to its workspace or leaves them out of its source roots.
+
 ## After the fixes (2026-12-18, second session)
 
 `rqlens measure static` on two fresh checkouts of Scratchpad (the base commit

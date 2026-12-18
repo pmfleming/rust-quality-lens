@@ -354,3 +354,74 @@ fn mutation_outcomes_decide_the_mutation_check() -> Result<()> {
     assert_eq!(check(&[])?["status"], "unavailable");
     Ok(())
 }
+
+/// A test without a status says why: one in code the target Cargo builds
+/// for here does not compile (its own `cfg`, or a file only such code
+/// declares) is not applicable on this host and no unknown; one in a path
+/// package the workspace's test command does not select was not executed,
+/// which makes the run's evidence partial and names the package.
+#[test]
+fn tests_without_a_status_say_why() -> Result<()> {
+    let lib = "pub fn value() -> u8 { 1 }\n\n#[cfg(all(test, target_os = \"none\"))]\nmod hidden;\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {\n        assert_eq!(super::value(), 1);\n    }\n\n    #[cfg(target_os = \"none\")]\n    #[test]\n    fn elsewhere() {}\n}\n";
+    let fixture = Fixture::new("unobserved")?;
+    let project = &fixture.project;
+    project
+        .write(
+            "Cargo.toml",
+            "[package]\nname = 'unobserved'\nversion = '0.0.0'\nedition = '2024'\n\n[dependencies]\ndep = { path = 'crates/dep' }\n",
+        )?
+        .write("src/lib.rs", lib)?
+        .write("src/hidden.rs", "#[test]\nfn hidden() {}\n")?
+        .write(
+            "crates/dep/Cargo.toml",
+            "[package]\nname = 'dep'\nversion = '0.0.0'\nedition = '2024'\n",
+        )?
+        .write(
+            "crates/dep/src/lib.rs",
+            "pub fn one() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn one() {}\n}\n",
+        )?
+        .write(
+            "rqlens.toml",
+            "source_roots = ['src', 'crates']\n[rust]\nidentity_resolution = 'disabled'\n[verification]\nworkspace = true\n",
+        )?;
+    fixture
+        .run(&["measure", "correctness-run"], &[])?
+        .succeeded()?;
+    let cases = project.query(
+        "SELECT qualified_name, last_status, status_reason, test_build FROM test_case ORDER BY qualified_name",
+    )?;
+    // `elsewhere` is in `mod tests`, so its condition includes `test`.
+    let hidden = "not compiled for this host: cfg(all(test, target_os = \"none\"))";
+    let expected = serde_json::json!([
+        {"qualified_name": "hidden", "last_status": "not_applicable",
+         "status_reason": hidden, "test_build": null},
+        {"qualified_name": "tests::adds", "last_status": "passed", "status_reason": null, "test_build": "plain"},
+        {"qualified_name": "tests::elsewhere", "last_status": "not_applicable",
+         "status_reason": hidden, "test_build": null},
+        {"qualified_name": "tests::one", "last_status": "not_covered",
+         "status_reason": "package not covered by `cargo test --workspace --all-targets`", "test_build": null},
+    ]);
+    assert_eq!(Value::Array(cases), expected);
+    let run = fixture.row(
+        "SELECT unknown, not_applicable, not_covered FROM test_run WHERE tool = 'correctness-run'",
+    )?;
+    assert_eq!(
+        run,
+        serde_json::json!({"unknown": 0, "not_applicable": 2, "not_covered": 1})
+    );
+    let gap = fixture.row(
+        "SELECT kind, detail FROM artifact_gap WHERE tool = 'correctness-run' AND detail LIKE '%not executed%'",
+    )?;
+    let detail = gap["detail"].as_str().unwrap_or_default();
+    assert!(
+        gap["kind"] == "missing" && detail.contains("does not select their packages, dep (1)"),
+        "{gap}"
+    );
+    let checked = fixture.run(&["check", "--fail-on", "test-failure"], &[])?;
+    // The policy refuses partial evidence, naming the gap, not failed tests.
+    assert!(!checked.output.status.success());
+    let report = checked.stdout();
+    assert!(report.contains("1 tests were not executed"), "{report}");
+    assert!(!report.contains("\"failed_tests\""), "{report}");
+    Ok(())
+}

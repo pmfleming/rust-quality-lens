@@ -46,10 +46,9 @@ fn enabled_policies_require_evidence_and_write_failure_reports() -> anyhow::Resu
     Ok(())
 }
 
-#[test]
-fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()> {
-    let (root, config) = fixture()?;
-    let passed = crate::schema::TestRun {
+/// A complete correctness run that passed.
+fn passed_run() -> crate::schema::TestRun {
+    crate::schema::TestRun {
         test_count: 0,
         integration_count: 0,
         inline_count: 0,
@@ -59,6 +58,8 @@ fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()>
         layer_count: 0,
         failed: 0,
         unknown: 0,
+        not_applicable: 0,
+        not_covered: 0,
         run_failed: false,
         compile_failed: false,
         run_status: Some("passed".into()),
@@ -72,12 +73,38 @@ fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()>
         observed_at: None,
         observed_run: None,
         doc_tests_observed: false,
+    }
+}
+
+/// Publishes `run` as `config`'s correctness-run evidence.
+fn publish_run(
+    config: &LensConfig,
+    run: crate::schema::TestRun,
+    complete: bool,
+) -> anyhow::Result<()> {
+    let mut rows = crate::measurement::Rows::default();
+    rows.add(vec![run]);
+    crate::test_support::publish_rows(config, "correctness-run", complete, rows)
+}
+
+/// Tests this host does not compile have no status and are no failure.
+#[test]
+fn tests_the_host_does_not_compile_are_no_test_failure() -> anyhow::Result<()> {
+    let (_root, config) = fixture()?;
+    let elsewhere = crate::schema::TestRun {
+        not_applicable: 3,
+        ..passed_run()
     };
-    let publish_run = |run: crate::schema::TestRun, complete: bool| {
-        let mut rows = crate::measurement::Rows::default();
-        rows.add(vec![run]);
-        crate::test_support::publish_rows(&config, "correctness-run", complete, rows)
-    };
+    publish_run(&config, elsewhere, true)?;
+    assert!(run_check(&config, &[FailPolicy::TestFailure], 600.0).is_ok());
+    Ok(())
+}
+
+#[test]
+fn malformed_partial_and_stale_test_evidence_cannot_pass() -> anyhow::Result<()> {
+    let (root, config) = fixture()?;
+    let passed = passed_run();
+    let publish_run = |run, complete| publish_run(&config, run, complete);
     publish_run(passed.clone(), true)?;
     assert!(run_check(&config, &[FailPolicy::TestFailure], 600.0).is_ok());
     type Change = fn(&mut crate::schema::TestRun);

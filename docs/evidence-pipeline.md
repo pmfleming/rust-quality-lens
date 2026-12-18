@@ -228,6 +228,47 @@ flaky test (`rust.tests.flaky-repeat`, `summary.flaky_test_count` above 0),
 no observation is stored or reused, since a single pass of a suite known to
 be flaky stands for nothing.
 
+### Tests without a status
+
+`correctness` and `correctness-run` publish every test the measured
+sources declare; a test the observed run did not report says why it has no
+status, in `test_case.last_status` and `test_case.status_reason`:
+
+- `not_applicable`: the test is in code the target Cargo builds for here
+  does not compile, judged as for [semantic identity](#generated-semantic-identities)
+  (`rustc --print cfg`, the packages' features, `cfg(test)` set): its own
+  `#[cfg(windows)]` on Linux, or a file only such code declares, such as a
+  `#[cfg(all(test, windows))] mod tests;` or a crate under `#![cfg(windows)]`.
+  The reason is `not compiled for this host: cfg(<condition>)`. No test
+  command on this host can run it, so it is neither a failure nor unknown;
+  `test_run.not_applicable` and `test_layer.not_applicable` count it. A
+  condition the lens cannot evaluate is not false, and its tests stay
+  `unknown`.
+- `not_covered`: the test is in a package the configured test command does
+  not select: with `verification.workspace` every member of the project's
+  workspace but `verification.exclude`, otherwise the workspace's default
+  members. A path dependency that is no member of the workspace, or a
+  separate package under the source roots (Scratchpad's `crates/egui_phosphor`,
+  `crates/linux_file_watch` and `xtask`), is such a package. The reason is
+  `package not covered by \`cargo test …\``. `test_run.not_covered` counts
+  them, and a run that executed tests (`correctness-run`) is partial with
+  the missing input `N tests were not executed: cargo test … does not select
+  their packages, <package> (<count>), …; add the packages to the workspace
+  or leave them out of the source roots`.
+- `unknown`: any other test without a status, including every test when
+  nothing was executed (`correctness`).
+
+A test the run reported keeps its observed status whatever its condition or
+package. `test_run.unknown` no longer counts `not_applicable` or
+`not_covered` tests, so they do not make `--fail-on test-failure` fail as
+unknown. A `not_covered` test is not counted as a failure either, since
+nothing failed: it is a gap in what was executed, so it is reported as
+partial evidence. Like any partial evidence it keeps `--fail-on partial`
+from passing, and `--fail-on test-failure`, which requires complete
+`correctness-run` evidence, reports it as an input failure naming that gap
+rather than as failed tests. The map's correctness risk still counts both
+as unknown tests (its scoring is unchanged).
+
 ### Keeping the coverage build
 
 `cargo llvm-cov` removes the workspace's instrumented build before each run,

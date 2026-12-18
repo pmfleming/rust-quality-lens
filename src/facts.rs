@@ -391,6 +391,10 @@ pub(crate) struct TestFact {
     /// repeats included.
     #[serde(default)]
     pub(crate) calls: Vec<String>,
+    /// The `cfg` conditions of the code the test is in, its own attributes
+    /// included.
+    #[serde(default)]
+    pub(crate) cfg: Option<Cfg>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
