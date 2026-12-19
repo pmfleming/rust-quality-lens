@@ -379,3 +379,87 @@ from the coordinator. None is implemented.
     printed once for each of 14 tools.
 17. **The coverage completeness check is all or nothing**: a report that read
     only some of the test executables is not detected.
+
+## End of the rework (2026-12-19)
+
+Scratchpad after 179 commits directed by the lens, measured with the lens as
+fixed above. Project code unless stated.
+
+| Measure | Start | End | Limit |
+| --- | ---: | ---: | ---: |
+| Functions over the hotspot score | 101 | 3 | 0 |
+| Functions over cyclomatic complexity | 13 | 1 | 0 |
+| Functions over cognitive complexity | 60 | 2 | 0 |
+| Highest cognitive complexity | 40 | 15 | 11 |
+| Functions with effort over 100,000 | 40 | 0 | 0 |
+| Sum of cognitive complexity | 8,317 | 7,919 | |
+| Sum of Halstead effort | 48.8M | 44.5M | |
+| Files over 1,000 lines | 1 | 0 | 0 |
+| Syntax-tree clone groups | 19 | 6 | 0 |
+| Duplicated lines | 1.77% | 1.30% | |
+| Nonblank lines | 103,208 | 101,411 | |
+| Mean module locality | 83.94 | 86.21 | 97 |
+| Mean leverage (all classes) | 34.34 | 32.52 | |
+| Public items | 2,235 | 359 | |
+| Line coverage (lens total) | 85.88% | 88.06% | |
+| Inline-test duplicated lines | 8.65% | 5.43% | |
+| Inline-test function lines | 35,677 | 35,475 | |
+
+The gate still fails on `limits` (locality, three functions, six clone
+groups), `partial`, `adoption`, `configured-rules` and `test-failure`.
+
+Run times at the end: `enforce` with a from-scratch instrumented build
+6 m 09 s (the first run of the project took 8 m 30 s and failed);
+`measure static` 20 s throughout; an instrumented test-and-coverage run with
+the build kept, one to two minutes. The evidence store stayed small through
+several hundred further measurements after entry 12's fix.
+
+### What the later stages showed about the lens
+
+- **Entry 5 and entry 6 are still open**: `enforce` runs the suite twice
+  (plain, then instrumented) and prints a 3.3 MB policy report to standard
+  output.
+- **The effort and hotspot limits push lines up.** Bringing a function under
+  the limits means extracting named steps, and each step costs a signature,
+  a doc line and a call. The two stages that did this without a line budget
+  added about 1,200 lines each for 39 and 12 functions; with a budget
+  (growth at most a tenth of the lines reworked) later stages added 31, 69
+  and 185. Nothing in the lens weighs that cost: total lines are reported,
+  not judged, and the new helpers are each within every limit.
+- **Two functions stayed over a limit because splitting them cost time**:
+  `piece_tree/slice.rs::next_with` (the split made table column commands
+  4% to 5% slower) and `support/lookup.rs::line_lookup_in_leaves`. A waiver
+  that carries its evidence (the benchmark and the numbers) would record
+  that as a decision rather than a failure.
+- **Folding a type's files into its owner raised locality and lowered
+  leverage** (83.94 to 86.28 and 34.34 to 32.24 in that stage), as proposal
+  4 predicted. The two means cannot both be improved by the same move.
+- **Dead code was much less than three reviews estimated** (120 lines
+  against 1,000 to 3,000). What made it findable was not a lens measure but
+  narrowing `pub` to `pub(crate)` (2,235 public items to 359), after which
+  the compiler reports it. `public_surface` in the leverage evidence is the
+  number that tracked this.
+- **Coverage per file moves between identical runs.** About five lines in
+  six files change with worker timing (an early return, a compare-exchange
+  retry, a drained queue). A stage rule of "no file's coverage lower" needed
+  each such line explained by hand.
+
+### More proposals for the owner
+
+18. **`test-failure` fails when no test failed.** With entry 11's fix the 18
+    tests in packages outside the workspace are reported as `not_covered`,
+    but they still fail the `test-failure` policy as well as `partial`. A
+    reader of "quality policy failed: test-failure" looks for a failed test.
+    Suggestion: report tests that were not selected under `partial` only.
+19. **Report production coverage separately.** The lens total counts test
+    files as covered lines (166,264 lines measured, 88.06%); production
+    files alone are 79,050 lines at 87.51%. Both are true; the second is the
+    one a coverage goal means.
+20. **Name the lines whose coverage is unstable**, for example by keeping
+    the last few runs' sets and reporting lines that differ with unchanged
+    inputs, so a per-file floor can ignore them.
+21. **Show the line cost of a limit.** Next to "functions beyond it", the
+    net lines added since a named baseline for the same files would show
+    when a limit is being met by spreading code rather than simplifying it.
+22. **Waivers with evidence** for a function kept over a limit for measured
+    performance reasons (see above).
