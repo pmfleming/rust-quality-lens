@@ -450,6 +450,10 @@ recommendations. Nothing reads it to pass or fail a project.
 | Locate the database | `rqlens runs path` |
 | Drop old per-step detail | `rqlens runs prune --older-than-days 90` |
 
+When several configurations measure different parts of one project root, give
+each a `[runs] panel = "<name>"`: a run then resolves only its own panel's
+findings, and `rqlens runs report --project . --panel <name>` reads one panel.
+
 Set `[runs] record = false` in a project's `rqlens.toml`, or
 `RQLENS_RUNS_DB=off`, to record nothing; `RQLENS_RUNS_DB=<path>` uses another
 file. TursoBench finds the database under `$XDG_STATE_HOME`. Open it

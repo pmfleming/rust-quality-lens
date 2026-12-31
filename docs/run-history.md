@@ -23,6 +23,42 @@ reviewed later. It is a reference record only.
   recreated whenever its schema changes; `runs.db` is append-mostly history
   and lives outside `target/`, so `cargo clean` does not remove it.
 
+## Panels
+
+A project's findings are followed under one key: the repository and the
+project's directory in it. Configurations with different `project_root`s are
+therefore already separate histories, but several configurations over one
+`project_root`, each with its own `source_roots`, share one: a complete run of
+one part takes the others' findings as gone and records them as resolved
+(usually `config-changed`).
+
+Give each such configuration a panel, the name of the part it measures:
+
+```toml
+source_roots = ["daemons/bt/src"]
+output_dir = "target/analysis/bt"
+
+[runs]
+panel = "bt"
+```
+
+Each panel is a `project` row of its own, with the name in `project.panel`,
+so a run resolves only its own panel's findings, and `run`, `finding` and
+every review view (which carry `project_id`) can be read per panel:
+
+```bash
+rqlens runs report --project . --panel bt
+rqlens runs query "SELECT f.path, f.line, f.rule_id FROM finding f \
+  JOIN project p USING (project_id) WHERE p.panel = 'bt' AND f.status = 'open'"
+```
+
+- Without `panel` nothing changes: the key is the same as before panels
+  existed, and `--project` alone selects the runs without a panel.
+- Renaming a panel starts a new history, as moving a project does.
+- `finding.scope` is something else: production or test code.
+- A panel names a history, not a store. `lens.db` holds only the last
+  measurement, so give each panel its own `output_dir`.
+
 ## What is recorded
 
 Typed STRICT tables with declared primary and foreign keys, so TursoBench's
@@ -35,7 +71,7 @@ SQL; column comments live on the row structs in `src/runs/schema.rs`.
 
 | Table | One row per |
 |---|---|
-| `project` | project, keyed by the repository's first root commit plus the project's directory in it (the canonical path outside Git), so clones and worktrees share a key |
+| `project` | project, keyed by the repository's first root commit plus the project's directory in it (the canonical path outside Git), so clones and worktrees share a key; each [panel](#panels) is a row of its own, named in `panel` |
 | `run` | invocation: command, arguments, revision, dirty flag, rqlens version and build, duration, `status` (`running` until it ends; `abandoned` once a later run or `rqlens runs` on the same host finds its process gone, for example after it was killed; checked on Unix only), error, and `unaccounted_ms`: the part of the duration that no phase, tool or child command covered |
 | `run_tool` | tool publication: whether its evidence transaction committed (`published`), completeness, duration under `measure`, row count and a digest of the published rows, plus `source_digest`: the measured source files by project-relative path and content. It is equal for the same code whatever the checkout, commit or uncommitted state, so it tells two dirty runs at one revision apart and matches a dirty run with the commit that later recorded its code |
 | `run_gap` | reason a publication was partial |
