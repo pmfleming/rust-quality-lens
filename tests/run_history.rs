@@ -331,6 +331,140 @@ fn recommendations_are_followed_until_fixed_and_outcomes_kept() -> Result<()> {
     check_report_and_pruning(&project, &db)
 }
 
+/// A two-package project whose packages each hold a production `unwrap`,
+/// with one configuration per package over the same project root.
+fn two_packages(runs: impl Fn(&str) -> String) -> Result<Project> {
+    let project = Project::empty()?;
+    project.write(
+        "Cargo.toml",
+        "[workspace]\nresolver='3'\nmembers=['a', 'b']\n",
+    )?;
+    for name in ["a", "b"] {
+        let manifest = format!("[package]\nname='{name}'\nversion='0.0.0'\nedition='2024'\n");
+        let source =
+            format!("pub fn {name}(values: &[u8]) -> u8 {{\n    *values.first().unwrap()\n}}\n");
+        let config = format!(
+            "source_roots = ['{name}/src']\noutput_dir = 'target/{name}'\n{}\
+             [rust]\nidentity_resolution = 'disabled'\n",
+            runs(name)
+        );
+        project
+            .write(&format!("{name}/Cargo.toml"), &manifest)?
+            .write(&format!("{name}/src/lib.rs"), &source)?
+            .write(&format!("{name}.toml"), &config)?;
+    }
+    project.commit_all("two packages")?;
+    Ok(project)
+}
+
+/// Measures package `name` of [`two_packages`] with its own configuration.
+fn measure_package(project: &Project, db: &Path, name: &str) -> Result<()> {
+    let mut command = rqlens(db);
+    command
+        .args(["measure", "reliability", "--config"])
+        .arg(project.join(&format!("{name}.toml")))
+        .current_dir(project.path());
+    project::expect(&mut command, true)?;
+    Ok(())
+}
+
+/// Where each package's `unwrap` stands, as `path status resolution`.
+fn unwraps(db: &Path) -> Result<Vec<String>> {
+    let rows = history(
+        db,
+        "SELECT path || ' ' || status || ' ' || COALESCE(resolution, '-') AS state FROM finding \
+         WHERE rule_id = 'rust.reliability.unwrap' ORDER BY path",
+    )?;
+    let states = rows.iter().filter_map(|row| row["state"].as_str());
+    Ok(states.map(str::to_string).collect())
+}
+
+/// Without a panel, runs over one project root share a history, so a run of
+/// one part resolves the findings of the other.
+#[test]
+fn runs_of_different_parts_without_a_panel_resolve_each_other() -> Result<()> {
+    let project = two_packages(|_| String::new())?;
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("runs.db");
+    measure_package(&project, &db, "a")?;
+    measure_package(&project, &db, "b")?;
+    assert_eq!(
+        unwraps(&db)?,
+        [
+            "a/src/lib.rs resolved config-changed",
+            "b/src/lib.rs open -"
+        ]
+    );
+    Ok(())
+}
+
+/// Each panel keeps its own history over one project root: a run resolves
+/// only its own panel's findings, and results are read per panel.
+#[test]
+fn a_panel_resolves_only_its_own_findings() -> Result<()> {
+    let project = two_packages(|name| format!("[runs]\npanel = '{name}'\n"))?;
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("runs.db");
+    measure_package(&project, &db, "a")?;
+    measure_package(&project, &db, "b")?;
+    assert_eq!(
+        unwraps(&db)?,
+        ["a/src/lib.rs open -", "b/src/lib.rs open -"],
+        "b did not measure a"
+    );
+
+    project.write("a/src/lib.rs", "pub fn a() -> u8 {\n    1\n}\n")?;
+    measure_package(&project, &db, "b")?;
+    assert_eq!(unwraps(&db)?[0], "a/src/lib.rs open -", "only a can tell");
+    measure_package(&project, &db, "a")?;
+    assert_eq!(
+        unwraps(&db)?,
+        ["a/src/lib.rs resolved fixed", "b/src/lib.rs open -"]
+    );
+    panels_are_read_separately(&project, &db)
+}
+
+/// SQL joins `project.panel`; `runs` and `runs report` take `--panel`.
+fn panels_are_read_separately(project: &Project, db: &Path) -> Result<()> {
+    let open = history(
+        db,
+        "SELECT p.panel, COUNT(*) AS n FROM finding f JOIN project p USING (project_id) \
+         WHERE f.rule_id = 'rust.reliability.unwrap' AND f.status = 'open' GROUP BY p.panel",
+    )?;
+    assert_eq!(open, vec![serde_json::json!({"panel": "b", "n": 1})]);
+
+    let listed = |panel: &[&str]| -> Result<String> {
+        let mut command = rqlens(db);
+        command.args(["runs", "list", "--project"]);
+        command.arg(project.path()).args(panel);
+        Ok(String::from_utf8(
+            project::expect(&mut command, true)?.stdout,
+        )?)
+    };
+    let a = listed(&["--panel", "a"])?;
+    assert!(a.contains(" [a]") && !a.contains(" [b]"), "{a}");
+    assert_eq!(a.lines().count(), 2, "{a}");
+    assert!(
+        listed(&[])?.contains("No matching runs"),
+        "no run was without a panel"
+    );
+    let alone = runs(db, &["report", "--panel", "a"])?;
+    assert!(!alone.status.success(), "--panel needs --project");
+    Ok(())
+}
+
+#[test]
+fn a_blank_panel_is_rejected() -> Result<()> {
+    let project = Project::library("blank-panel", "pub fn value() -> u8 { 1 }\n")?;
+    for panel in ["", " ", " a"] {
+        project.config(&format!("[runs]\npanel = '{panel}'\n"))?;
+        let output = project.expect(&["measure", "hotspots"], false)?;
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(stderr.contains("runs.panel"), "{panel:?}: {stderr}");
+    }
+    Ok(())
+}
+
 /// The first reliability run opens a production finding that policy counts.
 fn the_unwrap_is_flagged(project: &Project, db: &Path) -> Result<()> {
     record(project, db, &["measure", "reliability"])?;

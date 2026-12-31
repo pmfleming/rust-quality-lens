@@ -285,6 +285,7 @@ mod tests {
             path: "/".into(),
             first_seen: "t".into(),
             last_seen: "t".into(),
+            panel: None,
         };
         store.upsert(&[project], &[])?;
         Ok((directory, root, store))

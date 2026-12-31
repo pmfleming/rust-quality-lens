@@ -37,6 +37,7 @@ pub(super) struct Staged {
 pub(super) struct ProjectRef {
     pub(super) root: PathBuf,
     pub(super) name: String,
+    pub(super) panel: Option<String>,
     pub(super) record: bool,
 }
 
@@ -45,6 +46,7 @@ impl ProjectRef {
         Self {
             root: config.project_root.clone(),
             name: config.project_name.clone(),
+            panel: config.runs.panel.clone(),
             record: config.runs.record,
         }
     }

@@ -15,6 +15,7 @@ pub(crate) fn run(action: Option<RunsAction>) -> Result<()> {
     let action = action.unwrap_or(RunsAction::List {
         limit: 20,
         project: None,
+        panel: None,
     });
     let path = super::database_path()
         .with_context(|| format!("run history is switched off ({}=off)", super::RUNS_DB_ENV))?;
@@ -31,9 +32,13 @@ pub(crate) fn run(action: Option<RunsAction>) -> Result<()> {
     }
     let store = open(&path)?;
     match action {
-        RunsAction::List { limit, project } => {
+        RunsAction::List {
+            limit,
+            project,
+            panel,
+        } => {
             mark_abandoned(&store);
-            list(&store, limit, project.as_deref())
+            list(&store, limit, project_id(project, panel))
         }
         RunsAction::Query { sql } => {
             let rows = store.query_json(&sql).map_err(|error| {
@@ -48,10 +53,9 @@ pub(crate) fn run(action: Option<RunsAction>) -> Result<()> {
             );
             Ok(())
         }
-        RunsAction::Report { project } => {
+        RunsAction::Report { project, panel } => {
             mark_abandoned(&store);
-            let project = project.map(|directory| super::project::identify(&directory).project_id);
-            super::review::report(&store, project.as_deref())
+            super::review::report(&store, project_id(project, panel).as_deref())
         }
         RunsAction::Prune { older_than_days } => {
             for (table, removed) in super::review::prune(&store, older_than_days)? {
@@ -61,6 +65,12 @@ pub(crate) fn run(action: Option<RunsAction>) -> Result<()> {
         }
         RunsAction::Path => Ok(()),
     }
+}
+
+/// The key of the project at a directory, or of its part `panel`.
+fn project_id(project: Option<PathBuf>, panel: Option<String>) -> Option<String> {
+    let directory = project?;
+    Some(super::project::identify(&directory, panel.as_deref()).project_id)
 }
 
 /// Marks runs whose process is gone as `abandoned` before showing them.
@@ -94,19 +104,19 @@ fn open(path: &Path) -> Result<RunStore> {
     }
 }
 
-fn list(store: &RunStore, limit: u32, project: Option<&Path>) -> Result<()> {
+fn list(store: &RunStore, limit: u32, project: Option<String>) -> Result<()> {
     let mut parameters = vec![Value::Integer(i64::from(limit))];
     let filter = match project {
-        Some(directory) => {
-            let root = PathBuf::from(directory);
-            parameters.push(Value::Text(super::project::identify(&root).project_id));
+        Some(project) => {
+            parameters.push(Value::Text(project));
             "WHERE r.project_id = ?2"
         }
         None => "",
     };
     let rows = store.values(
         &format!(
-            "SELECT r.started_at, r.duration_ms, r.status, COALESCE(p.name, '-'), r.command, \
+            "SELECT r.started_at, r.duration_ms, r.status, \
+             COALESCE(p.name || ' [' || p.panel || ']', p.name, '-'), r.command, \
              r.arguments FROM run r LEFT JOIN project p ON p.project_id = r.project_id \
              {filter} ORDER BY r.started_at DESC LIMIT ?1"
         ),

@@ -14,11 +14,12 @@ pub(crate) struct Identity {
     pub(crate) dirty: Option<bool>,
 }
 
-/// Identifies the project rooted at `root`. Inside Git the key is the
+/// Identifies the project rooted at `root`, or its part `panel`. Inside Git the key is the
 /// repository's first root commit plus the project's directory relative to
 /// the top level, so it survives moving or re-cloning the checkout and is
-/// shared by worktrees. Elsewhere it is the canonical path.
-pub(crate) fn identify(root: &Path) -> Identity {
+/// shared by worktrees. Elsewhere it is the canonical path. Each panel is a
+/// project of its own; without one the key is what it was before panels.
+pub(crate) fn identify(root: &Path, panel: Option<&str>) -> Identity {
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let git = |args: &[&str]| {
         Command::new("git")
@@ -40,12 +41,16 @@ pub(crate) fn identify(root: &Path) -> Identity {
             _ => ".".to_string(),
         }
     });
-    let project_id = match (&root_commit, &relative_root) {
-        (Some(commit), Some(relative)) => stable_hash(&format!("git\0{commit}\0{relative}")),
-        _ => stable_hash(&format!("path\0{}", normalize_slashes(&root))),
+    let mut key = match (&root_commit, &relative_root) {
+        (Some(commit), Some(relative)) => format!("git\0{commit}\0{relative}"),
+        _ => format!("path\0{}", normalize_slashes(&root)),
     };
+    if let Some(panel) = panel {
+        key.push_str("\0panel\0");
+        key.push_str(panel);
+    }
     Identity {
-        project_id,
+        project_id: stable_hash(&key),
         revision: git(&["rev-parse", "HEAD"]),
         dirty: git(&["status", "--porcelain", "--untracked-files=no"]).map(|out| !out.is_empty()),
         root_commit,
@@ -67,7 +72,7 @@ mod tests {
         git(&origin, &["init", "-q"])?;
         git(&origin, &["add", "."])?;
         git(&origin, &["commit", "-q", "-m", "first"])?;
-        let first = identify(&origin);
+        let first = identify(&origin, None);
         assert_eq!(first.relative_root.as_deref(), Some("."));
         assert_eq!(first.dirty, Some(false));
         assert_eq!(first.revision, first.root_commit);
@@ -75,21 +80,26 @@ mod tests {
         let clone = directory.path().join("clone");
         git(directory.path(), &["clone", "-q", "origin", "clone"])?;
         std::fs::write(clone.join("crates/inner/lib.rs"), "// edited")?;
-        let cloned = identify(&clone);
+        let cloned = identify(&clone, None);
         assert_eq!(
             cloned.project_id, first.project_id,
             "a clone is the same project"
         );
         assert_eq!(cloned.dirty, Some(true));
 
-        let inner = identify(&clone.join("crates/inner"));
+        let inner = identify(&clone.join("crates/inner"), None);
         assert_eq!(inner.relative_root.as_deref(), Some("crates/inner"));
         assert_ne!(inner.project_id, first.project_id);
 
+        let panel = |root, name| identify(root, Some(name)).project_id;
+        assert_ne!(panel(&origin, "a"), first.project_id);
+        assert_ne!(panel(&origin, "a"), panel(&origin, "b"));
+        assert_eq!(panel(&origin, "a"), panel(&clone, "a"));
+
         let outside = tempfile::tempdir()?;
-        let plain = identify(outside.path());
+        let plain = identify(outside.path(), None);
         assert!(plain.root_commit.is_none() && plain.revision.is_none());
-        assert_eq!(plain.project_id, identify(outside.path()).project_id);
+        assert_eq!(plain.project_id, identify(outside.path(), None).project_id);
         Ok(())
     }
 }

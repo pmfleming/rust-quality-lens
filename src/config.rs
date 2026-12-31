@@ -140,16 +140,34 @@ impl<'de> Deserialize<'de> for BuildMacros {
     }
 }
 
-/// `[runs]`: whether this project's runs are recorded.
+/// `[runs]`: whether this project's runs are recorded, and under which panel.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct RunsConfig {
     pub(crate) record: bool,
+    /// Names the part of the project this configuration measures. Run
+    /// history follows each panel's findings on their own, so a run of one
+    /// part does not resolve what another part reported.
+    pub(crate) panel: Option<String>,
+}
+
+impl RunsConfig {
+    fn validate(&self) -> Result<()> {
+        let blank = |panel: &String| panel.trim().is_empty() || panel.trim() != panel;
+        anyhow::ensure!(
+            !self.panel.as_ref().is_some_and(blank),
+            "runs.panel must not be blank or start or end with whitespace"
+        );
+        Ok(())
+    }
 }
 
 impl Default for RunsConfig {
     fn default() -> Self {
-        Self { record: true }
+        Self {
+            record: true,
+            panel: None,
+        }
     }
 }
 
@@ -496,6 +514,7 @@ impl LensConfig {
         self.profiles.validate()?;
         self.policy.validate()?;
         self.limits.validate()?;
+        self.runs.validate()?;
         match &self.testing_policy {
             Some(testing) => testing.validate(&self.project_root, &self.fingerprint_inputs),
             None => Ok(()),

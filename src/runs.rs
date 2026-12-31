@@ -47,6 +47,8 @@ pub(crate) fn config_schema() -> Value {
     json!({"type": "object", "additionalProperties": false, "properties": {
         "record": {"type": "boolean", "default": true,
             "description": "Record this project's runs in the per-machine run history (never used by gates)."},
+        "panel": {"type": "string", "minLength": 1,
+            "description": "Name of the part of the project this configuration measures. Run history follows each panel's findings separately, so a run resolves only its own panel's findings."},
     }})
 }
 

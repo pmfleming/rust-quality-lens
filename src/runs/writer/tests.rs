@@ -10,6 +10,7 @@ fn staged(transaction: u64, tool: &str, root: &Path) -> Box<Staged> {
         project: ProjectRef {
             root: root.to_path_buf(),
             name: "fixture".into(),
+            panel: None,
             record: true,
         },
         row: RunTool {

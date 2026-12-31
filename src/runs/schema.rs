@@ -9,7 +9,7 @@ use super::test_binaries::RunTestBinary;
 
 /// One measured project, keyed so it survives moving or re-cloning the
 /// checkout: the repository's root commit plus the project's directory inside
-/// it, or the canonical path outside Git.
+/// it, or the canonical path outside Git; and the panel, when it has one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Project {
     pub(crate) project_id: String,
@@ -21,6 +21,9 @@ pub(crate) struct Project {
     pub(crate) path: String,
     pub(crate) first_seen: String,
     pub(crate) last_seen: String,
+    /// The part of the project its configuration measures (`[runs] panel`).
+    /// Not `finding.scope`, which tells production from test code.
+    pub(crate) panel: Option<String>,
 }
 
 impl Record for Project {

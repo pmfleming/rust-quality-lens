@@ -104,7 +104,7 @@ struct State {
     run: Option<Run>,
     /// The run's project opted out with `[runs] record = false`.
     forgotten: bool,
-    identities: BTreeMap<PathBuf, Identity>,
+    identities: BTreeMap<(PathBuf, Option<String>), Identity>,
     /// Publications whose evidence transaction has not ended yet.
     pending: Vec<Staged>,
     /// Publications written so far in this run.
@@ -276,8 +276,8 @@ impl State {
     fn ensure_project(&mut self, project: &ProjectRef) -> Result<Identity> {
         let identity = self
             .identities
-            .entry(project.root.clone())
-            .or_insert_with(|| identify(&project.root))
+            .entry((project.root.clone(), project.panel.clone()))
+            .or_insert_with(|| identify(&project.root, project.panel.as_deref()))
             .clone();
         let now = crate::clock::now_rfc3339();
         self.store.upsert(
@@ -289,6 +289,7 @@ impl State {
                 path: crate::util::normalize_slashes(&project.root),
                 first_seen: now.clone(),
                 last_seen: now,
+                panel: project.panel.clone(),
             }],
             &["first_seen"],
         )?;

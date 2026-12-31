@@ -76,12 +76,18 @@ pub(crate) enum RunsAction {
         /// Only runs of the project at this directory.
         #[arg(long)]
         project: Option<PathBuf>,
+        /// Only runs of this part of the project (`[runs] panel`).
+        #[arg(long, requires = "project")]
+        panel: Option<String>,
     },
     /// Review the lens's performance and how its recommendations fared.
     Report {
         /// Only the project at this directory.
         #[arg(long)]
         project: Option<PathBuf>,
+        /// Only this part of the project (`[runs] panel`).
+        #[arg(long, requires = "project")]
+        panel: Option<String>,
     },
     /// Run a read-only SQL query against the run history; prints JSON rows.
     Query { sql: String },
